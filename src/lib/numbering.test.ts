@@ -1,9 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EINSTELLUNG_BELEGNUMMERN_AUTO,
+  HINWEIS_UNUEBLICH,
   KREIS_NAMEN,
+  MAX_NUMMER,
   STANDARD_MUSTER,
   ZAEHLER_MAX,
+  belegnummernAutomatisch,
   eigeneNummerFehler,
+  eigeneNummerHinweise,
   eigeneNummerPruefen,
   formatNummer,
   hoechsteLaufende,
@@ -272,13 +277,47 @@ describe('naechsteFreieNummer', () => {
 });
 
 describe('eigene Nummer', () => {
-  it('erlaubt dieselben Zeichen wie das Muster', () => {
-    for (const ok of ['RE-2026-012', 'Gü_26/7.a', '2026/A-1', ' RE-1 ', 'R'.repeat(40)]) expect(eigeneNummerFehler(ok)).toBeNull();
-    expect(eigeneNummerFehler('  ')).toBe('Bitte eine Nummer eintragen.');
-    expect(eigeneNummerFehler('RE 2026')).toBe('Erlaubt sind Buchstaben, Ziffern und - _ / . (keine Leerzeichen).');
-    expect(eigeneNummerFehler('RE-{NNN}')).toMatch(/Erlaubt sind/);
-    expect(eigeneNummerFehler('RE#1')).toMatch(/Erlaubt sind/);
-    expect(eigeneNummerFehler('R'.repeat(41))).toBe('Die Nummer darf höchstens 40 Zeichen lang sein.');
+  it('blockiert nur leer, Zeilenumbrüche/Steuerzeichen und mehr als 60 Zeichen (wie Rust)', () => {
+    for (const ok of ['RE-2026-012', 'Gü_26/7.a', '2026/A-1', ' RE-1 ', 'RE 2026', 'RE-{NNN}', 'RE#1 & 100%', 'Ü'.repeat(MAX_NUMMER)]) {
+      expect(eigeneNummerFehler(ok)).toBeNull();
+    }
+    expect(MAX_NUMMER).toBe(60);
+    expect(eigeneNummerFehler('  ')).toBe('Bitte eine Belegnummer eintragen.');
+    expect(eigeneNummerFehler('RE\n1')).toBe('Die Nummer darf keine Zeilenumbrüche oder Steuerzeichen enthalten.');
+    expect(eigeneNummerFehler('RE\t1')).toMatch(/Steuerzeichen/);
+    expect(eigeneNummerFehler('RE\u00071')).toMatch(/Steuerzeichen/);
+    expect(eigeneNummerFehler('R'.repeat(61))).toBe('Die Nummer darf höchstens 60 Zeichen lang sein.');
+  });
+
+  it('Hinweise: schon vorhanden (mit Art und Datum) und unübliche Zeichen – blockieren nie', () => {
+    const vorhandene = new Map([
+      ['RE-2026-005', { art: 'rechnung', datum: '2026-11-03' }],
+      ['A 1', { art: 'angebot', datum: null }],
+    ]);
+    expect(eigeneNummerHinweise(' RE-2026-005 ', vorhandene)).toEqual(['Diese Nummer gibt es schon: Rechnung RE-2026-005 vom 03.11.2026']);
+    expect(eigeneNummerHinweise('A 1', vorhandene)).toEqual([
+      'Diese Nummer gibt es schon: Angebot A 1',
+      'Enthält Zeichen außer Buchstaben, Ziffern und - _ / . – das geht, ist aber unüblich',
+    ]);
+    expect(eigeneNummerHinweise('RE#1')).toEqual([HINWEIS_UNUEBLICH]);
+    expect(eigeneNummerHinweise('Gü_26/7.a', vorhandene)).toEqual([]);
+    expect(eigeneNummerHinweise('  ', vorhandene)).toEqual([]);
+  });
+
+  it('automatische Vergabe nur mit der Einstellung (Standard aus, wie Rust)', () => {
+    expect(EINSTELLUNG_BELEGNUMMERN_AUTO).toBe('belegnummern_auto');
+    expect(belegnummernAutomatisch(true)).toBe(true);
+    for (const aus of [undefined, null, false, 'true', 1, {}]) expect(belegnummernAutomatisch(aus)).toBe(false);
+  });
+
+  it('Vorschlag überspringt vorhandene Belegnummern (Map der Belege)', () => {
+    const kreis = { muster: 'RE-{JJJJ}-{NNN}', jahr: 2026, naechste: 5 };
+    const vorhandene = new Map([
+      ['RE-2026-005', { art: 'rechnung', datum: '2026-11-03' }],
+      ['RE-2026-006', { art: 'quittung', datum: '2026-11-04' }],
+    ]);
+    expect(naechsteFreieNummer(kreis, 2026, vorhandene).nummer).toBe('RE-2026-007');
+    expect(kreisVorschau(kreis, kreis.muster, 2026, vorhandene)).toEqual({ nummer: 'RE-2026-007', laufend: 7 });
   });
 
   it('liest die laufende Nummer, wenn sie zum Muster passt (wie Rust)', () => {
@@ -307,21 +346,37 @@ describe('eigene Nummer', () => {
 
   it('Rückmeldung im Nummernfeld', () => {
     const k = { muster: 'RE-{JJJJ}-{NNN}', jahr: 2026, naechste: 7 };
-    const vergebene = new Set(['RE-2026-006', 'RE-2026-013']);
-    expect(eigeneNummerPruefen('RE 1', k, 2026, vergebene).art).toBe('fehler');
+    const vergebene = new Map([
+      ['RE-2026-006', { art: 'rechnung', datum: '2026-10-01' }],
+      ['RE-2026-013', { art: 'rechnung', datum: '2026-10-20' }],
+    ]);
+    // unübliche Zeichen und schon vorhanden: nur Hinweise
+    expect(eigeneNummerPruefen('RE 1', k, 2026, vergebene)).toEqual({ art: 'fremd', text: 'Eigenes Format – die automatischen Nummern laufen unverändert weiter.', hinweise: [HINWEIS_UNUEBLICH] });
     expect(eigeneNummerPruefen(' RE-2026-006 ', k, 2026, vergebene)).toEqual({
-      art: 'fehler',
-      text: 'RE-2026-006 ist schon vergeben – jede Nummer gibt es nur einmal.',
+      art: 'luecke',
+      text: 'Liegt unter der nächsten automatischen Nummer und füllt eine Lücke; der Zähler bleibt.',
+      hinweise: ['Diese Nummer gibt es schon: Rechnung RE-2026-006 vom 01.10.2026'],
     });
+    expect(eigeneNummerPruefen('RE\n1', k, 2026, vergebene)).toEqual({ art: 'fehler', text: 'Die Nummer darf keine Zeilenumbrüche oder Steuerzeichen enthalten.', hinweise: [] });
     // danach ginge es mit 013 weiter, die gibt es schon ⇒ 014
     expect(eigeneNummerPruefen('RE-2026-012', k, 2026, vergebene)).toEqual({
       art: 'sprung',
       text: 'Automatische Nummern laufen danach ab RE-2026-014 weiter.',
+      hinweise: [],
     });
     expect(eigeneNummerPruefen('RE-2026-004', k, 2026, vergebene).art).toBe('luecke');
     expect(eigeneNummerPruefen('Block-7/0815', k, 2026, vergebene).art).toBe('fremd');
     expect(eigeneNummerPruefen('RE-2027-002', k, 2027, vergebene).text).toBe('Automatische Nummern laufen danach ab RE-2027-003 weiter.');
     expect(eigeneNummerPruefen('RE-2026-004', null, 2026).art).toBe('fremd');
+  });
+
+  it('Rückmeldung ohne automatische Vergabe: Vorschlag statt Automatik', () => {
+    const k = { muster: 'RE-{JJJJ}-{NNN}', jahr: 2026, naechste: 7 };
+    expect(eigeneNummerPruefen('', k, 2026, undefined, false)).toEqual({ art: 'fehler', text: 'Bitte eine Belegnummer eintragen.', hinweise: [] });
+    expect(eigeneNummerPruefen('RE-2026-007', k, 2026, undefined, false).text).toBe('Nächster Vorschlag danach: RE-2026-008.');
+    expect(eigeneNummerPruefen('RE-2026-003', k, 2026, undefined, false).text).toBe('Liegt unter dem nächsten Vorschlag; der Zähler bleibt.');
+    expect(eigeneNummerPruefen('Block 7', k, 2026, undefined, false)).toEqual({ art: 'fremd', text: '', hinweise: [HINWEIS_UNUEBLICH] });
+    expect(eigeneNummerPruefen('X-1', null, 2026, undefined, false).text).toBe('');
   });
 });
 

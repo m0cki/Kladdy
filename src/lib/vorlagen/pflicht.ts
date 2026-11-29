@@ -34,8 +34,12 @@ export interface PflichtOptionen {
   naechste_nummer?: string | null;
   /** selbst eingetragene Nummer (Nummernfeld „Eigene Nummer“) statt der automatischen */
   eigene_nummer?: string | null;
-  /** warum die eigene Nummer so nicht geht (ungültig, schon vergeben) – dann ist der Beleg nicht ausstellbar */
+  /** warum die eingetragene Nummer so nicht geht (leer, Steuerzeichen, zu lang) – dann ist der Beleg nicht
+   *  ausstellbar. Schon vorhandene Nummern und unübliche Zeichen sind nur Hinweise und gehören nicht hierher. */
   eigene_nummer_fehler?: string | null;
+  /** Einstellung „Belegnummern automatisch vergeben“ (undefined = an, für Prüfungen ohne Beleg-Kontext); aus: die
+   *  Nummer wird beim Ausstellen eingetragen, `naechste_nummer` ist nur der Vorschlag */
+  automatisch?: boolean;
 }
 
 export const KLEINBETRAG_STANDARD_CENT = 25_000;
@@ -151,7 +155,11 @@ export function pflichtCheck(doc: BelegDokument, bausteine: readonly Baustein[],
   else if (doc.nummer) out.push({ label: 'Fortlaufende Nummer', ok: true, hint: doc.nummer });
   else if (optionen.eigene_nummer_fehler) out.push({ label: 'Fortlaufende Nummer', ok: false, hint: optionen.eigene_nummer_fehler });
   else if (optionen.eigene_nummer?.trim()) {
-    out.push({ label: 'Fortlaufende Nummer', ok: true, hint: `eigene Nummer ${optionen.eigene_nummer.trim()} – wird beim Finalisieren vergeben`, offen: true });
+    const wie = optionen.automatisch === false ? 'Nummer' : 'eigene Nummer';
+    out.push({ label: 'Fortlaufende Nummer', ok: true, hint: `${wie} ${optionen.eigene_nummer.trim()} – wird beim Finalisieren vergeben`, offen: true });
+  } else if (optionen.automatisch === false) {
+    const vorschlag = optionen.naechste_nummer ? ` (Vorschlag ${optionen.naechste_nummer})` : '';
+    out.push({ label: 'Fortlaufende Nummer', ok: true, hint: `trägst du beim Ausstellen ein${vorschlag}`, offen: true });
   } else {
     const naechste = optionen.naechste_nummer ? ` (${optionen.naechste_nummer})` : '';
     out.push({ label: 'Fortlaufende Nummer', ok: true, hint: `wird beim Finalisieren vergeben${naechste}`, offen: true });

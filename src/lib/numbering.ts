@@ -1,7 +1,11 @@
 /* Nummernkreise (ANLEITUNG §5 Tabelle nummernkreise, §6 „Laufende Nummern“, §6.10 „Nummernkreise (Muster mit Vorschau)“).
  * Reine Logik: Muster prüfen, Nummer formatieren, nächsten Stand berechnen. Vergeben wird atomar in Rust (nummern.rs:
  * eine Transaktion, Nummer erst beim Ausstellen, schon vergebene werden übersprungen, nie wiederverwenden).
- * Eigene Nummer je Beleg: eigeneNummerPruefen/standNachEigener (Rust spiegelt das). Tests: numbering.test.ts
+ * Belegnummern (Quittung, Rechnung, Angebot, Eigenbeleg) trägt man standardmäßig selbst ein (Entscheidung vom
+ * 29.11.2026); die Kreise liefern dann nur den Vorschlag. Automatisch vergeben nur mit der Einstellung
+ * „Belegnummern automatisch vergeben“ (belegnummernAutomatisch). Schon vorhandene Nummern und unübliche Zeichen sind nur
+ * Hinweise (eigeneNummerHinweise), hart sind nur leer, Steuerzeichen und Länge (eigeneNummerFehler, wie Rust).
+ * Buchungs- und Kundennummern bleiben automatisch und eindeutig. Tests: numbering.test.ts
  *
  * Platzhalter im Muster:  {JJJJ} Jahr vierstellig · {JJ} Jahr zweistellig · {N…} laufende Nummer, mit Nullen auf so viele
  * Stellen aufgefüllt, wie N dastehen (1–8). Größere Nummern werden nicht abgeschnitten (RE-2026-1000).
@@ -172,7 +176,8 @@ export function musterKollidieren(a: string, b: string): boolean {
 /**
  * Prüft ein neues Muster für einen Kreis, bevor es gespeichert wird. null = in Ordnung.
  * - `vergebene`: alle Nummern, die es in der Zieltabelle schon gibt (buchungen, rechnungen bzw. kunden)
- * - `andere`: die übrigen Kreise, die in dieselbe Tabelle schreiben (rechnungen.nummer ist über alle Belegarten eindeutig)
+ * - `andere`: die übrigen Kreise, die in dieselbe Tabelle schreiben (Vorschläge und automatische Nummern sollen über alle
+ *   Belegarten verschieden bleiben, auch wenn rechnungen.nummer seit 0013 nicht mehr eindeutig ist)
  */
 export function musterWechselFehler(
   kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'>,
@@ -223,6 +228,9 @@ export function zaehlerSetzen(
   return { stand: { jahr: istJahresabhaengig(kreis.muster) ? jahrJetzt : 0, naechste: neu }, senkt: neu < v.laufend };
 }
 
+/** Schon vergebene Nummern: ein Set oder die Map der vorhandenen Belege (VorhandeneBelege) – gebraucht wird nur `has`. */
+export type NummernMenge = Pick<ReadonlySet<string>, 'has' | 'size'>;
+
 /**
  * Die Nummer, die die Vergabe wirklich vergibt: wie `naechsteNummer`, aber schon vergebene Nummern (`vergebene`, aus
  * der Tabelle des Kreises, auch gelöschte) werden übersprungen – wie `vergeben_mit` in nummern.rs. Nie rückwärts.
@@ -230,7 +238,7 @@ export function zaehlerSetzen(
 export function naechsteFreieNummer(
   kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'>,
   jahrJetzt: number,
-  vergebene: ReadonlySet<string> = new Set(),
+  vergebene: NummernMenge = new Set(),
 ): Vergabe {
   let v = naechsteNummer(kreis, jahrJetzt);
   // jede Runde überspringt eine andere vergebene Nummer, endet also spätestens nach vergebene.size Runden
@@ -240,15 +248,60 @@ export function naechsteFreieNummer(
   return v;
 }
 
-/* ---------- Eigene Nummer für einen Beleg (Beleg-Maske, Erfassen; geprüft wird beim Ausstellen in nummern.rs) ---------- */
+/* ---------- Belegnummer selbst eintragen (Beleg-Maske, Erfassen; geprüft wird beim Ausstellen in nummern.rs) ---------- */
 
-/** Prüft eine selbst eingetragene Belegnummer (Zeichen und Länge wie im Muster). null = in Ordnung. */
+/** Einstellung „Belegnummern automatisch vergeben“ (Einstellungen › Nummernkreise); fehlt sie, ist sie aus. */
+export const EINSTELLUNG_BELEGNUMMERN_AUTO = 'belegnummern_auto';
+
+/** Gespeicherten Wert lesen (wie nummern::automatisch in Rust): nur `true` schaltet die automatische Vergabe ein. */
+export const belegnummernAutomatisch = (wert: unknown): boolean => wert === true;
+
+/** Höchstlänge einer Belegnummer in Zeichen (wie MAX_NUMMER in nummern.rs). */
+export const MAX_NUMMER = 60;
+
+/** Schon vorhandene Belegnummern: Nummer ⇒ der (erste) Beleg, der sie trägt – für den Hinweis „gibt es schon“. */
+export type VorhandeneBelege = ReadonlyMap<string, { art: string; datum: string | null }>;
+
+/** Rechtlicher Hinweis bei selbst eingetragenen Nummern (§ 14 Abs. 4 Nr. 4 UStG). */
+export const HINWEIS_EINDEUTIG = 'Rechnungsnummern sollten rechtlich eindeutig sein – jede Nummer nur einmal vergeben.';
+
+export const HINWEIS_UNUEBLICH = 'Enthält Zeichen außer Buchstaben, Ziffern und - _ / . – das geht, ist aber unüblich';
+
+/**
+ * Prüft eine selbst eingetragene Belegnummer auf das, was das Ausstellen wirklich verhindert (wie eigene_nummer_fehler
+ * in nummern.rs): leer, länger als MAX_NUMMER Zeichen, Zeilenumbrüche oder Steuerzeichen. null = ausstellbar.
+ * Schon vorhandene Nummern und unübliche Zeichen sind nur Hinweise (eigeneNummerHinweise).
+ */
 export function eigeneNummerFehler(nummer: string): string | null {
   const n = nummer.trim();
-  if (!n) return 'Bitte eine Nummer eintragen.';
-  if ([...n].length > MAX_LAENGE) return `Die Nummer darf höchstens ${MAX_LAENGE} Zeichen lang sein.`;
-  if (!ERLAUBT.test(n)) return 'Erlaubt sind Buchstaben, Ziffern und - _ / . (keine Leerzeichen).';
+  if (!n) return 'Bitte eine Belegnummer eintragen.';
+  if ([...n].length > MAX_NUMMER) return `Die Nummer darf höchstens ${MAX_NUMMER} Zeichen lang sein.`;
+  if (/\p{Cc}/u.test(n)) return 'Die Nummer darf keine Zeilenumbrüche oder Steuerzeichen enthalten.';
   return null;
+}
+
+const ART_ANZEIGE: Readonly<Record<string, string>> = {
+  rechnung: 'Rechnung',
+  quittung: 'Quittung',
+  angebot: 'Angebot',
+  eigenbeleg: 'Eigenbeleg',
+  gutschrift: 'Gutschrift',
+  storno: 'Storno',
+};
+const datumDe = (iso: string): string => (/^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}` : iso);
+
+/** Hinweise zu einer eingetragenen Nummer (blockieren nie): gibt es schon (mit Art und Datum des Belegs), unübliche Zeichen. */
+export function eigeneNummerHinweise(eingabe: string, vorhandene?: VorhandeneBelege): string[] {
+  const n = eingabe.trim();
+  if (!n) return [];
+  const hinweise: string[] = [];
+  const da = vorhandene?.get(n);
+  if (da) {
+    const art = ART_ANZEIGE[da.art] ?? 'Beleg';
+    hinweise.push(`Diese Nummer gibt es schon: ${art} ${n}${da.datum ? ` vom ${datumDe(da.datum)}` : ''}`);
+  }
+  if (!ERLAUBT.test(n)) hinweise.push(HINWEIS_UNUEBLICH);
+  return hinweise;
 }
 
 /** Laufender Teil einer Nummer, wenn sie genau zum Muster im Jahr `jahr` passt (wie laufende_aus_nummer in Rust). */
@@ -282,37 +335,50 @@ export function standNachEigener(
 export interface EigeneNummerPruefung {
   /** fehler: so nicht ausstellbar · sprung: Zähler läuft danach dahinter weiter · luecke: liegt darunter · fremd: anderes Format */
   art: 'fehler' | 'sprung' | 'luecke' | 'fremd';
+  /** Rückmeldung (leer = nichts zu sagen) */
   text: string;
+  /** Hinweise im Warnstil (schon vorhanden, unübliche Zeichen) – blockieren nie */
+  hinweise: string[];
 }
 
 /**
- * Live-Rückmeldung zur eigenen Nummer im Nummernfeld. `kreis` = Kreis der Belegart (null = unbekannt, z. B. im
- * Browser ohne Datenbank), `vergebene` = alle Nummern der Tabelle rechnungen.
+ * Live-Rückmeldung zur eingetragenen Nummer im Nummernfeld. `kreis` = Kreis der Belegart (null = unbekannt, z. B. im
+ * Browser ohne Datenbank), `vorhandene` = schon vorhandene Belegnummern (rechnungen), `automatisch` = Einstellung
+ * „Belegnummern automatisch vergeben“ (sonst ist der Kreis nur der Vorschlag).
  */
 export function eigeneNummerPruefen(
   eingabe: string,
   kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'> | null,
   jahrBeleg: number,
-  vergebene: ReadonlySet<string> = new Set(),
+  vorhandene?: VorhandeneBelege,
+  automatisch = true,
 ): EigeneNummerPruefung {
   const nummer = eingabe.trim();
   const fehler = eigeneNummerFehler(nummer);
-  if (fehler) return { art: 'fehler', text: fehler };
-  if (vergebene.has(nummer)) return { art: 'fehler', text: `${nummer} ist schon vergeben – jede Nummer gibt es nur einmal.` };
-  if (!kreis) return { art: 'fremd', text: 'Wird beim Ausstellen geprüft.' };
+  if (fehler) return { art: 'fehler', text: fehler, hinweise: [] };
+  const hinweise = eigeneNummerHinweise(nummer, vorhandene);
+  if (!kreis) return { art: 'fremd', text: automatisch ? 'Wird beim Ausstellen geprüft.' : '', hinweise };
   const stand = standNachEigener(kreis, jahrBeleg, nummer);
   if (stand) {
     try {
-      const weiter = naechsteFreieNummer({ muster: kreis.muster, ...stand }, Math.max(jahrBeleg, stand.jahr), vergebene);
-      return { art: 'sprung', text: `Automatische Nummern laufen danach ab ${weiter.nummer} weiter.` };
+      const weiter = naechsteFreieNummer({ muster: kreis.muster, ...stand }, Math.max(jahrBeleg, stand.jahr), vorhandene);
+      const text = automatisch
+        ? `Automatische Nummern laufen danach ab ${weiter.nummer} weiter.`
+        : `Nächster Vorschlag danach: ${weiter.nummer}.`;
+      return { art: 'sprung', text, hinweise };
     } catch {
-      return { art: 'sprung', text: 'Automatische Nummern laufen danach hinter dieser Nummer weiter.' };
+      const text = automatisch ? 'Automatische Nummern laufen danach hinter dieser Nummer weiter.' : '';
+      return { art: 'sprung', text, hinweise };
     }
   }
   if (laufendeAusNummer(kreis.muster, jahrBeleg, nummer) !== null) {
-    return { art: 'luecke', text: 'Liegt unter der nächsten automatischen Nummer und füllt eine Lücke; der Zähler bleibt.' };
+    const text = automatisch
+      ? 'Liegt unter der nächsten automatischen Nummer und füllt eine Lücke; der Zähler bleibt.'
+      : 'Liegt unter dem nächsten Vorschlag; der Zähler bleibt.';
+    return { art: 'luecke', text, hinweise };
   }
-  return { art: 'fremd', text: 'Eigenes Format – die automatischen Nummern laufen unverändert weiter.' };
+  const text = automatisch ? 'Eigenes Format – die automatischen Nummern laufen unverändert weiter.' : '';
+  return { art: 'fremd', text, hinweise };
 }
 
 /* ---------- Anzeige in Einstellungen › Nummernkreise ---------- */
@@ -325,7 +391,7 @@ export function kreisVorschau(
   kreis: Pick<Nummernkreis, 'jahr' | 'naechste'>,
   muster: string,
   jahrJetzt: number,
-  vergebene?: ReadonlySet<string>,
+  vergebene?: NummernMenge,
 ): { nummer: string; laufend: number } | { fehler: string } {
   const fehler = musterFehler(muster);
   if (fehler) return { fehler };

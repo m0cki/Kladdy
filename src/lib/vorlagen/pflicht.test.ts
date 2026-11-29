@@ -23,19 +23,29 @@ describe('Pflichtangaben (§ 2.3)', () => {
     expect(pflichtTitel(rechnung(), l)).toBe('Rechnung: alle Pflichtangaben vorhanden');
   });
 
-  it('eigene Nummer: als Hinweis, ungültig bzw. vergeben ⇒ nicht ok', () => {
+  it('eigene Nummer: als Hinweis, ungültig ⇒ nicht ok', () => {
     const eigen = punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: ' RE-2026-012 ' }), 'Fortlaufende Nummer');
     expect(eigen).toMatchObject({ ok: true, offen: true });
     expect(eigen.hint).toContain('eigene Nummer RE-2026-012');
     const fehler = punkt(
-      pflichtCheck(rechnung(), standardVorlage('rechnung'), { eigene_nummer: 'RE-2026-001', eigene_nummer_fehler: 'RE-2026-001 ist schon vergeben' }),
+      pflichtCheck(rechnung(), standardVorlage('rechnung'), { eigene_nummer: '', eigene_nummer_fehler: 'Bitte eine Belegnummer eintragen.' }),
       'Fortlaufende Nummer',
     );
-    expect(fehler).toMatchObject({ ok: false, hint: 'RE-2026-001 ist schon vergeben' });
+    expect(fehler).toMatchObject({ ok: false, hint: 'Bitte eine Belegnummer eintragen.' });
     // leer = wie automatisch
     expect(punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: null }), 'Fortlaufende Nummer').hint).toContain(
       'RE-2026-007',
     );
+  });
+
+  it('ohne automatische Vergabe: kein Versprechen einer Nummer, nur der Vorschlag', () => {
+    const offen = punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', automatisch: false }), 'Fortlaufende Nummer');
+    expect(offen).toMatchObject({ ok: true, offen: true, hint: 'trägst du beim Ausstellen ein (Vorschlag RE-2026-007)' });
+    const eingetragen = punkt(
+      pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: 'RE 7', automatisch: false }),
+      'Fortlaufende Nummer',
+    );
+    expect(eingetragen).toMatchObject({ ok: true, hint: 'Nummer RE 7 – wird beim Finalisieren vergeben' });
   });
 
   it('§ 19-Baustein entfernt ⇒ nicht ok (Kleinunternehmer)', () => {

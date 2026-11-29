@@ -1,76 +1,113 @@
-/* Nummer eines Belegs vor dem Ausstellen (§6.6 „Eigene Nummer“): „Automatisch · RE-2026-007“ oder „Eigene Nummer“
- * (z. B. die vom Quittungsblock oder aus dem alten Programm). Dasselbe Feld in der Beleg-Maske und im Beleg-Kasten der
- * Erfassen-Schublade. Live-Rückmeldung aus lib/numbering.ts eigeneNummerPruefen (ungültig/schon vergeben in --neg,
- * „laufen danach ab … weiter“ bzw. „füllt eine Lücke“ neutral); verbindlich geprüft und vergeben wird beim Ausstellen
- * in Rust (nummern.rs eigene_uebernehmen). Gemerkt wird der Wunsch im Entwurf (entwurf_json.eigene_nummer). */
-import type { EigeneNummerPruefung } from '../../lib/numbering';
+/* Nummer eines Belegs vor dem Ausstellen (§6.6 „Belegnummer“). Dasselbe Feld in der Beleg-Maske und im Beleg-Kasten
+ * der Erfassen-Schublade.
+ * - Standard (Einstellung „Belegnummern automatisch vergeben“ aus): Nummer selbst eintragen, daneben der Vorschlag aus
+ *   dem Nummernkreis („Vorschlag: RE-2026-007 übernehmen“, ein Klick füllt das Feld). Leer = nicht ausstellbar.
+ * - Automatik an: „Automatisch · RE-2026-007“ oder „Eigene Nummer“ (z. B. die vom Quittungsblock).
+ * Live-Rückmeldung aus lib/numbering.ts eigeneNummerPruefen: hart (--neg) nur Steuerzeichen und Länge; schon vorhandene
+ * Nummer und unübliche Zeichen nur als Hinweis (warn). Verbindlich gesetzt wird beim Ausstellen in Rust (nummern.rs
+ * eigene_uebernehmen). Gemerkt wird die Eingabe im Entwurf (entwurf_json.eigene_nummer). */
+import { HINWEIS_EINDEUTIG, MAX_NUMMER, type EigeneNummerPruefung } from '../../lib/numbering';
 import { Seg } from '../ui/Seg';
 
 interface Props {
   /** Präfix für die IDs der Felder */
   id: string;
-  /** eigene Nummer wie eingegeben; null = automatisch */
+  /** eingetragene Nummer wie eingegeben; null = automatisch (nur mit `automatisch`) */
   wert: string | null;
   onChange: (wert: string | null) => void;
-  /** nächste automatische Nummer (schon vergebene übersprungen), null = unbekannt */
+  /** nächste Nummer des Kreises (schon vergebene übersprungen): Vorschau bzw. Vorschlag; null = unbekannt */
   naechste: string | null;
-  /** Rückmeldung zur eigenen Nummer (nur bei wert ≠ null) */
+  /** Rückmeldung zur eingetragenen Nummer */
   pruefung: EigeneNummerPruefung | null;
+  /** Einstellung „Belegnummern automatisch vergeben“ */
+  automatisch: boolean;
   disabled?: boolean;
 }
 
-export function NummerFeld({ id, wert, onChange, naechste, pruefung, disabled }: Props) {
-  const eigen = wert !== null;
+export function NummerFeld({ id, wert, onChange, naechste, pruefung, automatisch, disabled }: Props) {
+  const eingeben = !automatisch || wert !== null;
+  const text = wert ?? '';
   const hinweisId = `${id}-hint`;
+  // leer ist (noch) kein Fehler zum Anzeigen – das meldet der Pflichtangaben-Check beim Ausstellen
+  const fehler = pruefung?.art === 'fehler' && text.trim() !== '';
+  const doppelt = (pruefung?.hinweise ?? []).some((h) => h.startsWith('Diese Nummer gibt es schon'));
+  const uebernehmen = !automatisch && naechste && text.trim() !== naechste;
   return (
     <div className="field full nr-feld">
       <span className="field-label" id={`${id}-label`}>
         Belegnummer
       </span>
-      <Seg<'auto' | 'eigen'>
-        className="full"
-        ariaLabel="Belegnummer automatisch oder eigene"
-        value={eigen ? 'eigen' : 'auto'}
-        onChange={(v) => {
-          if (disabled) return;
-          onChange(v === 'eigen' ? (wert ?? '') : null);
-        }}
-        options={[
-          {
-            value: 'auto',
-            title: 'Fortlaufend aus dem Nummernkreis, vergeben beim Ausstellen',
-            label: naechste ? (
-              <>
-                Automatisch · <span className="mono">{naechste}</span>
-              </>
-            ) : (
-              'Automatisch'
-            ),
-          },
-          { value: 'eigen', title: 'Selbst eintragen, z. B. die Nummer vom Quittungsblock', label: 'Eigene Nummer' },
-        ]}
-      />
-      {eigen ? (
+      {automatisch ? (
+        <Seg<'auto' | 'eigen'>
+          className="full"
+          ariaLabel="Belegnummer automatisch oder eigene"
+          value={wert !== null ? 'eigen' : 'auto'}
+          onChange={(v) => {
+            if (disabled) return;
+            onChange(v === 'eigen' ? (wert ?? '') : null);
+          }}
+          options={[
+            {
+              value: 'auto',
+              title: 'Fortlaufend aus dem Nummernkreis, vergeben beim Ausstellen',
+              label: naechste ? (
+                <>
+                  Automatisch · <span className="mono">{naechste}</span>
+                </>
+              ) : (
+                'Automatisch'
+              ),
+            },
+            { value: 'eigen', title: 'Selbst eintragen, z. B. die Nummer vom Quittungsblock', label: 'Eigene Nummer' },
+          ]}
+        />
+      ) : null}
+      {eingeben ? (
         <>
           <input
             id={`${id}-eigen`}
-            className={`input mono ${pruefung?.art === 'fehler' ? 'invalid' : ''}`}
+            className={`input mono ${fehler ? 'invalid' : ''}`}
             aria-labelledby={`${id}-label`}
-            aria-invalid={pruefung?.art === 'fehler' ? true : undefined}
+            aria-invalid={fehler ? true : undefined}
             aria-describedby={hinweisId}
             placeholder={naechste ? `z. B. ${naechste}` : 'z. B. 2026/0815'}
             autoComplete="off"
             spellCheck={false}
-            maxLength={60}
+            maxLength={MAX_NUMMER}
             disabled={disabled}
-            value={wert}
+            value={text}
             onChange={(e) => onChange(e.target.value)}
           />
-          {pruefung ? (
-            <p className={`hint ${pruefung.art === 'fehler' ? 'neg' : ''}`} id={hinweisId} role={pruefung.art === 'fehler' ? 'alert' : undefined}>
-              {pruefung.text}
-            </p>
+          {uebernehmen ? (
+            <div className="chips">
+              <button
+                type="button"
+                className="chip"
+                disabled={disabled}
+                title="Nächste Nummer aus dem Nummernkreis eintragen (Einstellungen › Nummernkreise)"
+                onClick={() => onChange(naechste)}
+              >
+                Vorschlag: <span className="mono">{naechste}</span> übernehmen
+              </button>
+            </div>
           ) : null}
+          <div id={hinweisId}>
+            {fehler ? (
+              <p className="hint neg" role="alert">
+                {pruefung?.text}
+              </p>
+            ) : pruefung?.text && text.trim() ? (
+              <p className="hint">{pruefung.text}</p>
+            ) : null}
+            {!fehler
+              ? (pruefung?.hinweise ?? []).map((h) => (
+                  <p key={h} className="hint warn">
+                    {h}
+                  </p>
+                ))
+              : null}
+            {doppelt && !fehler ? <p className="hint">{HINWEIS_EINDEUTIG}</p> : null}
+          </div>
         </>
       ) : (
         <p className="hint" id={hinweisId}>

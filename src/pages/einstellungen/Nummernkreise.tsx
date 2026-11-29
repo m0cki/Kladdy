@@ -1,11 +1,15 @@
-/* Einstellungen › Nummernkreise (§5, §6.10 „Muster mit Vorschau“). `NummernkreisEinzeln` bettet einen Kreis ein
- * (Seite Vorlagen, Schublade „Nummernformat“). Pro Kreis: Muster mit Live-Vorschau der nächsten
- * Nummer und „Nächste laufende Nummer“ setzen, auch senken: Schon vergebene Nummern überspringt die Vergabe, keine
- * wird doppelt vergeben (GoBD). Die Vorschau zeigt die wirklich vergebene Nummer (naechsteFreieNummer).
+/* Einstellungen › Nummernkreise (§5, §6.10 „Muster mit Vorschau“). Oben der Schalter „Belegnummern automatisch
+ * vergeben“ (Standard aus: Belegnummern trägt man beim Ausstellen ein, die Kreise liefern dann nur den Vorschlag;
+ * Buchungs- und Kundennummern vergibt Kladdy immer). `NummernkreisEinzeln` bettet einen Kreis ein (Seite Vorlagen,
+ * Schublade „Nummernformat“). Pro Kreis: Muster mit Live-Vorschau der nächsten Nummer und „Nächste laufende Nummer“
+ * setzen, auch senken: Schon vergebene Nummern werden übersprungen. Die Vorschau zeigt die wirklich nächste Nummer
+ * (naechsteFreieNummer).
  * Prüfungen in lib/numbering.ts, Speichern samt Protokoll in lib/queries/nummernkreise.ts. Vergeben wird hier nichts. */
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { Check, Hash, Info, RotateCcw } from 'lucide-react';
+import { Switch } from '../../components/ui/Switch';
 import {
+  HINWEIS_EINDEUTIG,
   KREIS_REIHENFOLGE,
   NUMMER_NAMEN,
   STANDARD_MUSTER,
@@ -21,9 +25,11 @@ import {
   type NummernkreisId,
 } from '../../lib/numbering';
 import {
+  ladeBelegnummernAuto,
   ladeNummernkreise,
   nachbarn,
   nummernTabelle,
+  speichereBelegnummernAuto,
   speichereMuster,
   speichereZaehler,
   vergebeneInTabelle,
@@ -35,24 +41,57 @@ import { SetCard } from './SetRow';
 
 const diesesJahr = () => new Date().getFullYear();
 const zahl = (n: number) => n.toLocaleString('de-DE');
+const ladeSeite = async () => {
+  const [kreise, auto] = await Promise.all([ladeNummernkreise(), ladeBelegnummernAuto()]);
+  return { kreise, auto };
+};
+const BELEGKREISE: readonly NummernkreisId[] = ['quittung', 'rechnung', 'angebot', 'eigenbeleg'];
 
 export default function Nummernkreise() {
-  const { zustand, neuLaden, erneut } = useLaden(ladeNummernkreise);
+  const { zustand, neuLaden, erneut } = useLaden(ladeSeite);
+  const toast = useUi((s) => s.toast);
   if (zustand.status !== 'ok') return <Ladeansicht zustand={zustand} icon={Hash} was="Die Nummernkreise" erneut={erneut} />;
-  const kreise = zustand.daten;
+  const { kreise, auto } = zustand.daten;
   const jahr = diesesJahr();
+  const umschalten = async (an: boolean) => {
+    try {
+      await speichereBelegnummernAuto(an);
+      toast(an ? 'Belegnummern werden automatisch vergeben' : 'Belegnummern trägst du beim Ausstellen ein');
+      await neuLaden();
+    } catch (e) {
+      toast(`Speichern ging nicht: ${fehlerText(e)}`, 'warn');
+    }
+  };
 
   return (
     <>
       <SetCard title="Nummernkreise" i={1}>
+        <div className="toggle-row" data-setting="belegnummern-auto">
+          <span>
+            Belegnummern automatisch vergeben
+            <small>
+              {auto
+                ? 'Quittung, Rechnung, Angebot und Eigenbeleg bekommen beim Ausstellen die nächste Nummer; eine eigene lässt sich trotzdem eintragen.'
+                : 'Aus: Die Belegnummer trägst du beim Ausstellen selbst ein, mit Vorschlag aus dem Nummernkreis. Buchungs- und Kundennummern vergibt Kladdy immer.'}
+            </small>
+          </span>
+          <Switch checked={auto} onChange={(an) => void umschalten(an)} label="Belegnummern automatisch vergeben" />
+        </div>
+        <div className="set-note">
+          <Info />
+          <span>
+            {HINWEIS_EINDEUTIG} Eine schon vorhandene Nummer oder ungewöhnliche Zeichen zeigt Kladdy nur als Hinweis an –
+            die Verantwortung für eindeutige Rechnungsnummern (§ 14 UStG) liegt bei dir.
+          </span>
+        </div>
         <div className="set-row" data-setting="nummernkreise">
-          <MusterLegende jahr={jahr} />
+          <MusterLegende jahr={jahr} auto={auto} />
         </div>
       </SetCard>
 
       <SetCard title="Muster und nächste Nummer" i={2}>
         {kreise.map((k) => (
-          <KreisZeile key={k.id} kreis={k} alle={kreise} jahr={jahr} neuLaden={neuLaden} />
+          <KreisZeile key={k.id} kreis={k} alle={kreise} jahr={jahr} neuLaden={neuLaden} vorschlag={!auto && BELEGKREISE.includes(k.id)} />
         ))}
         {kreise.length < KREIS_REIHENFOLGE.length ? (
           <p className="hint warn">Nicht alle Nummernkreise wurden gefunden. Bitte die App neu starten.</p>
@@ -65,9 +104,10 @@ export default function Nummernkreise() {
 /** Ein Nummernkreis allein, z. B. in der Schublade „Nummernformat“ der Seite Vorlagen: dieselbe Zeile (Prüfung,
  *  Speichern, Protokoll) wie oben, darunter die Legende. `onGeaendert` nach jedem Speichern. */
 export function NummernkreisEinzeln({ id, onGeaendert }: { id: NummernkreisId; onGeaendert?: () => void }) {
-  const { zustand, neuLaden, erneut } = useLaden(ladeNummernkreise);
+  const { zustand, neuLaden, erneut } = useLaden(ladeSeite);
   if (zustand.status !== 'ok') return <Ladeansicht zustand={zustand} icon={Hash} was="Die Nummernkreise" erneut={erneut} />;
-  const kreis = zustand.daten.find((k) => k.id === id);
+  const { kreise, auto } = zustand.daten;
+  const kreis = kreise.find((k) => k.id === id);
   const jahr = diesesJahr();
   const nachSpeichern = async () => {
     await neuLaden();
@@ -77,21 +117,21 @@ export function NummernkreisEinzeln({ id, onGeaendert }: { id: NummernkreisId; o
     <>
       <section>
         {kreis ? (
-          <KreisZeile kreis={kreis} alle={zustand.daten} jahr={jahr} neuLaden={nachSpeichern} />
+          <KreisZeile kreis={kreis} alle={kreise} jahr={jahr} neuLaden={nachSpeichern} vorschlag={!auto && BELEGKREISE.includes(kreis.id)} />
         ) : (
           <p className="hint warn">Der Nummernkreis wurde nicht gefunden. Bitte die App neu starten.</p>
         )}
       </section>
       <section>
         <h3>So ist ein Muster aufgebaut</h3>
-        <MusterLegende jahr={jahr} />
+        <MusterLegende jahr={jahr} auto={auto} />
       </section>
     </>
   );
 }
 
-/** Platzhalter im Muster und die Regeln der Vergabe */
-function MusterLegende({ jahr }: { jahr: number }) {
+/** Platzhalter im Muster und die Regeln der Vergabe (`auto`: „Belegnummern automatisch vergeben“) */
+function MusterLegende({ jahr, auto }: { jahr: number; auto: boolean }) {
   return (
     <>
       <dl className="facts">
@@ -115,11 +155,13 @@ function MusterLegende({ jahr }: { jahr: number }) {
       <div className="set-note">
         <Info />
         <span>
-          <b>Nummern werden erst beim Ausstellen vergeben und nie wiederverwendet.</b> Mit Jahr im Muster beginnt ein Kreis
-          jedes Jahr wieder bei 1, ohne Jahr (Kundennummer) läuft er immer weiter. Die nächste Nummer lässt sich höher
-          oder niedriger setzen, etwa beim Umstieg aus einem anderen Programm; schon vergebene Nummern werden dabei
-          übersprungen. Einem einzelnen Beleg lässt sich beim Ausstellen auch eine eigene Nummer geben (Beleg-Maske,
-          „Eigene Nummer“), z. B. die vom Quittungsblock.
+          <b>Nummern gibt es erst beim Ausstellen; Entwürfe haben keine.</b> Mit Jahr im Muster beginnt ein Kreis jedes
+          Jahr wieder bei 1, ohne Jahr (Kundennummer) läuft er immer weiter. Die nächste Nummer lässt sich höher oder
+          niedriger setzen, etwa beim Umstieg aus einem anderen Programm; schon vergebene Nummern werden dabei
+          übersprungen.{' '}
+          {auto
+            ? 'Einem einzelnen Beleg lässt sich beim Ausstellen auch eine eigene Nummer geben („Eigene Nummer“), z. B. die vom Quittungsblock.'
+            : 'Belegnummern trägst du beim Ausstellen ein – die Muster für Quittung, Rechnung, Angebot und Eigenbeleg liefern dafür nur den Vorschlag.'}
         </span>
       </div>
     </>
@@ -131,9 +173,11 @@ interface ZeileProps {
   alle: readonly Nummernkreis[];
   jahr: number;
   neuLaden: () => Promise<void>;
+  /** Belegkreis ohne automatische Vergabe: Muster und Zähler liefern nur den Vorschlag */
+  vorschlag?: boolean;
 }
 
-function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
+function KreisZeile({ kreis, alle, jahr, neuLaden, vorschlag = false }: ZeileProps) {
   const toast = useUi((s) => s.toast);
   const id = `nk-${kreis.id}`;
   // Stand des Zählers (ohne Überspringen) – das steht im Feld; die Vorschau zeigt die wirklich vergebene Nummer
@@ -262,10 +306,13 @@ function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
   return (
     <div className="set-row nk-row" data-setting={id}>
       <div className="set-label">
-        <span>{NUMMER_NAMEN[kreis.id]}</span>
+        <span>
+          {NUMMER_NAMEN[kreis.id]}
+          {vorschlag ? <small> · für Vorschläge</small> : null}
+        </span>
         {'nummer' in vorschau ? (
           <span className="nk-next">
-            nächste
+            {vorschlag ? 'Vorschlag' : 'nächste'}
             <span className="chip strong">{vorschau.nummer}</span>
           </span>
         ) : null}
@@ -309,7 +356,7 @@ function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
           )}
         </div>
         <div className="field">
-          <label htmlFor={`${id}-zaehler`}>Nächste laufende Nummer</label>
+          <label htmlFor={`${id}-zaehler`}>{vorschlag ? 'Nächste laufende Nummer für Vorschläge' : 'Nächste laufende Nummer'}</label>
           <div className="row">
             <input
               id={`${id}-zaehler`}

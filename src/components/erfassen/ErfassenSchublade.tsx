@@ -566,6 +566,14 @@ export function ErfassenSchublade() {
         // oben geändert ⇒ die Änderung läuft in derselben Transaktion über den normalen Änderungsweg (Protokoll)
         const geaendert = formularSchluessel(form) !== start;
         const was = ertrag.art === 'rechnung' ? 'Rechnung' : 'Quittung';
+        // Belegnummer fehlt bzw. geht so nicht: das Feld steht hier in der Schublade, kein Umweg über die Maske
+        if (v.eigene?.art === 'fehler') {
+          ui.showToast({ key: 'ertrag-pflicht', text: v.eigene.text, icon: 'warn' });
+          const el = document.getElementById('bf-nummer-eigen');
+          el?.focus();
+          wackeln(el?.closest('.field') ?? null);
+          return;
+        }
         if (v.fehlt.length || !v.daten) {
           const fehlt = `Für die ${was} fehlt noch: ${v.fehlt.join(' · ')}`;
           if (geaendert) {
@@ -635,6 +643,14 @@ export function ErfassenSchublade() {
         // mit vorbereitetem Entwurf: genau dieser bekommt seine Nummer (Termin ⇒ erledigt, beides in Rust)
         const entwurfId = bezug?.entwurf?.id ?? null;
         const v = belegVorbereiten(form, ertrag, { ...ertragStamm, heute: h }, ertragBezug(bezug));
+        // Belegnummer fehlt bzw. geht so nicht: das Feld steht hier in der Schublade, kein Umweg über die Maske
+        if (v.eigene?.art === 'fehler') {
+          ui.showToast({ key: 'ertrag-pflicht', text: v.eigene.text, icon: 'warn' });
+          const el = document.getElementById('bf-nummer-eigen');
+          el?.focus();
+          wackeln(el?.closest('.field') ?? null);
+          return;
+        }
         if (v.fehlt.length || !v.daten) {
           const pfad = entwurfId != null ? `/belege/${entwurfId}` : maskenPfad(ertrag.art, {
             betrag: r.daten.betrag_cent,

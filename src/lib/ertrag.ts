@@ -11,7 +11,14 @@
 import { kundeAufloesen, type Formular, type Zahlungsart } from './buchungen';
 import { formatBetrag, parseBetrag } from './money';
 import type { Firma } from './firma';
-import { eigeneNummerPruefen, naechsteFreieNummer, type EigeneNummerPruefung, type Nummernkreis } from './numbering';
+import {
+  eigeneNummerPruefen,
+  naechsteFreieNummer,
+  type EigeneNummerPruefung,
+  type Nummernkreis,
+  type NummernMenge,
+  type VorhandeneBelege,
+} from './numbering';
 import type { UstModus } from './queries/einstellungen';
 import type { VorlagenWahl } from './queries/vorlagen';
 import {
@@ -69,7 +76,8 @@ export interface Ertrag {
   /** „Nur buchen“: eine Papierquittung liegt im Ordner (ohne eingetragene Nummer wird die Buchung als „Papier“ belegt);
    *  null = noch nicht gewählt ⇒ folgt dem Zahlungsweg (bar ⇒ ja), siehe papierGewaehlt */
   papier: boolean | null;
-  /** „Beleg erstellen“: eigene Nummer statt der automatischen (wie eingegeben; null = automatisch), BelegFormular.eigeneNummer */
+  /** „Beleg erstellen“: eingetragene Belegnummer (wie eingegeben), BelegFormular.eigeneNummer; null = automatisch, nur
+   *  mit der Einstellung „Belegnummern automatisch vergeben“ – sonst zählt null wie ein leeres Feld */
   eigeneNummer: string | null;
 }
 
@@ -196,7 +204,7 @@ export function naechsteBelegNummer(
   art: Belegart | 'buchung',
   datum: string,
   heute: string,
-  vergebene?: ReadonlySet<string>,
+  vergebene?: NummernMenge,
 ): string | null {
   const kreis = kreise.find((k) => k.id === art);
   if (!kreis) return null;
@@ -302,8 +310,11 @@ export interface ErtragKontext {
   /** Zahlungsziel neuer Rechnungen in Tagen (Einstellungen › Belege) */
   zahlungszielTage: number;
   heute: string;
-  /** schon vergebene Nummern (rechnungen, buchungen) – für die Vorschau der nächsten Nummer und die eigene Nummer */
-  vergebene?: { rechnungen: ReadonlySet<string>; buchungen: ReadonlySet<string> };
+  /** schon vergebene Nummern (Belege mit Art und Datum, Buchungen) – für Vorschlag bzw. Vorschau der nächsten Nummer
+   *  und die Hinweise zur eingetragenen Nummer */
+  vergebene?: { rechnungen: VorhandeneBelege; buchungen: ReadonlySet<string> };
+  /** Einstellung „Belegnummern automatisch vergeben“ (Standard aus: die Nummer wird eingetragen, §6.6) */
+  belegnummernAuto: boolean;
 }
 
 /** Bekannter Kunde mit Anschrift in der Kartei? Dann druckt der Beleg diese, sonst die eingegebene. */
@@ -445,8 +456,9 @@ export interface BelegVorbereitet {
   dokument: BelegDokument;
   /** Bausteine wie gedruckt (werden beim Ausstellen eingefroren) */
   gedruckt: Baustein[];
+  /** nächste Nummer des Kreises: bei automatischer Vergabe die Vorschau, sonst der Vorschlag zum Übernehmen */
   naechste: string | null;
-  /** Rückmeldung zur eigenen Nummer (null = automatisch) */
+  /** Rückmeldung zur eingetragenen Nummer (null = automatisch) */
   eigene: EigeneNummerPruefung | null;
   /** fehlende Pflichtangaben (§2.3) bzw. Eingabefehler – leer = ausstellbar */
   fehlt: string[];
@@ -458,7 +470,9 @@ export interface BelegVorbereitet {
 
 /** Alles für beleg_ausstellen – samt Pflichtangaben-Check wie in der Maske (mit `bezug`: zum Termin bzw. den Entwurf). */
 export function belegVorbereiten(f: Formular, e: Ertrag, ctx: ErtragKontext, bezug: ErtragBezug | null = null): BelegVorbereitet {
-  const formular = belegFormular(f, e, ctx, bezug);
+  const roh = belegFormular(f, e, ctx, bezug);
+  // ohne automatische Vergabe gibt es kein „automatisch“: die Nummer wird eingetragen (leer = fehlt)
+  const formular = !ctx.belegnummernAuto && roh.eigeneNummer === null ? { ...roh, eigeneNummer: '' } : roh;
   const dokument = formularZuDokument(formular, { kunden: ctx.kunden, firma: ctx.firma, ustModus: ctx.ustModus, logo: ctx.logo });
   const vorlage = vorlageFuer(e, ctx.vorlagen);
   const gedruckt = bausteineFuer(dokument, vorlage.bausteine).filter((b) => istBausteinTyp(b.typ));
@@ -467,13 +481,20 @@ export function belegVorbereiten(f: Formular, e: Ertrag, ctx: ErtragKontext, bez
   const eigene =
     formular.eigeneNummer === null
       ? null
-      : eigeneNummerPruefen(formular.eigeneNummer, ctx.kreise.find((k) => k.id === e.art) ?? null, jahr, ctx.vergebene?.rechnungen);
+      : eigeneNummerPruefen(
+          formular.eigeneNummer,
+          ctx.kreise.find((k) => k.id === e.art) ?? null,
+          jahr,
+          ctx.vergebene?.rechnungen,
+          ctx.belegnummernAuto,
+        );
   const kennwerte = ctx.kennwerte.get(jahr) ?? [...ctx.kennwerte.values()].pop() ?? {};
   const pflicht = pflichtCheck(dokument, gedruckt, {
     kleinbetrag_cent: kennwerte.kleinbetragsrechnung_cent ?? KLEINBETRAG_STANDARD_CENT,
     naechste_nummer: naechste,
     eigene_nummer: formular.eigeneNummer,
     eigene_nummer_fehler: eigene?.art === 'fehler' ? eigene.text : null,
+    automatisch: ctx.belegnummernAuto,
   });
   const fehlt = pflicht.filter((p) => !p.ok).map((p) => p.label);
   const d = formularZuDaten(formular, ctx.kunden);

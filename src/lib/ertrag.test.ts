@@ -34,7 +34,7 @@ import {
   type ErtragKontext,
 } from './ertrag';
 import { formatBetrag } from './money';
-import type { Nummernkreis } from './numbering';
+import { HINWEIS_UNUEBLICH, type Nummernkreis } from './numbering';
 import { neuesFormular, type BelegFormular, type BelegZeile, type KundeAnschrift } from './rechnungen';
 import { BEISPIEL_FIRMA } from './vorlagen/beispiel';
 import { standardVorlage } from './vorlagen/standard';
@@ -66,6 +66,7 @@ const ctx: ErtragKontext = {
   },
   zahlungszielTage: 14,
   heute: HEUTE,
+  belegnummernAuto: true,
 };
 
 const formular = (x: Partial<Formular> = {}): Formular => ({
@@ -467,7 +468,15 @@ describe('zum Termin bzw. mit vorbereitetem Entwurf (§6.5)', () => {
 });
 
 describe('eigene Nummer und schon vergebene Nummern', () => {
-  const vergebene = { rechnungen: new Set(['QU-2026-105', 'QU-2026-106', 'QU-2026-120']), buchungen: new Set(['2026-0240']) };
+  const beleg = (art: string, datum: string) => ({ art, datum });
+  const vergebene = {
+    rechnungen: new Map([
+      ['QU-2026-105', beleg('quittung', '2026-10-01')],
+      ['QU-2026-106', beleg('quittung', '2026-10-02')],
+      ['QU-2026-120', beleg('rechnung', '2026-11-03')],
+    ]),
+    buchungen: new Set(['2026-0240']),
+  };
   const mitVergebenen: ErtragKontext = { ...ctx, vergebene };
 
   it('Vorschau der nächsten Nummer überspringt vergebene', () => {
@@ -482,17 +491,39 @@ describe('eigene Nummer und schon vergebene Nummern', () => {
     expect(v.formular.eigeneNummer).toBe('QU-2026-130');
     expect(v.dokument.nummer_vorschau).toBe('QU-2026-130');
     expect(v.daten?.zusatz).toMatchObject({ eigene_nummer: 'QU-2026-130' });
-    expect(v.eigene).toEqual({ art: 'sprung', text: 'Automatische Nummern laufen danach ab QU-2026-131 weiter.' });
+    expect(v.eigene).toEqual({ art: 'sprung', text: 'Automatische Nummern laufen danach ab QU-2026-131 weiter.', hinweise: [] });
     expect(v.fehlt).toEqual([]);
     expect(belegVorbereiten(formular(), ertrag({ eigeneNummer: 'QU-2026-050' }), mitVergebenen).eigene?.art).toBe('luecke');
-    expect(belegVorbereiten(formular(), ertrag({ eigeneNummer: 'Block 7' }), mitVergebenen).eigene?.art).toBe('fehler');
+    // unübliche Zeichen: nur ein Hinweis, ausstellbar
+    const block = belegVorbereiten(formular(), ertrag({ eigeneNummer: 'Block 7' }), mitVergebenen);
+    expect(block.eigene).toMatchObject({ art: 'fremd', hinweise: [HINWEIS_UNUEBLICH] });
+    expect(block.fehlt).toEqual([]);
   });
 
-  it('schon vergeben oder leer ⇒ nicht ausstellbar', () => {
+  it('schon vorhanden ⇒ nur Hinweis; leer oder Zeilenumbruch ⇒ nicht ausstellbar', () => {
     const doppelt = belegVorbereiten(formular(), ertrag({ eigeneNummer: 'QU-2026-120' }), mitVergebenen);
-    expect(doppelt.eigene?.art).toBe('fehler');
-    expect(doppelt.fehlt).toContain('Fortlaufende Nummer');
+    expect(doppelt.eigene?.hinweise).toEqual(['Diese Nummer gibt es schon: Rechnung QU-2026-120 vom 03.11.2026']);
+    expect(doppelt.eigene?.art).not.toBe('fehler');
+    expect(doppelt.fehlt).toEqual([]);
     expect(belegVorbereiten(formular(), ertrag({ eigeneNummer: '' }), mitVergebenen).fehlt).toContain('Fortlaufende Nummer');
+    expect(belegVorbereiten(formular(), ertrag({ eigeneNummer: 'QU\n1' }), mitVergebenen).fehlt).toContain('Fortlaufende Nummer');
+  });
+
+  it('ohne automatische Vergabe (Standard): Nummer eintragen, die nächste ist nur der Vorschlag', () => {
+    const aus: ErtragKontext = { ...mitVergebenen, belegnummernAuto: false };
+    // nichts eingetragen ⇒ nicht ausstellbar, mit klarer Meldung
+    const leer = belegVorbereiten(formular(), ertrag(), aus);
+    expect(leer.formular.eigeneNummer).toBe('');
+    expect(leer.eigene).toEqual({ art: 'fehler', text: 'Bitte eine Belegnummer eintragen.', hinweise: [] });
+    expect(leer.fehlt).toContain('Fortlaufende Nummer');
+    expect(leer.naechste).toBe('QU-2026-107');
+    // Vorschlag übernommen ⇒ ausstellbar
+    const v = belegVorbereiten(formular(), ertrag({ eigeneNummer: 'QU-2026-107' }), aus);
+    expect(v.fehlt).toEqual([]);
+    expect(v.eigene).toEqual({ art: 'sprung', text: 'Nächster Vorschlag danach: QU-2026-108.', hinweise: [] });
+    expect(v.dokument.nummer_vorschau).toBe('QU-2026-107');
+    // doppelt geht auch hier (nur Hinweis)
+    expect(belegVorbereiten(formular(), ertrag({ eigeneNummer: 'QU-2026-105' }), aus).fehlt).toEqual([]);
   });
 
   it('Vorlage aus der Vorbelegung (Vorlagen › „Damit ausstellen“)', () => {

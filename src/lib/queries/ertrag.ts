@@ -5,7 +5,7 @@ import type { ErtragKontext, ErtragsArt } from '../ertrag';
 import type { BelegZeile } from '../rechnungen';
 import { ladeBelegEinstellungen, ladeFirma, ladeUstModus } from './einstellungen';
 import { ladeFirmenlogo } from './firmenlogo';
-import { ladeNummernkreise, vergebeneInTabelle } from './nummernkreise';
+import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle, vorhandeneBelege } from './nummernkreise';
 import { ladeKundenAnschrift, ladeOffeneRechnungen, ladePositionsVorschlaege } from './rechnungen';
 import { ladeKennwerte } from './steuer';
 import { ladeVorlagenFuerArt } from './vorlagen';
@@ -21,7 +21,7 @@ export interface ErtragStamm extends Omit<ErtragKontext, 'heute'> {
 }
 
 export async function ladeErtragStamm(): Promise<ErtragStamm> {
-  const [kunden, firma, ustModus, kreise, kennwerte, einstellungen, quittung, rechnung, offene, logo, vorschlaege, rechnungen, buchungen] = await Promise.all([
+  const [kunden, firma, ustModus, kreise, kennwerte, einstellungen, quittung, rechnung, offene, logo, vorschlaege, rechnungen, buchungen, belegnummernAuto] = await Promise.all([
     ladeKundenAnschrift(),
     ladeFirma(),
     ladeUstModus(),
@@ -35,8 +35,9 @@ export async function ladeErtragStamm(): Promise<ErtragStamm> {
     // Vorschläge sind nur eine Hilfe – fehlen sie, geht das Erfassen trotzdem
     ladePositionsVorschlaege().catch(() => []),
     // vergebene Nummern: nur für die Vorschau (nächste Nummer, eigene Nummer); geprüft wird beim Ausstellen in Rust
-    vergebeneInTabelle('rechnungen').catch(() => new Set<string>()),
+    vorhandeneBelege().catch(() => new Map<string, { art: string; datum: string | null }>()),
     vergebeneInTabelle('buchungen').catch(() => new Set<string>()),
+    ladeBelegnummernAuto(),
   ]);
   return {
     kunden,
@@ -52,5 +53,6 @@ export async function ladeErtragStamm(): Promise<ErtragStamm> {
     offene,
     vorschlaege,
     vergebene: { rechnungen, buchungen },
+    belegnummernAuto,
   };
 }

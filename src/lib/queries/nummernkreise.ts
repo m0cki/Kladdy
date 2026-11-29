@@ -4,12 +4,22 @@
  * Stands (ändert sich der Kreis zwischendurch, wird nichts geschrieben). Logik und Prüfungen in lib/numbering.ts.
  * Protokoll: tabelle 'nummernkreise', schluessel = Kreis-ID ('rechnung'). */
 import { abfrage, ausfuehren, nacheinander } from '../db';
-import { KREIS_NAMEN, KREIS_REIHENFOLGE, type Nummernkreis, type NummernkreisId } from '../numbering';
+import {
+  belegnummernAutomatisch,
+  EINSTELLUNG_BELEGNUMMERN_AUTO,
+  KREIS_NAMEN,
+  KREIS_REIHENFOLGE,
+  type Nummernkreis,
+  type NummernkreisId,
+  type VorhandeneBelege,
+} from '../numbering';
+import { einstellungLesen, einstellungSchreiben } from './einstellungen';
 import { protokollieren } from './protokoll';
 
 export type NummernTabelle = 'buchungen' | 'rechnungen' | 'kunden';
 
-/** Wo die Nummern eines Kreises landen. rechnungen.nummer ist über alle Belegarten eindeutig. */
+/** Wo die Nummern eines Kreises landen. buchungen.nummer und kunden.nummer sind eindeutig, rechnungen.nummer seit 0013
+ *  nicht mehr (Belegnummern trägt man selbst ein; doppelt ist nur ein Hinweis). */
 export function nummernTabelle(id: NummernkreisId): NummernTabelle {
   if (id === 'buchung') return 'buchungen';
   if (id === 'kunde') return 'kunden';
@@ -47,6 +57,26 @@ export async function vergebeneInTabelle(tabelle: NummernTabelle): Promise<Set<s
   );
   return new Set(zeilen.map((z) => String(z.nummer)));
 }
+
+/**
+ * Alle Belegnummern mit dem (ersten) Beleg, der sie trägt – für den Hinweis „Diese Nummer gibt es schon: Rechnung
+ * RE-2026-005 vom 03.11.2026“ und als Menge der vergebenen für den Vorschlag. Ausgestellte Belege werden nie gelöscht.
+ */
+export async function vorhandeneBelege(): Promise<VorhandeneBelege> {
+  const zeilen = await abfrage<{ nummer: string; art: string; datum: string | null }>(
+    'SELECT nummer, art, datum FROM rechnungen WHERE nummer IS NOT NULL ORDER BY id',
+  );
+  const m = new Map<string, { art: string; datum: string | null }>();
+  for (const z of zeilen) {
+    const n = String(z.nummer);
+    if (!m.has(n)) m.set(n, { art: z.art, datum: z.datum });
+  }
+  return m;
+}
+
+/** „Belegnummern automatisch vergeben“ (Einstellungen › Nummernkreise); Standard aus. */
+export const ladeBelegnummernAuto = async (): Promise<boolean> => belegnummernAutomatisch(await einstellungLesen(EINSTELLUNG_BELEGNUMMERN_AUTO));
+export const speichereBelegnummernAuto = (an: boolean): Promise<boolean> => einstellungSchreiben(EINSTELLUNG_BELEGNUMMERN_AUTO, an);
 
 /** Alle schon vergebenen Nummern in der Tabelle des Kreises. */
 export async function vergebeneNummern(id: NummernkreisId): Promise<string[]> {

@@ -13,7 +13,7 @@ import { pdfOeffnenFuer } from '../lib/belegaktionen';
 import { anzahlText } from '../lib/buchungen';
 import { bearbeiten, erfassen } from '../lib/erfassen';
 import { naechsteFreieNummer } from '../lib/numbering';
-import { ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
+import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
 import { ladeScans } from '../lib/queries/belege';
 import { ladeBelege } from '../lib/queries/rechnungen';
 import {
@@ -72,16 +72,18 @@ export default function Belege() {
   const datenStand = useUi((s) => s.datenStand);
   const laden = useCallback(async (): Promise<Daten> => {
     void datenStand; // nach jedem Schreibvorgang neu laden
-    const [belege, scans, kreise, vergebene] = await Promise.all([
+    const [belege, scans, kreise, vergebene, auto] = await Promise.all([
       ladeBelege(),
       ladeScans(),
       ladeNummernkreise(),
       vergebeneInTabelle('rechnungen').catch(() => new Set<string>()),
+      ladeBelegnummernAuto().catch(() => false),
     ]);
     const zeilen: ListenZeile[] = [...belege, ...scans.map(scanZeile)];
     const jahr = Number(heuteIso().slice(0, 4));
     const naechste: Partial<Record<Belegart, string>> = {};
-    for (const k of kreise) {
+    // ohne automatische Vergabe verspricht das Menü keine Nummer (sie wird beim Ausstellen eingetragen)
+    for (const k of auto ? kreise : []) {
       if (k.id === 'rechnung' || k.id === 'quittung' || k.id === 'angebot' || k.id === 'eigenbeleg') {
         try {
           // schon vergebene Nummern überspringt die Vergabe – die Vorschau auch

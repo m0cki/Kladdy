@@ -1,7 +1,8 @@
 /* „Beleg zum Ertrag“ in der Erfassen-Schublade (§6.4 Punkt 6, Prototyp buchungen.js renderBeleg/docPanelHTML/offenHTML):
  * drei Wege als Kacheln – Beleg erstellen (Standard) · Offene Rechnung zuordnen · Ohne eigenen Beleg.
- * - Beleg erstellen: Art Quittung | Rechnung (Vorauswahl aus Einstellungen › Belege), angezeigte Nummer bzw. eigene
- *   Nummer (NummerFeld: „Automatisch · QU-2026-105“ oder „Eigene Nummer“, z. B. vom Quittungsblock), Vorlage, bei
+ * - Beleg erstellen: Art Quittung | Rechnung (Vorauswahl aus Einstellungen › Belege), Belegnummer (NummerFeld:
+ *   standardmäßig eintragen, mit „Vorschlag: QU-2026-105 übernehmen“; mit der Einstellung „Belegnummern automatisch
+ *   vergeben“ „Automatisch · QU-2026-105“ oder „Eigene Nummer“, z. B. vom Quittungsblock), Vorlage, bei
  *   Rechnung „bereits bezahlt | noch offen“ samt Hinweisen zur Bankverbindung, Anschrift (sofern nicht in der
  *   Kundenkartei), Positionen (PositionenEditor wie in der Maske; die Summe ist der Betrag oben), Hinweis zu § 35a und
  *   Schritt 2 „Unterschriebenes Exemplar anhängen“ (eine Datei, wird nach dem Ausstellen an den Beleg gehängt).
@@ -80,8 +81,11 @@ export function BelegZumErtrag(props: Props) {
   const ArtIcon = ART_ICON[art];
   const naechste = stamm ? naechsteBelegNummer(stamm.kreise, art, form.zahlungsdatum, h, stamm.vergebene?.rechnungen) : null;
   const offene = stamm?.offene ?? [];
+  const auto = stamm?.belegnummernAuto ?? false;
+  // ohne Automatik verspricht die Kachel keine Nummer: sie zeigt die eingetragene, sonst die Art
+  const belegSub = (auto ? naechste : ertrag.eigeneNummer?.trim()) || (art === 'rechnung' ? 'Rechnung' : 'Quittung');
   const alleWege: { weg: Ertragsweg; icon: typeof Clock; label: string; sub: string }[] = [
-    { weg: 'beleg', icon: ArtIcon, label: 'Beleg erstellen', sub: naechste ?? (art === 'rechnung' ? 'Rechnung' : 'Quittung') },
+    { weg: 'beleg', icon: ArtIcon, label: 'Beleg erstellen', sub: belegSub },
     { weg: 'offen', icon: Clock, label: 'Offene Rechnung zuordnen', sub: offene.length ? `${offene.length} offen` : 'keine offen' },
     buchung
       ? { weg: 'ohne', icon: NotebookPen, label: 'Ohne eigenen Beleg', sub: 'bleibt wie gebucht' }
@@ -109,7 +113,7 @@ export function BelegZumErtrag(props: Props) {
             >
               <Icon />
               <b>{label}</b>
-              <small className={weg === 'beleg' && naechste ? 'mono' : undefined}>{sub}</small>
+              <small className={weg === 'beleg' && (auto ? naechste : ertrag.eigeneNummer?.trim()) ? 'mono' : undefined}>{sub}</small>
             </button>
           );
         })}
@@ -210,6 +214,7 @@ function BelegKasten({
   const tipp35a = hinweis35a(ertrag, form.zahlungsart);
   const offen = rechnungOffen(ertrag);
   const eigeneNr = ertrag.eigeneNummer?.trim() || null;
+  const auto = stamm.belegnummernAuto;
 
   return (
     <div className="bu-doc">
@@ -247,10 +252,16 @@ function BelegKasten({
         <span className="spacer" />
         <span
           className="bu-doc-nr"
-          title={eigeneNr ? 'Eigene Nummer – wird beim Speichern geprüft und vergeben' : 'Die Nummer wird beim Speichern vergeben – fortlaufend, ohne Lücken'}
+          title={
+            eigeneNr
+              ? 'Eingetragene Nummer – wird beim Speichern gesetzt'
+              : auto
+                ? 'Die Nummer wird beim Speichern vergeben – fortlaufend, ohne Lücken'
+                : 'Die Belegnummer trägst du unten ein'
+          }
         >
           <small>erhält Nr.</small>
-          <b>{eigeneNr ?? naechste ?? '—'}</b>
+          <b>{eigeneNr ?? (auto ? naechste : null) ?? '—'}</b>
         </span>
         <button
           type="button"
@@ -319,6 +330,7 @@ function BelegKasten({
           onChange={(eigeneNummer) => setErtrag({ eigeneNummer })}
           naechste={naechste}
           pruefung={vorbereitet?.eigene ?? null}
+          automatisch={auto}
         />
         {(vorbereitet?.bank ?? []).map((x) => (
           <p key={x.text} className={`hint full bu-bank-hint ${x.art === 'warn' ? 'warn' : ''}`}>
