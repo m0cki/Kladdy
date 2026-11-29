@@ -2,11 +2,13 @@
  * Zeitraum Monat · Jahr · Gesamt nach Belegdatum, Suche, Sortierung), Status-Menü je Art, Formular der Beleg-Maske
  * ⇄ Belegdokument (Vorschau, Pflichtangaben) ⇄ Eingabe für die Rust-Commands (src-tauri/src/rechnungen.rs).
  * Geld nur in Cent. Kunden per ID („Name · K-0012“, Nachfrage bei gleichem Namen wie in der Erfassen-Schublade).
- * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js. Tests: rechnungen.test.ts */
+ * Die Liste zeigt dazu abgelegte Belegdateien als Art „Scan“ (lib/scans.ts, ListenZeile = BelegZeile | ScanZeile).
+ * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js. Tests: rechnungen.test.ts, scans.test.ts */
 import { kundeAufloesen, kundenLabel, type KundeKurz, type Zahlungsart } from './buchungen';
 import type { Firma } from './firma';
 import { formatBetrag, parseBetrag } from './money';
 import type { UstModus } from './queries/einstellungen';
+import type { ScanZeile } from './scans';
 import { normalize } from './suche';
 import {
   EIGENBELEG_GRUENDE,
@@ -59,6 +61,11 @@ export interface BelegZeile {
   /** Buchungsnummer der verknüpften Zahlung (Quittung, bezahlte Rechnung, Eigenbeleg) */
   buchung_nummer?: string | null;
 }
+
+/** Zeile der Belegliste: Beleg aus `rechnungen` oder Belegdatei aus `belege` (art 'scan', lib/scans.ts). */
+export type ListenZeile = BelegZeile | ScanZeile;
+
+export const istScan = (z: ListenZeile): z is ScanZeile => z.art === 'scan';
 
 export const ART_NAME: Readonly<Record<ListenArt, string>> = {
   rechnung: 'Rechnung',
@@ -116,16 +123,22 @@ export const STATUS_BADGE: Readonly<Record<StatusSchluessel, { klasse: string; t
 };
 
 /** Zahl der überfälligen Rechnungen (Seitenleiste, roter Zähler). */
-export const anzahlUeberfaellig = (zeilen: readonly BelegZeile[], heute: string): number =>
-  zeilen.filter((z) => statusSchluessel(z, heute) === 'ueberfaellig').length;
+export const anzahlUeberfaellig = (zeilen: readonly ListenZeile[], heute: string): number => zeilen.filter((z) => istUeberfaellig(z, heute)).length;
+
+/** Überfällige Rechnung? (Scans nie) */
+export const istUeberfaellig = (z: ListenZeile, heute: string): boolean => !istScan(z) && statusSchluessel(z, heute) === 'ueberfaellig';
 
 /* ================= Filter, Zeitraum, Suche, Sortierung ================= */
 
 export type Reiter = 'alle' | 'offen' | 'bezahlt' | 'angebote' | 'entwuerfe';
 export const REITER: readonly { value: Reiter; label: string; titel: string }[] = [
-  { value: 'alle', label: 'Alle', titel: 'Alle ausgestellten Belege (mit Nummer) im gewählten Zeitraum – Offen, Bezahlt und Angebote sind Teile davon' },
+  {
+    value: 'alle',
+    label: 'Alle',
+    titel: 'Alle ausgestellten Belege (mit Nummer) und abgelegten Belegdateien im gewählten Zeitraum – Offen, Bezahlt und Angebote sind Teile davon',
+  },
   { value: 'offen', label: 'Offen', titel: 'Offene Rechnungen im gewählten Zeitraum' },
-  { value: 'bezahlt', label: 'Bezahlt', titel: 'Bezahlte Rechnungen, Quittungen und gebuchte Eigenbelege im gewählten Zeitraum' },
+  { value: 'bezahlt', label: 'Bezahlt', titel: 'Bezahlte Rechnungen, Quittungen, gebuchte Eigenbelege und Belegdateien gebuchter Zahlungen im gewählten Zeitraum' },
   { value: 'angebote', label: 'Angebote', titel: 'Angebote im gewählten Zeitraum (noch keine Einnahme)' },
   { value: 'entwuerfe', label: 'Entwürfe', titel: 'Entwürfe und für Termine vorbereitete Belege (noch ohne Nummer) im gewählten Zeitraum' },
 ];
@@ -138,8 +151,10 @@ export function reiterAusAdresse(r: string | null): Reiter | null {
 
 /** Belegregister: Alle = ausgestellte Belege (mit Nummer); Offen = offene Rechnungen; Bezahlt = bezahlte Rechnungen,
  * Quittungen und gebuchte Eigenbelege; Angebote = ausgestellte Angebote – zusammen „Alle“ (bis auf Stornos).
- * Entwürfe (noch ohne Nummer, auch für Termine vorbereitete) gehören nicht ins Register und stehen getrennt. */
-export function passtReiter(z: BelegZeile, r: Reiter): boolean {
+ * Entwürfe (noch ohne Nummer, auch für Termine vorbereitete) gehören nicht ins Register und stehen getrennt.
+ * Scans (Belegdateien): immer unter „Alle“, mit gebuchter (nicht stornierter) Buchung auch unter „Bezahlt“, nie „Offen“. */
+export function passtReiter(z: ListenZeile, r: Reiter): boolean {
+  if (istScan(z)) return r === 'alle' || (r === 'bezahlt' && z.status === 'gebucht');
   if (r === 'offen') return z.art === 'rechnung' && z.status === 'offen' && !!z.nummer;
   if (r === 'bezahlt') return z.status === 'bezahlt' && z.art !== 'angebot' && z.art !== 'storno';
   if (r === 'angebote') return z.art === 'angebot' && !!z.nummer;
@@ -167,9 +182,14 @@ const betragSuchtext = (cent: number): string => {
   return `${de} ${de.replace(/\./g, '')} ${de.replace(/\./g, '').replace(',', '.')}`;
 };
 
-/** Suchtext einer Zeile: Nummer (oder „Entwurf“), Kunde, Betreff, Betrag, Art. */
-export const heuhaufen = (z: BelegZeile): string =>
-  normalize([z.nummer ?? 'Entwurf', z.kunde_name ?? '', z.betreff ?? '', betragSuchtext(z.summe_cent), ART_NAME[z.art]].join(' '));
+/** Suchtext einer Zeile: Nummer (oder „Entwurf“), Kunde, Betreff, Betrag, Art; bei Scans Beleg- und Buchungsnummer,
+ *  Kunde bzw. Geschäft, Beschreibung, Dateiname, Betrag. */
+export const heuhaufen = (z: ListenZeile): string =>
+  istScan(z)
+    ? normalize(
+        [z.nummer ?? '', z.buchung_nummer ?? '', z.kunde_name ?? '', z.betreff, z.dateiname, z.buchung_id != null ? betragSuchtext(Math.abs(z.summe_cent)) : '', 'Scan'].join(' '),
+      )
+    : normalize([z.nummer ?? 'Entwurf', z.kunde_name ?? '', z.betreff ?? '', betragSuchtext(z.summe_cent), ART_NAME[z.art]].join(' '));
 
 export type SortFeld = 'nr' | 'kunde' | 'datum' | 'faellig' | 'betrag';
 export interface Sortierung {
@@ -181,25 +201,34 @@ export interface Sortierung {
 /** Start-Richtung je Spalte (Kunde und Fälligkeit aufsteigend, sonst neueste/größte zuerst). */
 export const SORT_START: Readonly<Record<SortFeld, 1 | -1>> = { nr: -1, kunde: 1, datum: -1, faellig: 1, betrag: -1 };
 
-/** Sortierwert „Fällig / Zahlung“: bei vorbereiteten Belegen der Termin. */
-export const faelligSchluessel = (z: BelegZeile): string =>
-  (istVorbereitet(z) && z.termin_datum ? `${z.termin_datum} ${z.termin_von ?? ''}` : (z.faellig_am ?? z.datum)) ?? '';
+/** Sortierwert „Fällig / Zahlung“: bei vorbereiteten Belegen der Termin, bei Scans das Zahlungsdatum. */
+export const faelligSchluessel = (z: ListenZeile): string =>
+  istScan(z)
+    ? (z.zahlungsdatum ?? z.datum ?? '')
+    : ((istVorbereitet(z) && z.termin_datum ? `${z.termin_datum} ${z.termin_von ?? ''}` : (z.faellig_am ?? z.datum)) ?? '');
+
+/** Im Belegregister (ausgestellt mit Nummer bzw. abgelegte Datei) – Entwürfe sortieren dahinter. */
+const imRegister = (z: ListenZeile): boolean => istScan(z) || !!z.nummer;
 
 const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 /** Belegregister: ausgestellte Belege nach Nummer bzw. Datum, Entwürfe (ohne Nummer) dahinter; andere Spalten nach ihrem Wert. */
-export function vergleiche(a: BelegZeile, b: BelegZeile, s: Sortierung): number {
+export function vergleiche(a: ListenZeile, b: ListenZeile, s: Sortierung): number {
   const r = s.richtung;
   if (s.feld === 'betrag') return r * (a.summe_cent - b.summe_cent) || b.id - a.id;
-  if (s.feld === 'kunde') return r * (a.kunde_name ?? '').localeCompare(b.kunde_name ?? '', 'de') || b.id - a.id;
+  if (s.feld === 'kunde') {
+    // ohne Kunde (Scans ohne Buchung, Barverkauf) immer hinten
+    if (!a.kunde_name !== !b.kunde_name) return a.kunde_name ? -1 : 1;
+    return r * (a.kunde_name ?? '').localeCompare(b.kunde_name ?? '', 'de') || b.id - a.id;
+  }
   if (s.feld === 'faellig') return r * text(faelligSchluessel(a), faelligSchluessel(b)) || text(a.nummer ?? '', b.nummer ?? '');
-  if (!a.nummer !== !b.nummer) return a.nummer ? -1 : 1;
+  if (imRegister(a) !== imRegister(b)) return imRegister(a) ? -1 : 1;
   if (s.feld === 'datum' || (a.datum !== b.datum && a.art !== b.art)) return r * text(a.datum ?? '', b.datum ?? '') || r * (a.id - b.id);
   return r * text(a.nummer ?? a.datum ?? '', b.nummer ?? b.datum ?? '') || r * (a.id - b.id);
 }
 
 export interface ListenErgebnis {
-  zeilen: BelegZeile[];
+  zeilen: ListenZeile[];
   /** Zähler an den Reitern: alle im selben Zeitraum (Ausgestellt = Offen + Bezahlt + Angebote/Stornos) */
   reiter: Record<Reiter, number>;
   ueberfaellig: number;
@@ -210,11 +239,11 @@ export interface ListenErgebnis {
 }
 
 export function filtere(
-  alle: readonly BelegZeile[],
+  alle: readonly ListenZeile[],
   o: { reiter: Reiter; q: string; zeitraum: Pick<Zeitraum, 'von' | 'bis'> | null; sortierung: Sortierung; heute: string },
 ): ListenErgebnis {
   const woerter = normalize(o.q.trim()).split(/\s+/).filter(Boolean);
-  const imZeitraum = (z: BelegZeile) => !o.zeitraum || (!!z.datum && z.datum >= o.zeitraum.von && z.datum <= o.zeitraum.bis);
+  const imZeitraum = (z: ListenZeile) => !o.zeitraum || (!!z.datum && z.datum >= o.zeitraum.von && z.datum <= o.zeitraum.bis);
   const imZr = alle.filter(imZeitraum);
   const reiter: Record<Reiter, number> = {
     alle: imZr.filter((z) => passtReiter(z, 'alle')).length,
@@ -237,7 +266,7 @@ export function filtere(
     .sort((a, b) => vergleiche(a, b, o.sortierung));
   // Überfälliges zuerst, damit der Hinweis „überfällig“ zu einer sichtbaren Zeile führt (nur bei der Standard-Sortierung)
   if (!suche && (o.sortierung.feld === 'nr' || (o.sortierung.feld === 'datum' && o.sortierung.richtung < 0)) && (o.reiter === 'alle' || o.reiter === 'offen')) {
-    const ueber = (z: BelegZeile) => statusSchluessel(z, o.heute) === 'ueberfaellig';
+    const ueber = (z: ListenZeile) => istUeberfaellig(z, o.heute);
     zeilen.sort((a, b) => Number(ueber(b)) - Number(ueber(a)));
   }
   return { zeilen, reiter, ueberfaellig: anzahlUeberfaellig(alle, o.heute), ohneZeitraum, offenFrueher };

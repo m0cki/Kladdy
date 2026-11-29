@@ -878,6 +878,23 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   dafür. „Offen“ = offene Rechnungen plus für geplante Termine vorbereitete Belege; „Bezahlt“ = bezahlte Rechnungen,
   Quittungen und gebuchte Eigenbelege; Entwürfe, Angebote und Stornos nur unter „Alle“. Spalten: Nr. · Art · Kunde · Betreff ·
   Datum · Fällig/Zahlung · Betrag · Status; Kunde als Text; unten nur die Anzahl.
+- **Belegdateien in der Liste (Art „Scan“):** Belege ist der Ort zum Erstellen **und** zum Wiederfinden der abgelegten
+  Dateien. Jede Zeile aus `belege`, die **nicht** zu einem Kladdy-Beleg gehört, erscheint als eigene Zeile: ausgeschlossen
+  sind Dateien mit `rechnung_id` (das abgelegte PDF eines ausgestellten Belegs – Art `rechnung_pdf`, hängt zusätzlich an
+  dessen Zahlung – und das unterschriebene Exemplar), jede Zeile der Art `rechnung_pdf` und jede, auf die ein Beleg als
+  `pdf_beleg_id`/`scan_beleg_id` zeigt. Übrig bleiben die an Buchungen angehängten Fremdbelege (PDF, Foto, E-Rechnung),
+  auch nach dem Löschen der Buchung (`buchung_id` NULL, §6.4 Schritt 8). Spalten: **Nr.** = Belegnummer der Buchung,
+  sonst ihre Buchungsnummer, sonst „—“ · **Art** „Scan“ mit Dateisymbol (Tooltip: Originalname und Dateityp) · **Kunde**
+  (per ID) bzw. Geschäft als Text · **Betreff** = Beschreibung der Buchung, sonst der Dateiname (beides vorhanden ⇒
+  Dateiname klein darunter) · **Datum** = Belegdatum der Buchung, sonst Zahlungsdatum, sonst Tag der Ablage (danach
+  filtert der Zeitraum) · **Fällig/Zahlung** = Zahlungsdatum · **Betrag** der Buchung (Ausgabe mit „−“ als Text, Einnahme
+  ohne Vorzeichen, storniert durchgestrichen; ohne Buchung „—“) · **Status** ohne Menü: „Gebucht“ (`--pos`), „Storniert“
+  (durchgestrichen) bzw. „Ohne Buchung“ (neutral). Reiter: immer unter **„Alle“**, mit gebuchter (nicht stornierter)
+  Buchung auch unter **„Bezahlt“**, **nie** unter „Offen“; die Zähler zählen sie mit, Suche (Nummer, Buchungsnummer,
+  Kunde/Geschäft, Beschreibung, Dateiname, Betrag) und Sortierung gehen über alle Zeilen. Klick auf die Zeile öffnet die
+  Buchung in der Erfassen-Schublade (wie „gebucht als …“), ohne bzw. mit stornierter Buchung die Datei; das Symbol ↗ rechts
+  öffnet immer die Datei im Standardprogramm. Dateien ändern sich nie (GoBD): kein Status-Menü, kein erneutes Verknüpfen
+  (der Trigger aus 0012 verbietet NULL ⇒ Wert). Logik `src/lib/scans.ts`, Lesen `ladeScans` in `lib/queries/belege.ts`.
 - **Zeitraum** rechts im Seitenkopf (neben „Vorlagen“ und „Neu“): **Monat · Quartal · Jahr · Gesamt** mit ‹ › (wie Ein- & Ausgänge, dazu „Gesamt“) (Standard beim Start:
   aktueller Monat), gefiltert nach Belegdatum. Ausnahmen: „Offen“ zeigt immer **alle** offenen Rechnungen (Überfällige
   zuerst, rot); die Suche durchsucht alle Zeiträume.

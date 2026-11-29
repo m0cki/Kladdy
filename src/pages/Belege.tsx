@@ -1,16 +1,20 @@
 /* Belege (§6.6): Liste nach laufender Nummer mit genau drei Reitern (Alle · Offen · Bezahlt), Suche,
  * Zeitraum Monat · Jahr · Gesamt nach Belegdatum (Offen und Suche über alle Zeiträume), Status-Menü am Badge, „Vorlagen“
  * und kleinem „Neu“-Menü mit den nächsten Nummern. Keine KPI-Kacheln, unten nur die Anzahl.
+ * Dazu die abgelegten Belegdateien (Art „Scan“, lib/scans.ts; ohne PDFs und unterschriebene Exemplare der Kladdy-Belege):
+ * unter „Alle“, mit gebuchter Zahlung auch unter „Bezahlt“, nie unter „Offen“. Klick öffnet die Buchung in der
+ * Erfassen-Schublade (ohne bzw. mit stornierter Buchung die Datei), das Symbol rechts die Datei. Kein Status-Menü (GoBD).
  * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js (renderListe); Logik in lib/rechnungen.ts. */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeftRight, ArrowRight, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, FileText, Handshake, Info, Paperclip, Printer, ReceiptEuro, Search, Stamp, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, FileText, Handshake, Info, Paperclip, Printer, ReceiptEuro, Search, Stamp, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { speichereQuelle } from '../lib/vorlagen/vorschau';
 import { pdfOeffnenFuer } from '../lib/belegaktionen';
 import { anzahlText } from '../lib/buchungen';
-import { erfassen } from '../lib/erfassen';
+import { bearbeiten, erfassen } from '../lib/erfassen';
 import { naechsteFreieNummer } from '../lib/numbering';
 import { ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
+import { ladeScans } from '../lib/queries/belege';
 import { ladeBelege } from '../lib/queries/rechnungen';
 import {
   ART_NAME,
@@ -20,22 +24,26 @@ import {
   SORT_START,
   faelligText,
   filtere,
+  istUeberfaellig,
   listenBetrag,
   listenZeitraum,
   statusSchluessel,
   type BelegZeile,
   type ListenArt,
+  type ListenZeile,
   type ListenZeitraumModus,
   type Reiter,
   type SortFeld,
   type Sortierung,
 } from '../lib/rechnungen';
+import { SCAN_BADGE, scanArtTitel, scanBetrag, scanStatusTitel, scanZeile, type ScanZeile } from '../lib/scans';
 import { heute as heuteIso, verschiebe } from '../lib/zeitraum';
-import type { Belegart } from '../lib/vorlagen/dokument';
+import { datumText, type Belegart } from '../lib/vorlagen/dokument';
 import { useUi } from '../store/ui';
 import { EmptyState } from '../components/ui/EmptyState';
 import { reveal } from '../components/ui/PageHead';
 import { Seg } from '../components/ui/Seg';
+import { DateiSymbol, belegAktion } from '../components/belege/BelegDateien';
 import { StatusKnopf, statusAktionAusfuehren } from '../components/belege/BelegStatus';
 import { Ladeansicht, useLaden } from './einstellungen/Laden';
 
@@ -58,13 +66,19 @@ let gemerkt: { reiter: Reiter; sortierung: Sortierung; modus: ListenZeitraumModu
   anker: heuteIso(),
 };
 
-type Daten = { zeilen: BelegZeile[]; naechste: Partial<Record<Belegart, string>> };
+type Daten = { zeilen: ListenZeile[]; naechste: Partial<Record<Belegart, string>> };
 
 export default function Belege() {
   const datenStand = useUi((s) => s.datenStand);
   const laden = useCallback(async (): Promise<Daten> => {
     void datenStand; // nach jedem Schreibvorgang neu laden
-    const [zeilen, kreise, vergebene] = await Promise.all([ladeBelege(), ladeNummernkreise(), vergebeneInTabelle('rechnungen').catch(() => new Set<string>())]);
+    const [belege, scans, kreise, vergebene] = await Promise.all([
+      ladeBelege(),
+      ladeScans(),
+      ladeNummernkreise(),
+      vergebeneInTabelle('rechnungen').catch(() => new Set<string>()),
+    ]);
+    const zeilen: ListenZeile[] = [...belege, ...scans.map(scanZeile)];
     const jahr = Number(heuteIso().slice(0, 4));
     const naechste: Partial<Record<Belegart, string>> = {};
     for (const k of kreise) {
@@ -239,7 +253,7 @@ function Kopf({ naechste, suche }: { naechste: Partial<Record<Belegart, string>>
           <FileText />
           Belege
         </h1>
-        <p className="page-sub">Alle Belege mit Nummer, auch Angebote · es zählt das Belegdatum</p>
+        <p className="page-sub">Alle Belege mit Nummer, auch Angebote, und abgelegte Belegdateien · es zählt das Belegdatum</p>
       </div>
       <div className="page-actions">
         {suche}
@@ -285,7 +299,7 @@ const SPALTEN: readonly { feld: SortFeld | null; label: string; klasse: string }
   { feld: 'betrag', label: 'Betrag', klasse: '' },
 ];
 
-function Liste({ zeilen, naechste }: { zeilen: BelegZeile[]; naechste: Partial<Record<Belegart, string>> }) {
+function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<Record<Belegart, string>> }) {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const h = heuteIso();
@@ -320,7 +334,7 @@ function Liste({ zeilen, naechste }: { zeilen: BelegZeile[]; naechste: Partial<R
   const r = useMemo(() => filtere(zeilen, { reiter, q, zeitraum: zr, sortierung, heute: h }), [zeilen, reiter, q, zr?.von, zr?.bis, sortierung, h]); // eslint-disable-line react-hooks/exhaustive-deps
   // überfällige Rechnungen, die filtere() bei der Standard-Sortierung vorne einreiht (Gruppenzeilen erklären das)
   const angeheftet =
-    !q.trim() && (sortierung.feld === 'nr' || sortierung.feld === 'datum') && sortierung.richtung < 0 && (reiter === 'alle' || reiter === 'offen') ? r.zeilen.filter((z) => statusSchluessel(z, h) === 'ueberfaellig').length : 0;
+    !q.trim() && (sortierung.feld === 'nr' || sortierung.feld === 'datum') && sortierung.richtung < 0 && (reiter === 'alle' || reiter === 'offen') ? r.zeilen.filter((z) => istUeberfaellig(z, h)).length : 0;
   const erster = zeilen.reduce((m, z) => (z.datum && z.datum < m ? z.datum : m), h);
   const letzter = zeilen.reduce((m, z) => (z.datum && z.datum > m ? z.datum : m), h);
   const zeitraum: ZeitraumSteuerung = {
@@ -490,7 +504,7 @@ function Liste({ zeilen, naechste }: { zeilen: BelegZeile[]; naechste: Partial<R
             <tbody>
               {r.zeilen.length ? (
                 r.zeilen.map((z, i) => (
-                  <Fragment key={z.id}>
+                  <Fragment key={`${z.art === 'scan' ? 's' : 'b'}${z.id}`}>
                   {angeheftet > 0 && i === 0 ? (
                     <tr className="bl-gruppe alarm">
                       <td colSpan={9}>Überfällig – zuerst gezeigt</td>
@@ -501,13 +515,11 @@ function Liste({ zeilen, naechste }: { zeilen: BelegZeile[]; naechste: Partial<R
                       <td colSpan={9}>Weitere Belege, neueste zuerst</td>
                     </tr>
                   ) : null}
-                  <Zeile
-                    key={z.id}
-                    z={z}
-                    heute={h}
-                    oeffnen={() => navigate(`/belege/${z.id}`)}
-                    aktion={(a) => statusAktionAusfuehren(a, z, navigate)}
-                  />
+                  {z.art === 'scan' ? (
+                    <ScanZeileTr z={z} />
+                  ) : (
+                    <Zeile z={z} heute={h} oeffnen={() => navigate(`/belege/${z.id}`)} aktion={(a) => statusAktionAusfuehren(a, z, navigate)} />
+                  )}
                   </Fragment>
                 ))
               ) : (
@@ -607,6 +619,81 @@ function Zeile({ z, heute, oeffnen, aktion }: { z: BelegZeile; heute: string; oe
               <Printer />
             </button>
           ) : null}
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** Belegdatei (Art „Scan“): Klick öffnet die Buchung in der Erfassen-Schublade, ohne bzw. mit stornierter Buchung die
+ *  Datei; das Symbol rechts öffnet immer die Datei (Standardprogramm). Badge ohne Menü – Dateien ändern sich nie. */
+function ScanZeileTr({ z }: { z: ScanZeile }) {
+  const datei = () => belegAktion('oeffnen', z.id);
+  const zurBuchung = z.status === 'gebucht' && z.buchung_id != null;
+  const oeffnen = () => (zurBuchung && z.buchung_id != null ? bearbeiten(z.buchung_id) : datei());
+  const onKey = (e: KeyboardEvent<HTMLTableRowElement>) => {
+    if (e.target !== e.currentTarget) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      oeffnen();
+    }
+  };
+  const badge = SCAN_BADGE[z.status];
+  const artTitel = scanArtTitel(z);
+  return (
+    <tr
+      className={`row ${z.status === 'storniert' ? 'is-storno' : ''}`}
+      tabIndex={0}
+      onClick={(e) => {
+        if (!(e.target as Element).closest('a, button')) oeffnen();
+      }}
+      onKeyDown={onKey}
+    >
+      <td className="l bl-nr">
+        {z.nummer ? (
+          <span className="bl-scannr" title={z.nummer_ist_buchung ? `Buchungsnummer ${z.nummer}` : `Belegnummer ${z.nummer}`}>
+            {z.nummer}
+          </span>
+        ) : (
+          <span className="bl-scannr leer">—</span>
+        )}
+        {z.buchung_nummer && !z.nummer_ist_buchung ? (
+          <small className="bl-buchnr" title={`Unter der Buchungsnummer ${z.buchung_nummer} steht die Zahlung in Ein- & Ausgänge.`}>
+            Buchung {z.buchung_nummer}
+          </small>
+        ) : null}
+      </td>
+      <td className="l bl-artc">
+        <span className="bl-art" title={artTitel}>
+          <DateiSymbol art={z.datei_art} />
+          <span>Scan</span>
+        </span>
+      </td>
+      <td className="l bl-kunde">
+        {z.kunde_name || '—'}
+        <small className="bl-sub2">{z.betreff}</small>
+      </td>
+      <td className="l bl-betreff">
+        {z.betreff}
+        {z.betreff_datei ? <small className="bl-datei">{z.betreff_datei}</small> : null}
+      </td>
+      <td className="num">{z.datum ? datumText(z.datum) : '—'}</td>
+      <td className="l bl-due">
+        <span className="muted-t" title={z.zahlungsdatum ? `Zahlungsdatum der Buchung ${z.buchung_nummer ?? ''}` : undefined}>
+          {z.zahlungsdatum ? datumText(z.zahlungsdatum) : '—'}
+        </span>
+      </td>
+      <td className="num bl-amt">{scanBetrag(z)}</td>
+      <td className="c">
+        <span className={`badge ${badge.klasse}`} title={scanStatusTitel(z)}>
+          {badge.text}
+        </span>
+      </td>
+      <td className="bl-acts">
+        <div className="row-acts">
+          <button type="button" className="icon-btn sm" title={`${z.dateiname} öffnen`} aria-label={`${z.dateiname} öffnen`} onClick={datei}>
+            <ExternalLink />
+          </button>
         </div>
       </td>
     </tr>
