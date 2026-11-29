@@ -419,6 +419,9 @@ export interface BelegFormular {
   terminId: number | null;
   /** schon erfasste Zahlung, die beim Ausstellen verknüpft wird */
   buchungId: number | null;
+  /** Eigene Nummer statt der automatischen (wie eingegeben; null = automatisch). Im Entwurf als
+   *  entwurf_json.eigene_nummer, nie in rechnungen.nummer: vergeben und geprüft wird erst beim Ausstellen (nummern.rs). */
+  eigeneNummer: string | null;
 }
 
 export const EINHEITEN = ['Stk.', 'Std.', 'pausch.', 'm', 'm²', 'lfm', 'km', 'Tag', 'Satz'] as const;
@@ -539,9 +542,12 @@ export function formularZuDokument(f: BelegFormular, ctx: DokumentKontext): Bele
   const art = f.art;
   const rechnungsartig = art === 'rechnung' || art === 'angebot';
   const quittiert = art === 'rechnung' && f.bezahltAm && f.bezahltAm <= f.datum ? { am: f.bezahltAm, zahlungsweg: f.zahlungsart } : null;
+  const eigene = f.eigeneNummer?.trim();
   return {
     art,
     nummer: null,
+    // eigene Nummer nur als Vorschau – vergeben wird sie erst beim Ausstellen
+    ...(eigene ? { nummer_vorschau: eigene } : {}),
     storniert: false,
     datum: f.datum,
     leistung_von: art === 'angebot' ? null : f.leistungVon || f.datum || null,
@@ -619,6 +625,8 @@ export function formularZuDaten(f: BelegFormular, kunden: readonly KundeAnschrif
   if (f.art === 'quittung' && f.mehrere) zusatz.mehrere = true;
   // Design der Vorlage merken; 'klassisch' ist der Standard und bleibt weg (alte Entwürfe haben keinen Schlüssel)
   if (f.vorlageDesign !== STANDARD_DESIGN) zusatz.vorlage_design = f.vorlageDesign;
+  // Wunsch „Eigene Nummer“ (auch noch leer, damit der Schalter bleibt); die Nummer selbst gibt es erst beim Ausstellen
+  if (f.eigeneNummer !== null) zusatz.eigene_nummer = f.eigeneNummer.slice(0, 100);
   // Kategorie nur beim Eigenbeleg (Ausgabe); die Einnahme-Kategorie setzt Rust beim Ausstellen
   const katEigen = f.art === 'eigenbeleg' ? (f.positionen[0]?.kategorieId ?? null) : null;
   const positionen = positionenAus(f).map((p) => ({
@@ -706,6 +714,7 @@ export function neuesFormular(v: NeuVorgabe, o: { heute: string; zielTage: Parti
     vorlageDesign: STANDARD_DESIGN,
     terminId: v.terminId ?? null,
     buchungId: v.buchungId ?? null,
+    eigeneNummer: null,
   };
 }
 
@@ -786,6 +795,7 @@ export function formularAusEntwurf(z: EntwurfZeile, positionen: readonly Positio
     vorlageDesign: designSchluessel(art, zusatz.vorlage_design),
     terminId: z.termin_id,
     buchungId: typeof zusatz.buchung_id === 'number' ? zusatz.buchung_id : null,
+    eigeneNummer: typeof zusatz.eigene_nummer === 'string' ? zusatz.eigene_nummer : null,
   };
 }
 
@@ -885,5 +895,6 @@ export function formularAusDokument(
     vorlageDesign: designSchluessel(d.art, extra.vorlageDesign),
     terminId: extra.terminId,
     buchungId: null,
+    eigeneNummer: null,
   };
 }

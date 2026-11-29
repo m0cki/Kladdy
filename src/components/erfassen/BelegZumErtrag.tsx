@@ -1,6 +1,7 @@
 /* „Beleg zum Ertrag“ in der Erfassen-Schublade (§6.4 Punkt 6, Prototyp buchungen.js renderBeleg/docPanelHTML/offenHTML):
  * drei Wege als Kacheln – Beleg erstellen (Standard) · Offene Rechnung zuordnen · Ohne eigenen Beleg.
- * - Beleg erstellen: Art Quittung | Rechnung (Vorauswahl aus Einstellungen › Belege), angezeigte Nummer, Vorlage, bei
+ * - Beleg erstellen: Art Quittung | Rechnung (Vorauswahl aus Einstellungen › Belege), angezeigte Nummer bzw. eigene
+ *   Nummer (NummerFeld: „Automatisch · QU-2026-105“ oder „Eigene Nummer“, z. B. vom Quittungsblock), Vorlage, bei
  *   Rechnung „bereits bezahlt | noch offen“ samt Hinweisen zur Bankverbindung, Anschrift (sofern nicht in der
  *   Kundenkartei), Positionen (PositionenEditor wie in der Maske; die Summe ist der Betrag oben), Hinweis zu § 35a und
  *   Schritt 2 „Unterschriebenes Exemplar anhängen“ (eine Datei, wird nach dem Ausstellen an den Beleg gehängt).
@@ -42,6 +43,7 @@ import { heute } from '../../lib/zeitraum';
 import { waehlbar, wahlName } from '../../lib/vorlagen/eigene';
 import { Seg } from '../ui/Seg';
 import { BelegDropzone, VorgemerkteBelege } from '../belege/BelegDateien';
+import { NummerFeld } from '../belege/NummerFeld';
 import { PositionenEditor } from '../belege/PositionenEditor';
 
 interface Props {
@@ -76,7 +78,7 @@ export function BelegZumErtrag(props: Props) {
   const h = heute();
   const art = ertrag.art;
   const ArtIcon = ART_ICON[art];
-  const naechste = stamm ? naechsteBelegNummer(stamm.kreise, art, form.zahlungsdatum, h) : null;
+  const naechste = stamm ? naechsteBelegNummer(stamm.kreise, art, form.zahlungsdatum, h, stamm.vergebene?.rechnungen) : null;
   const offene = stamm?.offene ?? [];
   const alleWege: { weg: Ertragsweg; icon: typeof Clock; label: string; sub: string }[] = [
     { weg: 'beleg', icon: ArtIcon, label: 'Beleg erstellen', sub: naechste ?? (art === 'rechnung' ? 'Rechnung' : 'Quittung') },
@@ -124,7 +126,7 @@ export function BelegZumErtrag(props: Props) {
       {stamm && ertrag.weg === 'offen' ? <OffeneListe offene={offene} ertrag={ertrag} heute={h} fehler={fehler?.text} onOffen={onOffen} /> : null}
       {ertrag.weg === 'ohne' && !buchung ? (
         <NurBuchen
-          buchung={stamm ? naechsteBelegNummer(stamm.kreise, 'buchung', h, h) : null}
+          buchung={stamm ? naechsteBelegNummer(stamm.kreise, 'buchung', h, h, stamm.vergebene?.buchungen) : null}
           papier={papierGewaehlt(ertrag, form.zahlungsart)}
           nummer={form.belegnummer}
           onPapier={(papier) => {
@@ -207,6 +209,7 @@ function BelegKasten({
   const kartei = karteiAnschrift(form, stamm.kunden);
   const tipp35a = hinweis35a(ertrag, form.zahlungsart);
   const offen = rechnungOffen(ertrag);
+  const eigeneNr = ertrag.eigeneNummer?.trim() || null;
 
   return (
     <div className="bu-doc">
@@ -242,9 +245,12 @@ function BelegKasten({
           ?
         </span>
         <span className="spacer" />
-        <span className="bu-doc-nr" title="Die Nummer wird beim Speichern vergeben – fortlaufend, ohne Lücken">
+        <span
+          className="bu-doc-nr"
+          title={eigeneNr ? 'Eigene Nummer – wird beim Speichern geprüft und vergeben' : 'Die Nummer wird beim Speichern vergeben – fortlaufend, ohne Lücken'}
+        >
           <small>erhält Nr.</small>
-          <b>{naechste ?? '—'}</b>
+          <b>{eigeneNr ?? naechste ?? '—'}</b>
         </span>
         <button
           type="button"
@@ -307,6 +313,13 @@ function BelegKasten({
             />
           </div>
         ) : null}
+        <NummerFeld
+          id="bf-nummer"
+          wert={ertrag.eigeneNummer}
+          onChange={(eigeneNummer) => setErtrag({ eigeneNummer })}
+          naechste={naechste}
+          pruefung={vorbereitet?.eigene ?? null}
+        />
         {(vorbereitet?.bank ?? []).map((x) => (
           <p key={x.text} className={`hint full bu-bank-hint ${x.art === 'warn' ? 'warn' : ''}`}>
             {x.art === 'warn' ? <TriangleAlert /> : <Landmark />}

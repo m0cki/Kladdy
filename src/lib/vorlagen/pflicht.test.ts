@@ -23,6 +23,21 @@ describe('Pflichtangaben (§ 2.3)', () => {
     expect(pflichtTitel(rechnung(), l)).toBe('Rechnung: alle Pflichtangaben vorhanden');
   });
 
+  it('eigene Nummer: als Hinweis, ungültig bzw. vergeben ⇒ nicht ok', () => {
+    const eigen = punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: ' RE-2026-012 ' }), 'Fortlaufende Nummer');
+    expect(eigen).toMatchObject({ ok: true, offen: true });
+    expect(eigen.hint).toContain('eigene Nummer RE-2026-012');
+    const fehler = punkt(
+      pflichtCheck(rechnung(), standardVorlage('rechnung'), { eigene_nummer: 'RE-2026-001', eigene_nummer_fehler: 'RE-2026-001 ist schon vergeben' }),
+      'Fortlaufende Nummer',
+    );
+    expect(fehler).toMatchObject({ ok: false, hint: 'RE-2026-001 ist schon vergeben' });
+    // leer = wie automatisch
+    expect(punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: null }), 'Fortlaufende Nummer').hint).toContain(
+      'RE-2026-007',
+    );
+  });
+
   it('§ 19-Baustein entfernt ⇒ nicht ok (Kleinunternehmer)', () => {
     const v = standardVorlage('rechnung').filter((b) => b.typ !== 'steuerhinweis');
     const l = pflichtCheck(rechnung(), v);

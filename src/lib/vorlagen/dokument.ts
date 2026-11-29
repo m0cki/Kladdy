@@ -89,6 +89,9 @@ export interface BelegDokument {
   art: Belegart;
   /** null = Entwurf */
   nummer: string | null;
+  /** nur Entwurf: selbst eingetragene Nummer für die Vorschau (BelegFormular.eigeneNummer); vergeben wird sie erst beim
+   *  Ausstellen, Rust entfernt das Feld aus dem Schnappschuss */
+  nummer_vorschau?: string | null;
   storniert: boolean;
   /** Belegdatum 'YYYY-MM-DD' (Eigenbeleg: Datum der Zahlung) */
   datum: string;
@@ -369,7 +372,7 @@ function platzhalterWerteRoh(doc: BelegDokument): Record<PlatzhalterName, string
   const s = belegSumme(doc);
   return {
     kunde: empfaenger(doc).anzeige,
-    nr: doc.nummer ?? '',
+    nr: doc.nummer ?? doc.nummer_vorschau ?? '',
     art: belegTitel(doc),
     datum: datumText(doc.datum),
     leistungsdatum: leistungText(doc),

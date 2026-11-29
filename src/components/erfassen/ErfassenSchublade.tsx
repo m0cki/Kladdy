@@ -602,6 +602,7 @@ export function ErfassenSchublade() {
             bausteine: v.gedruckt,
             kategorie_id: r.daten.kategorie_id,
             heute: h,
+            eigene_nummer: v.formular.eigeneNummer,
           });
           ui.datenGeaendert();
           const teile = [`${was} ${res.nummer} erstellt · mit Einnahme ${zeile.nummer} verknüpft`];
@@ -666,6 +667,7 @@ export function ErfassenSchublade() {
             bausteine: v.gedruckt,
             kategorie_id: r.daten.kategorie_id,
             heute: h,
+            eigene_nummer: v.formular.eigeneNummer,
           });
           ui.datenGeaendert();
           const teile = [offenRechnung ? `${res.nummer} ausgestellt · noch offen` : `Einnahme gespeichert · ${res.nummer} erstellt`];
@@ -757,7 +759,7 @@ export function ErfassenSchublade() {
   /* ---------- Kopf und Fuß ---------- */
   const typ = form?.typ ?? 'ausgabe';
   const titel = bearbeitung ? (nurLesen ? 'Buchung ansehen' : 'Buchung bearbeiten') : `${typName(typ)} erfassen`;
-  const naechsteBuchung = !zeile && !bearbeitung && ertragStamm && form ? naechsteBelegNummer(ertragStamm.kreise, 'buchung', heute(), heute()) : null;
+  const naechsteBuchung = !zeile && !bearbeitung && ertragStamm && form ? naechsteBelegNummer(ertragStamm.kreise, 'buchung', heute(), heute(), ertragStamm.vergebene?.buchungen) : null;
   const sub = zeile
     ? `Nr. ${zeile.nummer}${sp === 'storniert' ? ' · storniert' : sp === 'beleg' || sp === 'festgeschrieben' ? ' · festgeschrieben' : ''}`
     : bearbeitung

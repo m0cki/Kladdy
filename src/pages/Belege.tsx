@@ -9,8 +9,8 @@ import { speichereQuelle } from '../lib/vorlagen/vorschau';
 import { pdfOeffnenFuer } from '../lib/belegaktionen';
 import { anzahlText } from '../lib/buchungen';
 import { erfassen } from '../lib/erfassen';
-import { naechsteNummer } from '../lib/numbering';
-import { ladeNummernkreise } from '../lib/queries/nummernkreise';
+import { naechsteFreieNummer } from '../lib/numbering';
+import { ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
 import { ladeBelege } from '../lib/queries/rechnungen';
 import {
   ART_NAME,
@@ -64,13 +64,14 @@ export default function Belege() {
   const datenStand = useUi((s) => s.datenStand);
   const laden = useCallback(async (): Promise<Daten> => {
     void datenStand; // nach jedem Schreibvorgang neu laden
-    const [zeilen, kreise] = await Promise.all([ladeBelege(), ladeNummernkreise()]);
+    const [zeilen, kreise, vergebene] = await Promise.all([ladeBelege(), ladeNummernkreise(), vergebeneInTabelle('rechnungen').catch(() => new Set<string>())]);
     const jahr = Number(heuteIso().slice(0, 4));
     const naechste: Partial<Record<Belegart, string>> = {};
     for (const k of kreise) {
       if (k.id === 'rechnung' || k.id === 'quittung' || k.id === 'angebot' || k.id === 'eigenbeleg') {
         try {
-          naechste[k.id] = naechsteNummer(k, Math.max(jahr, k.jahr)).nummer;
+          // schon vergebene Nummern überspringt die Vergabe – die Vorschau auch
+          naechste[k.id] = naechsteFreieNummer(k, Math.max(jahr, k.jahr), vergebene).nummer;
         } catch {
           /* kaputtes Muster: dann ohne Vorschau */
         }

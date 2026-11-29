@@ -367,4 +367,44 @@ describe('Formular', () => {
     expect(k.ok && k.daten.zusatz).toEqual({});
     expect(artWechseln(q, 'rechnung')).toMatchObject({ vorlageId: null, vorlageDesign: 'klassisch' });
   });
+
+  it('eigene Nummer: im Entwurf gemerkt, in der Vorschau gezeigt, nie in der Nummer', () => {
+    const q = neuesFormular({ art: 'quittung', betrag: 6_500, text: 'Rasen', name: 'Anna' }, { heute: HEUTE, zielTage: {} });
+    expect(q.eigeneNummer).toBeNull();
+    const mit = { ...q, eigeneNummer: ' Q-77 ' };
+    const d = formularZuDaten(mit, KUNDEN);
+    expect(d.ok && d.daten.zusatz).toEqual({ eigene_nummer: ' Q-77 ' });
+    // Schalter an, aber noch leer: bleibt gemerkt
+    const leer = formularZuDaten({ ...q, eigeneNummer: '' }, KUNDEN);
+    expect(leer.ok && leer.daten.zusatz).toEqual({ eigene_nummer: '' });
+    const doc = formularZuDokument(mit, { kunden: KUNDEN, firma: BEISPIEL_FIRMA, ustModus: 'klein' });
+    expect(doc.nummer).toBeNull();
+    expect(doc.nummer_vorschau).toBe('Q-77');
+    expect(formularZuDokument(q, { kunden: KUNDEN, firma: BEISPIEL_FIRMA, ustModus: 'klein' })).not.toHaveProperty('nummer_vorschau');
+    const zeile = {
+      id: 1,
+      art: 'quittung',
+      kunde_id: null,
+      kunde_name: 'Anna',
+      kunde_adresse: null,
+      kunde_nummer_live: null,
+      kunde_name_live: null,
+      datum: HEUTE,
+      leistung_von: HEUTE,
+      leistung_bis: null,
+      faellig_am: null,
+      betreff: 'Rasen',
+      einleitung: null,
+      schlusstext: null,
+      zahlungsart: 'bar',
+      bezahlt_am: null,
+      vorlage_id: null,
+      termin_id: null,
+      entwurf_json: '{"eigene_nummer":"Q-77"}',
+    };
+    expect(formularAusEntwurf(zeile, [], HEUTE).eigeneNummer).toBe('Q-77');
+    expect(formularAusEntwurf({ ...zeile, entwurf_json: '{"eigene_nummer":5}' }, [], HEUTE).eigeneNummer).toBeNull();
+    // Art wechseln behält den Wunsch
+    expect(artWechseln(mit, 'rechnung').eigeneNummer).toBe(' Q-77 ');
+  });
 });

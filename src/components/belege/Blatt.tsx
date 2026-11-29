@@ -565,7 +565,7 @@ const BLOCK: Readonly<Record<BausteinTyp, (b: Aufgeloest, x: Ctx) => ReactNode |
             )}
           </dd>
           <dt>Verwendungszweck</dt>
-          <dd>{doc.blanko ? <Luecke /> : doc.nummer || <span className="blk-leer">Rechnungsnummer</span>}</dd>
+          <dd>{doc.blanko ? <Luecke /> : doc.nummer || doc.nummer_vorschau || <span className="blk-leer">Rechnungsnummer</span>}</dd>
         </dl>
       </div>
     ) : null;
@@ -634,7 +634,7 @@ const BLOCK: Readonly<Record<BausteinTyp, (b: Aufgeloest, x: Ctx) => ReactNode |
         <div className="blk-form">
           <div className="blk-form-kopf">
             {a.datum && <FormZeile label="Datum">{datumText(doc.datum)}</FormZeile>}
-            <FormZeile label="Nr.">{doc.nummer || <span className="blk-leer">Entwurf</span>}</FormZeile>
+            <FormZeile label="Nr.">{doc.nummer || doc.nummer_vorschau || <span className="blk-leer">Entwurf</span>}</FormZeile>
           </div>
           {a.kunde && <FormZeile label={feld(b, x, 'von')}>{kunde}</FormZeile>}
           {a.zweck && <FormZeile label={feld(b, x, 'fuer')}>{fuer}</FormZeile>}

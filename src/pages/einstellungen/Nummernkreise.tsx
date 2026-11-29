@@ -1,25 +1,34 @@
 /* Einstellungen › Nummernkreise (§5, §6.10 „Muster mit Vorschau“). `NummernkreisEinzeln` bettet einen Kreis ein
  * (Seite Vorlagen, Schublade „Nummernformat“). Pro Kreis: Muster mit Live-Vorschau der nächsten
- * Nummer und „Nächste laufende Nummer“ nur erhöhen (nie senken, GoBD: Nummern nie wiederverwenden).
+ * Nummer und „Nächste laufende Nummer“ setzen, auch senken: Schon vergebene Nummern überspringt die Vergabe, keine
+ * wird doppelt vergeben (GoBD). Die Vorschau zeigt die wirklich vergebene Nummer (naechsteFreieNummer).
  * Prüfungen in lib/numbering.ts, Speichern samt Protokoll in lib/queries/nummernkreise.ts. Vergeben wird hier nichts. */
 import { useEffect, useState, type KeyboardEvent } from 'react';
-import { ArrowUp, Hash, Info, RotateCcw } from 'lucide-react';
+import { Check, Hash, Info, RotateCcw } from 'lucide-react';
 import {
   KREIS_REIHENFOLGE,
   NUMMER_NAMEN,
   STANDARD_MUSTER,
   ZAEHLER_MAX,
-  formatNummer,
   istJahresabhaengig,
   kreisVorschau,
   laufendeLesen,
   musterFehler,
   musterWechselFehler,
-  zaehlerErhoehen,
+  naechsteFreieNummer,
+  zaehlerSetzen,
   type Nummernkreis,
   type NummernkreisId,
 } from '../../lib/numbering';
-import { ladeNummernkreise, nachbarn, speichereMuster, speichereZaehler, vergebeneNummern } from '../../lib/queries/nummernkreise';
+import {
+  ladeNummernkreise,
+  nachbarn,
+  nummernTabelle,
+  speichereMuster,
+  speichereZaehler,
+  vergebeneInTabelle,
+  vergebeneNummern,
+} from '../../lib/queries/nummernkreise';
 import { useUi } from '../../store/ui';
 import { Ladeansicht, fehlerText, useLaden } from './Laden';
 import { SetCard } from './SetRow';
@@ -107,8 +116,10 @@ function MusterLegende({ jahr }: { jahr: number }) {
         <Info />
         <span>
           <b>Nummern werden erst beim Ausstellen vergeben und nie wiederverwendet.</b> Mit Jahr im Muster beginnt ein Kreis
-          jedes Jahr wieder bei 1, ohne Jahr (Kundennummer) läuft er immer weiter. Die nächste Nummer lässt sich nur
-          erhöhen, etwa beim Umstieg aus einem anderen Programm.
+          jedes Jahr wieder bei 1, ohne Jahr (Kundennummer) läuft er immer weiter. Die nächste Nummer lässt sich höher
+          oder niedriger setzen, etwa beim Umstieg aus einem anderen Programm; schon vergebene Nummern werden dabei
+          übersprungen. Einem einzelnen Beleg lässt sich beim Ausstellen auch eine eigene Nummer geben (Beleg-Maske,
+          „Eigene Nummer“), z. B. die vom Quittungsblock.
         </span>
       </div>
     </>
@@ -125,8 +136,23 @@ interface ZeileProps {
 function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
   const toast = useUi((s) => s.toast);
   const id = `nk-${kreis.id}`;
+  // Stand des Zählers (ohne Überspringen) – das steht im Feld; die Vorschau zeigt die wirklich vergebene Nummer
   const aktuell = kreisVorschau(kreis, kreis.muster, jahr);
   const minimum = 'laufend' in aktuell ? aktuell.laufend : null;
+  const [vergebene, setVergebene] = useState<ReadonlySet<string> | null>(null);
+  useEffect(() => {
+    let aktiv = true;
+    vergebeneInTabelle(nummernTabelle(kreis.id))
+      .then((v) => {
+        if (aktiv) setVergebene(v);
+      })
+      .catch(() => {
+        if (aktiv) setVergebene(null);
+      });
+    return () => {
+      aktiv = false;
+    };
+  }, [kreis.id, kreis.jahr, kreis.naechste]);
 
   const [muster, setMuster] = useState(kreis.muster);
   const [musterMeldung, setMusterMeldung] = useState<string | null>(null);
@@ -142,7 +168,7 @@ function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
     setZaehlerMeldung(null);
   }, [kreis.muster, kreis.jahr, kreis.naechste, minimum]);
 
-  const vorschau = kreisVorschau(kreis, muster.trim(), jahr);
+  const vorschau = kreisVorschau(kreis, muster.trim(), jahr, vergebene ?? undefined);
 
   const musterSpeichern = async (eingabe: string) => {
     const neu = eingabe.trim();
@@ -158,8 +184,8 @@ function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
     }
     setBeschaeftigt(true);
     try {
-      const vergebene = await vergebeneNummern(kreis.id);
-      const wechsel = musterWechselFehler(kreis, neu, jahr, vergebene, nachbarn(alle, kreis.id));
+      const nummern = await vergebeneNummern(kreis.id);
+      const wechsel = musterWechselFehler(kreis, neu, jahr, nummern, nachbarn(alle, kreis.id));
       if (wechsel) {
         setMusterMeldung(wechsel);
         return;
@@ -183,38 +209,45 @@ function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
     }
   };
 
-  /* Nächste laufende Nummer: Live-Prüfung ohne Datenbank, beim Erhöhen zusätzlich gegen die vergebenen Nummern. */
+  /* Nächste laufende Nummer: höher oder niedriger; die Vorschau überspringt schon vergebene Nummern wie die Vergabe. */
   const gewuenscht = laufendeLesen(zaehler);
   const zaehlerPruefung =
-    minimum === null || gewuenscht === null || gewuenscht === minimum ? null : zaehlerErhoehen(kreis, gewuenscht, jahr);
-  const kannErhoehen = !!zaehlerPruefung && 'stand' in zaehlerPruefung && !beschaeftigt;
+    minimum === null || gewuenscht === null || gewuenscht === minimum ? null : zaehlerSetzen(kreis, gewuenscht, jahr);
+  const kannSetzen = !!zaehlerPruefung && 'stand' in zaehlerPruefung && !beschaeftigt;
+  const weiterMit = (stand: Pick<Nummernkreis, 'jahr' | 'naechste'>, v: ReadonlySet<string> | undefined) =>
+    naechsteFreieNummer({ muster: kreis.muster, ...stand }, jahr, v).nummer;
 
   const zaehlerHinweis = (): { text: string; art: 'neg' | '' } => {
     if (zaehlerMeldung) return { text: zaehlerMeldung, art: 'neg' };
     if (minimum === null) return { text: '', art: '' };
-    if (gewuenscht === null) return { text: `Bitte eine ganze Zahl von ${zahl(minimum)} bis ${zahl(ZAEHLER_MAX)} eintragen.`, art: 'neg' };
-    if (gewuenscht < minimum) return { text: `Kleiner als ${zahl(minimum)} geht nicht: Nummern werden nie wiederverwendet.`, art: 'neg' };
+    if (gewuenscht === null) return { text: `Bitte eine ganze Zahl von 1 bis ${zahl(ZAEHLER_MAX)} eintragen.`, art: 'neg' };
     if (zaehlerPruefung && 'fehler' in zaehlerPruefung) return { text: zaehlerPruefung.fehler, art: 'neg' };
-    if (gewuenscht > minimum) {
-      const ab = formatNummer(kreis.muster, jahr, gewuenscht);
+    if (zaehlerPruefung && 'stand' in zaehlerPruefung) {
+      const ab = weiterMit(zaehlerPruefung.stand, vergebene ?? undefined);
+      if (zaehlerPruefung.senkt) {
+        return { text: `Nächste Nummer wäre ${ab}. Schon vergebene Nummern werden übersprungen – keine Nummer wird doppelt vergeben.`, art: '' };
+      }
       const luecke = gewuenscht - minimum === 1 ? `Die Nummer ${zahl(minimum)} wird` : `Die Nummern ${zahl(minimum)} bis ${zahl(gewuenscht - 1)} werden`;
-      return { text: `Nächste Nummer wäre ${ab}. ${luecke} übersprungen und nie vergeben.`, art: '' };
+      return { text: `Nächste Nummer wäre ${ab}. ${luecke} übersprungen.`, art: '' };
     }
-    return { text: 'Nur erhöhen möglich, nie senken.', art: '' };
+    if ('nummer' in aktuell && 'nummer' in vorschau && vorschau.nummer !== aktuell.nummer && muster.trim() === kreis.muster) {
+      return { text: `${aktuell.nummer} ist schon vergeben und wird übersprungen.`, art: '' };
+    }
+    return { text: '', art: '' };
   };
 
-  const erhoehen = async () => {
+  const setzen = async () => {
     if (gewuenscht === null) return;
     setBeschaeftigt(true);
     try {
-      const vergebene = await vergebeneNummern(kreis.id);
-      const r = zaehlerErhoehen(kreis, gewuenscht, jahr, vergebene);
+      const r = zaehlerSetzen(kreis, gewuenscht, jahr);
       if ('fehler' in r) {
         setZaehlerMeldung(r.fehler);
         return;
       }
+      const v = await vergebeneInTabelle(nummernTabelle(kreis.id));
       await speichereZaehler(kreis, r.stand);
-      toast(`${NUMMER_NAMEN[kreis.id]}: weiter mit ${formatNummer(kreis.muster, jahr, gewuenscht)}`);
+      toast(`${NUMMER_NAMEN[kreis.id]}: weiter mit ${weiterMit(r.stand, v)}`);
       await neuLaden();
     } catch (e) {
       setZaehlerMeldung(fehlerText(e));
@@ -282,7 +315,7 @@ function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
               id={`${id}-zaehler`}
               className={`input num ${hinweis.art === 'neg' ? 'invalid' : ''}`}
               type="number"
-              min={minimum ?? 1}
+              min={1}
               max={ZAEHLER_MAX}
               step={1}
               value={zaehler}
@@ -293,7 +326,7 @@ function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
                 setZaehlerMeldung(null);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && kannErhoehen) void erhoehen();
+                if (e.key === 'Enter' && kannSetzen) void setzen();
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   setZaehler(minimum === null ? '' : String(minimum));
@@ -301,9 +334,9 @@ function KreisZeile({ kreis, alle, jahr, neuLaden }: ZeileProps) {
                 }
               }}
             />
-            <button type="button" className="btn ghost" disabled={!kannErhoehen} onClick={() => void erhoehen()}>
-              <ArrowUp />
-              Erhöhen
+            <button type="button" className="btn ghost" disabled={!kannSetzen} onClick={() => void setzen()}>
+              <Check />
+              Übernehmen
             </button>
           </div>
           {hinweis.text ? (

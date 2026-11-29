@@ -3,18 +3,23 @@ import {
   KREIS_NAMEN,
   STANDARD_MUSTER,
   ZAEHLER_MAX,
+  eigeneNummerFehler,
+  eigeneNummerPruefen,
   formatNummer,
   hoechsteLaufende,
   istJahresabhaengig,
   kreisVorschau,
+  laufendeAusNummer,
   laufendeLesen,
   musterFehler,
   musterKollidieren,
   musterRegex,
   musterWechselFehler,
+  naechsteFreieNummer,
   naechsteNummer,
+  standNachEigener,
   vorschau,
-  zaehlerErhoehen,
+  zaehlerSetzen,
   type NummernkreisId,
 } from './numbering';
 import standarddaten from '../../src-tauri/migrations/0002_standarddaten.sql?raw';
@@ -216,32 +221,107 @@ describe('musterWechselFehler', () => {
   });
 });
 
-describe('zaehlerErhoehen', () => {
+describe('zaehlerSetzen', () => {
   const kreis = { muster: 'RE-{JJJJ}-{NNN}', jahr: 2026, naechste: 15 };
 
-  it('nur nach oben', () => {
-    expect(zaehlerErhoehen(kreis, 40, 2026)).toEqual({ stand: { jahr: 2026, naechste: 40 } });
-    expect(zaehlerErhoehen(kreis, 14, 2026)).toEqual({ fehler: 'Kleiner als 15 geht nicht: Nummern werden nie wiederverwendet.' });
-    expect(zaehlerErhoehen(kreis, 15, 2026)).toEqual({ fehler: 'RE-2026-015 ist schon die nächste Nummer.' });
+  it('nach oben und nach unten', () => {
+    expect(zaehlerSetzen(kreis, 40, 2026)).toEqual({ stand: { jahr: 2026, naechste: 40 }, senkt: false });
+    expect(zaehlerSetzen(kreis, 3, 2026)).toEqual({ stand: { jahr: 2026, naechste: 3 }, senkt: true });
+    expect(zaehlerSetzen(kreis, 15, 2026)).toEqual({ fehler: 'RE-2026-015 ist schon die nächste Nummer.' });
   });
 
-  it('neues Jahr: Kreis begänne bei 1, Erhöhen setzt das Jahr mit', () => {
-    expect(zaehlerErhoehen(kreis, 5, 2027)).toEqual({ stand: { jahr: 2027, naechste: 5 } });
-    expect(zaehlerErhoehen({ muster: 'QU-{JJJJ}-{NNN}', jahr: 0, naechste: 1 }, 105, 2026)).toEqual({ stand: { jahr: 2026, naechste: 105 } });
+  it('neues Jahr: Kreis begänne bei 1, Setzen setzt das Jahr mit', () => {
+    expect(zaehlerSetzen(kreis, 5, 2027)).toEqual({ stand: { jahr: 2027, naechste: 5 }, senkt: false });
+    expect(zaehlerSetzen({ muster: 'QU-{JJJJ}-{NNN}', jahr: 0, naechste: 1 }, 105, 2026)).toEqual({
+      stand: { jahr: 2026, naechste: 105 },
+      senkt: false,
+    });
   });
 
   it('Kreis ohne Jahr behält jahr = 0', () => {
-    expect(zaehlerErhoehen({ muster: 'K-{NNNN}', jahr: 0, naechste: 221 }, 300, 2026)).toEqual({ stand: { jahr: 0, naechste: 300 } });
-  });
-
-  it('nie unter eine schon vergebene Nummer', () => {
-    expect(zaehlerErhoehen(kreis, 20, 2026, ['RE-2026-025'])).toEqual({ fehler: 'RE-2026-025 ist schon vergeben.' });
+    expect(zaehlerSetzen({ muster: 'K-{NNNN}', jahr: 0, naechste: 221 }, 300, 2026)).toEqual({ stand: { jahr: 0, naechste: 300 }, senkt: false });
+    expect(zaehlerSetzen({ muster: 'K-{NNNN}', jahr: 0, naechste: 221 }, 1, 2026)).toEqual({ stand: { jahr: 0, naechste: 1 }, senkt: true });
   });
 
   it('ungültige Eingaben', () => {
-    expect(zaehlerErhoehen(kreis, 20.5, 2026)).toHaveProperty('fehler');
-    expect(zaehlerErhoehen(kreis, ZAEHLER_MAX + 1, 2026)).toEqual({ fehler: 'Bitte eine ganze Zahl von 1 bis 99.999.999 eintragen.' });
-    expect(zaehlerErhoehen({ ...kreis, jahr: 2027 }, 20, 2026)).toHaveProperty('fehler');
+    expect(zaehlerSetzen(kreis, 20.5, 2026)).toHaveProperty('fehler');
+    expect(zaehlerSetzen(kreis, 0, 2026)).toEqual({ fehler: 'Bitte eine ganze Zahl von 1 bis 99.999.999 eintragen.' });
+    expect(zaehlerSetzen(kreis, ZAEHLER_MAX + 1, 2026)).toEqual({ fehler: 'Bitte eine ganze Zahl von 1 bis 99.999.999 eintragen.' });
+    expect(zaehlerSetzen({ ...kreis, jahr: 2027 }, 20, 2026)).toHaveProperty('fehler');
+  });
+});
+
+describe('naechsteFreieNummer', () => {
+  const kreis = { muster: 'RE-{JJJJ}-{NNN}', jahr: 2026, naechste: 3 };
+  it('überspringt schon vergebene Nummern, füllt aber keine Lücke rückwärts', () => {
+    const vergebene = new Set(['RE-2026-001', 'RE-2026-003', 'RE-2026-004', 'RE-2026-007']);
+    expect(naechsteFreieNummer(kreis, 2026, vergebene)).toEqual({ nummer: 'RE-2026-005', laufend: 5, stand: { jahr: 2026, naechste: 6 } });
+    expect(naechsteFreieNummer(kreis, 2026).nummer).toBe('RE-2026-003');
+    expect(naechsteFreieNummer(kreis, 2026, new Set(['RE-2026-002'])).nummer).toBe('RE-2026-003');
+  });
+  it('neues Jahr beginnt bei 1, auch dort wird übersprungen', () => {
+    expect(naechsteFreieNummer(kreis, 2027, new Set(['RE-2027-001'])).nummer).toBe('RE-2027-002');
+    expect(naechsteFreieNummer({ muster: 'K-{NNNN}', jahr: 0, naechste: 12 }, 2027, new Set(['K-0012'])).nummer).toBe('K-0013');
+  });
+  it('Kreisvorschau zeigt mit vergebenen Nummern die wirklich vergebene', () => {
+    expect(kreisVorschau({ jahr: 2026, naechste: 3 }, 'RE-{JJJJ}-{NNN}', 2026, new Set(['RE-2026-003']))).toEqual({
+      nummer: 'RE-2026-004',
+      laufend: 4,
+    });
+  });
+});
+
+describe('eigene Nummer', () => {
+  it('erlaubt dieselben Zeichen wie das Muster', () => {
+    for (const ok of ['RE-2026-012', 'Gü_26/7.a', '2026/A-1', ' RE-1 ', 'R'.repeat(40)]) expect(eigeneNummerFehler(ok)).toBeNull();
+    expect(eigeneNummerFehler('  ')).toBe('Bitte eine Nummer eintragen.');
+    expect(eigeneNummerFehler('RE 2026')).toBe('Erlaubt sind Buchstaben, Ziffern und - _ / . (keine Leerzeichen).');
+    expect(eigeneNummerFehler('RE-{NNN}')).toMatch(/Erlaubt sind/);
+    expect(eigeneNummerFehler('RE#1')).toMatch(/Erlaubt sind/);
+    expect(eigeneNummerFehler('R'.repeat(41))).toBe('Die Nummer darf höchstens 40 Zeichen lang sein.');
+  });
+
+  it('liest die laufende Nummer, wenn sie zum Muster passt (wie Rust)', () => {
+    const m = 'RE-{JJJJ}-{NNN}';
+    expect(laufendeAusNummer(m, 2026, 'RE-2026-012')).toBe(12);
+    expect(laufendeAusNummer(m, 2026, 'RE-2026-1000')).toBe(1000);
+    expect(laufendeAusNummer(m, 2026, 'RE-2026-12')).toBeNull();
+    expect(laufendeAusNummer(m, 2027, 'RE-2026-012')).toBeNull();
+    expect(laufendeAusNummer(m, 2026, 'RE-2026-000')).toBeNull();
+    expect(laufendeAusNummer(m, 2026, 'RE-2026-123456789')).toBeNull();
+    expect(laufendeAusNummer('K-{NNNN}', 0, 'K-0012')).toBe(12);
+    expect(laufendeAusNummer('R{JJ}/{NN}', 2026, 'R26/05')).toBe(5);
+    expect(laufendeAusNummer('RE-{JJJJ}', 2026, 'RE-2026')).toBeNull();
+  });
+
+  it('stellt den Zähler hinter die eigene Nummer, wenn sie passt und nicht darunter liegt (wie Rust)', () => {
+    const k = { muster: 'RE-{JJJJ}-{NNN}', jahr: 2026, naechste: 7 };
+    expect(standNachEigener(k, 2026, 'RE-2026-012')).toEqual({ jahr: 2026, naechste: 13 });
+    expect(standNachEigener(k, 2026, 'RE-2026-007')).toEqual({ jahr: 2026, naechste: 8 });
+    expect(standNachEigener(k, 2026, 'RE-2026-003')).toBeNull();
+    expect(standNachEigener(k, 2026, '2026/12')).toBeNull();
+    expect(standNachEigener(k, 2027, 'RE-2027-005')).toEqual({ jahr: 2027, naechste: 6 });
+    expect(standNachEigener(k, 2025, 'RE-2025-099')).toBeNull();
+    expect(standNachEigener({ muster: 'K-{NNNN}', jahr: 0, naechste: 12 }, 2030, 'K-0020')).toEqual({ jahr: 0, naechste: 21 });
+  });
+
+  it('Rückmeldung im Nummernfeld', () => {
+    const k = { muster: 'RE-{JJJJ}-{NNN}', jahr: 2026, naechste: 7 };
+    const vergebene = new Set(['RE-2026-006', 'RE-2026-013']);
+    expect(eigeneNummerPruefen('RE 1', k, 2026, vergebene).art).toBe('fehler');
+    expect(eigeneNummerPruefen(' RE-2026-006 ', k, 2026, vergebene)).toEqual({
+      art: 'fehler',
+      text: 'RE-2026-006 ist schon vergeben – jede Nummer gibt es nur einmal.',
+    });
+    // danach ginge es mit 013 weiter, die gibt es schon ⇒ 014
+    expect(eigeneNummerPruefen('RE-2026-012', k, 2026, vergebene)).toEqual({
+      art: 'sprung',
+      text: 'Automatische Nummern laufen danach ab RE-2026-014 weiter.',
+    });
+    expect(eigeneNummerPruefen('RE-2026-004', k, 2026, vergebene).art).toBe('luecke');
+    expect(eigeneNummerPruefen('Block-7/0815', k, 2026, vergebene).art).toBe('fremd');
+    expect(eigeneNummerPruefen('RE-2027-002', k, 2027, vergebene).text).toBe('Automatische Nummern laufen danach ab RE-2027-003 weiter.');
+    expect(eigeneNummerPruefen('RE-2026-004', null, 2026).art).toBe('fremd');
   });
 });
 

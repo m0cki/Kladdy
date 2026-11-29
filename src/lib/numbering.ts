@@ -1,6 +1,7 @@
 /* Nummernkreise (ANLEITUNG §5 Tabelle nummernkreise, §6 „Laufende Nummern“, §6.10 „Nummernkreise (Muster mit Vorschau)“).
- * Reine Logik: Muster prüfen, Nummer formatieren, nächsten Stand berechnen. Vergeben wird später atomar in Rust
- * (eine Transaktion, Nummer erst beim Ausstellen, nie wiederverwenden). Tests: numbering.test.ts
+ * Reine Logik: Muster prüfen, Nummer formatieren, nächsten Stand berechnen. Vergeben wird atomar in Rust (nummern.rs:
+ * eine Transaktion, Nummer erst beim Ausstellen, schon vergebene werden übersprungen, nie wiederverwenden).
+ * Eigene Nummer je Beleg: eigeneNummerPruefen/standNachEigener (Rust spiegelt das). Tests: numbering.test.ts
  *
  * Platzhalter im Muster:  {JJJJ} Jahr vierstellig · {JJ} Jahr zweistellig · {N…} laufende Nummer, mit Nullen auf so viele
  * Stellen aufgefüllt, wie N dastehen (1–8). Größere Nummern werden nicht abgeschnitten (RE-2026-1000).
@@ -131,7 +132,7 @@ export function naechsteNummer(kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'na
   };
 }
 
-/* ---------- Einstellungen › Nummernkreise: Muster wechseln, Zähler erhöhen (GoBD: nie eine Nummer doppelt) ---------- */
+/* ---------- Einstellungen › Nummernkreise: Muster wechseln, Zähler setzen (GoBD: nie eine Nummer doppelt) ---------- */
 
 const regexText = (s: string) => s.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
 
@@ -197,20 +198,20 @@ export function musterWechselFehler(
   return null;
 }
 
-/** Größte erlaubte laufende Nummer beim Erhöhen (Schutz vor Tippfehlern wie 1000000). */
+/** Größte erlaubte laufende Nummer (Schutz vor Tippfehlern wie 1000000; wie ZAEHLER_MAX in nummern.rs). */
 export const ZAEHLER_MAX = 99_999_999;
 
 /**
- * Nächste laufende Nummer erhöhen, z. B. beim Umstieg aus einem anderen Programm (RE-2026-015 statt -001).
- * Nur nach oben: Übersprungene Nummern werden nie vergeben, kleinere sind ausgeschlossen (GoBD, nie wiederverwenden).
- * Liefert den neuen Stand (jahr, naechste) für ein UPDATE oder eine Fehlermeldung.
+ * Nächste laufende Nummer setzen, z. B. beim Umstieg aus einem anderen Programm (RE-2026-015 statt -001) oder
+ * zurück nach einem Tippfehler. Auch nach unten: Schon vergebene Nummern überspringt die Vergabe (nummern.rs), es
+ * wird also nie eine Nummer doppelt vergeben; Lücken darunter bleiben Lücken.
+ * Liefert den neuen Stand (jahr, naechste) für ein UPDATE (`senkt` = kleiner als bisher) oder eine Fehlermeldung.
  */
-export function zaehlerErhoehen(
+export function zaehlerSetzen(
   kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'>,
   neu: number,
   jahrJetzt: number,
-  vergebene: readonly string[] = [],
-): { stand: Pick<Nummernkreis, 'jahr' | 'naechste'> } | { fehler: string } {
+): { stand: Pick<Nummernkreis, 'jahr' | 'naechste'>; senkt: boolean } | { fehler: string } {
   let v: Vergabe;
   try {
     v = naechsteNummer(kreis, jahrJetzt);
@@ -219,24 +220,117 @@ export function zaehlerErhoehen(
   }
   if (!Number.isSafeInteger(neu) || neu < 1 || neu > ZAEHLER_MAX) return { fehler: `Bitte eine ganze Zahl von 1 bis ${ZAEHLER_MAX.toLocaleString('de-DE')} eintragen.` };
   if (neu === v.laufend) return { fehler: `${v.nummer} ist schon die nächste Nummer.` };
-  if (neu < v.laufend) return { fehler: `Kleiner als ${v.laufend} geht nicht: Nummern werden nie wiederverwendet.` };
-  const hoechste = hoechsteLaufende(kreis.muster, jahrJetzt, vergebene);
-  if (hoechste >= neu) return { fehler: `${formatNummer(kreis.muster, jahrJetzt, hoechste)} ist schon vergeben.` };
-  return { stand: { jahr: istJahresabhaengig(kreis.muster) ? jahrJetzt : 0, naechste: neu } };
+  return { stand: { jahr: istJahresabhaengig(kreis.muster) ? jahrJetzt : 0, naechste: neu }, senkt: neu < v.laufend };
+}
+
+/**
+ * Die Nummer, die die Vergabe wirklich vergibt: wie `naechsteNummer`, aber schon vergebene Nummern (`vergebene`, aus
+ * der Tabelle des Kreises, auch gelöschte) werden übersprungen – wie `vergeben_mit` in nummern.rs. Nie rückwärts.
+ */
+export function naechsteFreieNummer(
+  kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'>,
+  jahrJetzt: number,
+  vergebene: ReadonlySet<string> = new Set(),
+): Vergabe {
+  let v = naechsteNummer(kreis, jahrJetzt);
+  // jede Runde überspringt eine andere vergebene Nummer, endet also spätestens nach vergebene.size Runden
+  for (let i = 0; i <= vergebene.size && vergebene.has(v.nummer); i++) {
+    v = naechsteNummer({ muster: kreis.muster, ...v.stand }, jahrJetzt);
+  }
+  return v;
+}
+
+/* ---------- Eigene Nummer für einen Beleg (Beleg-Maske, Erfassen; geprüft wird beim Ausstellen in nummern.rs) ---------- */
+
+/** Prüft eine selbst eingetragene Belegnummer (Zeichen und Länge wie im Muster). null = in Ordnung. */
+export function eigeneNummerFehler(nummer: string): string | null {
+  const n = nummer.trim();
+  if (!n) return 'Bitte eine Nummer eintragen.';
+  if ([...n].length > MAX_LAENGE) return `Die Nummer darf höchstens ${MAX_LAENGE} Zeichen lang sein.`;
+  if (!ERLAUBT.test(n)) return 'Erlaubt sind Buchstaben, Ziffern und - _ / . (keine Leerzeichen).';
+  return null;
+}
+
+/** Laufender Teil einer Nummer, wenn sie genau zum Muster im Jahr `jahr` passt (wie laufende_aus_nummer in Rust). */
+export function laufendeAusNummer(muster: string, jahr: number, nummer: string): number | null {
+  if (musterFehler(muster)) return null;
+  if (istJahresabhaengig(muster) && !(Number.isInteger(jahr) && jahr >= 1000 && jahr <= 9999)) return null;
+  const m = musterRegex(muster, jahr).exec(nummer);
+  if (!m || !/^\d+$/.test(m[1])) return null;
+  const ziffern = m[1].replace(/^0+/, '');
+  if (ziffern.length > 8) return null;
+  const laufend = Number(ziffern || '0');
+  return laufend >= 1 && laufend <= ZAEHLER_MAX ? laufend : null;
+}
+
+/**
+ * Neuer Stand des Kreises nach einer eigenen Nummer für einen Beleg vom Jahr `jahrBeleg` (wie stand_nach_eigener in
+ * Rust). null = Zähler bleibt: passt nicht zum Muster, liegt darunter (füllt eine Lücke) oder gehört zu einem älteren Jahr.
+ */
+export function standNachEigener(
+  kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'>,
+  jahrBeleg: number,
+  nummer: string,
+): Pick<Nummernkreis, 'jahr' | 'naechste'> | null {
+  const laufend = laufendeAusNummer(kreis.muster, jahrBeleg, nummer.trim());
+  if (laufend === null) return null;
+  if (!istJahresabhaengig(kreis.muster)) return laufend >= kreis.naechste ? { jahr: 0, naechste: laufend + 1 } : null;
+  if (jahrBeleg > kreis.jahr) return { jahr: jahrBeleg, naechste: laufend + 1 };
+  return jahrBeleg === kreis.jahr && laufend >= kreis.naechste ? { jahr: kreis.jahr, naechste: laufend + 1 } : null;
+}
+
+export interface EigeneNummerPruefung {
+  /** fehler: so nicht ausstellbar · sprung: Zähler läuft danach dahinter weiter · luecke: liegt darunter · fremd: anderes Format */
+  art: 'fehler' | 'sprung' | 'luecke' | 'fremd';
+  text: string;
+}
+
+/**
+ * Live-Rückmeldung zur eigenen Nummer im Nummernfeld. `kreis` = Kreis der Belegart (null = unbekannt, z. B. im
+ * Browser ohne Datenbank), `vergebene` = alle Nummern der Tabelle rechnungen.
+ */
+export function eigeneNummerPruefen(
+  eingabe: string,
+  kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'> | null,
+  jahrBeleg: number,
+  vergebene: ReadonlySet<string> = new Set(),
+): EigeneNummerPruefung {
+  const nummer = eingabe.trim();
+  const fehler = eigeneNummerFehler(nummer);
+  if (fehler) return { art: 'fehler', text: fehler };
+  if (vergebene.has(nummer)) return { art: 'fehler', text: `${nummer} ist schon vergeben – jede Nummer gibt es nur einmal.` };
+  if (!kreis) return { art: 'fremd', text: 'Wird beim Ausstellen geprüft.' };
+  const stand = standNachEigener(kreis, jahrBeleg, nummer);
+  if (stand) {
+    try {
+      const weiter = naechsteFreieNummer({ muster: kreis.muster, ...stand }, Math.max(jahrBeleg, stand.jahr), vergebene);
+      return { art: 'sprung', text: `Automatische Nummern laufen danach ab ${weiter.nummer} weiter.` };
+    } catch {
+      return { art: 'sprung', text: 'Automatische Nummern laufen danach hinter dieser Nummer weiter.' };
+    }
+  }
+  if (laufendeAusNummer(kreis.muster, jahrBeleg, nummer) !== null) {
+    return { art: 'luecke', text: 'Liegt unter der nächsten automatischen Nummer und füllt eine Lücke; der Zähler bleibt.' };
+  }
+  return { art: 'fremd', text: 'Eigenes Format – die automatischen Nummern laufen unverändert weiter.' };
 }
 
 /* ---------- Anzeige in Einstellungen › Nummernkreise ---------- */
 
-/** Live-Vorschau: nächste Nummer des Kreises mit (ggf. gerade getipptem) Muster, oder eine Fehlermeldung. */
+/**
+ * Live-Vorschau: nächste Nummer des Kreises mit (ggf. gerade getipptem) Muster, oder eine Fehlermeldung.
+ * Mit `vergebene` die wirklich vergebene (schon vergebene übersprungen, s. naechsteFreieNummer).
+ */
 export function kreisVorschau(
   kreis: Pick<Nummernkreis, 'jahr' | 'naechste'>,
   muster: string,
   jahrJetzt: number,
+  vergebene?: ReadonlySet<string>,
 ): { nummer: string; laufend: number } | { fehler: string } {
   const fehler = musterFehler(muster);
   if (fehler) return { fehler };
   try {
-    const v = naechsteNummer({ ...kreis, muster }, jahrJetzt);
+    const v = naechsteFreieNummer({ ...kreis, muster }, jahrJetzt, vergebene);
     return { nummer: v.nummer, laufend: v.laufend };
   } catch (e) {
     return { fehler: e instanceof Error ? e.message : String(e) };

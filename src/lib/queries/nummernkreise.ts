@@ -1,7 +1,7 @@
 /* Nummernkreise in der Datenbank (ANLEITUNG §5 Tabelle nummernkreise, §6.10 „Muster mit Vorschau“).
- * Vergeben wird hier nichts (das macht später der Rust-Command beim Ausstellen). Hier nur: Muster ändern und die
- * nächste Nummer erhöhen – beides als ein UPDATE mit Prüfung des alten Stands (ändert sich der Kreis zwischendurch,
- * wird nichts geschrieben). Logik und Prüfungen in lib/numbering.ts.
+ * Vergeben wird hier nichts (das macht der Rust-Command beim Ausstellen). Hier nur: Muster ändern und die nächste
+ * Nummer setzen (auch senken; schon vergebene überspringt die Vergabe) – beides als ein UPDATE mit Prüfung des alten
+ * Stands (ändert sich der Kreis zwischendurch, wird nichts geschrieben). Logik und Prüfungen in lib/numbering.ts.
  * Protokoll: tabelle 'nummernkreise', schluessel = Kreis-ID ('rechnung'). */
 import { abfrage, ausfuehren, nacheinander } from '../db';
 import { KREIS_NAMEN, KREIS_REIHENFOLGE, type Nummernkreis, type NummernkreisId } from '../numbering';
@@ -33,10 +33,24 @@ export async function ladeNummernkreise(): Promise<Nummernkreis[]> {
     .sort((a, b) => KREIS_REIHENFOLGE.indexOf(a.id) - KREIS_REIHENFOLGE.indexOf(b.id));
 }
 
-/** Alle schon vergebenen Nummern in der Tabelle des Kreises (Entwürfe haben keine Nummer). */
+/**
+ * Alle schon vergebenen Nummern einer Tabelle (Entwürfe haben keine Nummer), auch die gelöschter Buchungen bzw.
+ * Kunden (im Protokoll mit der ganzen Zeile) – die Vergabe überspringt sie alle (nummer_vergeben in nummern.rs).
+ */
+export async function vergebeneInTabelle(tabelle: NummernTabelle): Promise<Set<string>> {
+  const zeilen = await abfrage<{ nummer: string }>(
+    `SELECT nummer FROM ${tabelle} WHERE nummer IS NOT NULL
+     UNION
+     SELECT json_extract(alt_json, '$.nummer') FROM protokoll
+      WHERE tabelle = $1 AND aktion = 'geloescht' AND json_valid(alt_json) AND json_extract(alt_json, '$.nummer') IS NOT NULL`,
+    [tabelle],
+  );
+  return new Set(zeilen.map((z) => String(z.nummer)));
+}
+
+/** Alle schon vergebenen Nummern in der Tabelle des Kreises. */
 export async function vergebeneNummern(id: NummernkreisId): Promise<string[]> {
-  const zeilen = await abfrage<{ nummer: string }>(`SELECT nummer FROM ${nummernTabelle(id)} WHERE nummer IS NOT NULL`);
-  return zeilen.map((z) => z.nummer);
+  return [...(await vergebeneInTabelle(nummernTabelle(id)))];
 }
 
 const GEAENDERT = 'Der Nummernkreis wurde inzwischen verändert. Bitte die Seite neu öffnen und es noch einmal versuchen.';
@@ -56,12 +70,15 @@ export function speichereMuster(kreis: Nummernkreis, muster: string): Promise<vo
   });
 }
 
-/** Neuen Stand setzen (nur aus zaehlerErhoehen). Die Bedingung `naechste < neu OR jahr < neu` hält den Zähler auch hier nur aufwärts. */
+/**
+ * Neuen Stand setzen (nur aus zaehlerSetzen). Auch nach unten: Die Vergabe überspringt schon vergebene Nummern, keine
+ * wird doppelt vergeben. Das Jahr läuft nie zurück, der Stand muss noch der gelesene sein.
+ */
 export function speichereZaehler(kreis: Nummernkreis, stand: Pick<Nummernkreis, 'jahr' | 'naechste'>): Promise<void> {
   return nacheinander(async () => {
     const r = await ausfuehren(
-      'UPDATE nummernkreise SET jahr = $1, naechste = $2 WHERE id = $3 AND muster = $4 AND jahr = $5 AND naechste = $6 AND (naechste < $7 OR jahr < $8)',
-      [stand.jahr, stand.naechste, kreis.id, kreis.muster, kreis.jahr, kreis.naechste, stand.naechste, stand.jahr],
+      'UPDATE nummernkreise SET jahr = $1, naechste = $2 WHERE id = $3 AND muster = $4 AND jahr = $5 AND naechste = $6 AND (naechste <> $7 OR jahr <> $8) AND jahr <= $9',
+      [stand.jahr, stand.naechste, kreis.id, kreis.muster, kreis.jahr, kreis.naechste, stand.naechste, stand.jahr, stand.jahr],
     );
     if (r.geaendert !== 1) throw new Error(GEAENDERT);
     await protokollieren({

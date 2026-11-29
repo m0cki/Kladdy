@@ -779,7 +779,7 @@ export function vorbelegungMitBezug(v: Vorbelegung, b: ErfassenBezug | null): Vo
  *  eigenes Leistungsdatum bzw. ein Zeitraum (gleich dem Entwurfsdatum ⇒ folgt dem Datum der Schublade). */
 export function ertragAusEntwurf(
   e: ErfassenBezug['entwurf'],
-): Pick<Ertrag, 'adresse' | 'vorlage' | 'leistungVon' | 'leistungBis'> & Partial<Pick<Ertrag, 'positionen' | 'zielTage'>> {
+): Pick<Ertrag, 'adresse' | 'vorlage' | 'leistungVon' | 'leistungBis'> & Partial<Pick<Ertrag, 'positionen' | 'zielTage' | 'eigeneNummer'>> {
   if (!e) return { adresse: '', vorlage: null, leistungVon: '', leistungBis: '' };
   const f = e.formular;
   const eigen = f.leistungVon && (f.leistungVon !== f.datum || f.leistungBis) ? f.leistungVon : '';
@@ -791,6 +791,8 @@ export function ertragAusEntwurf(
     leistungBis: eigen ? f.leistungBis : '',
     // Zahlungsziel einer vorbereiteten Rechnung (sonst gilt Einstellungen › Belege)
     zielTage: f.art === 'rechnung' ? f.zielTage : '',
+    // im Entwurf gemerkte eigene Nummer
+    ...(f.eigeneNummer != null ? { eigeneNummer: f.eigeneNummer } : {}),
   };
 }
 

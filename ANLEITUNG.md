@@ -667,7 +667,10 @@ CREATE TABLE protokoll (                         -- GoBD-Änderungsprotokoll
 Regeln:
 - Buchungen mit `zahlungsdatum <= festschreibungen.bis_datum` sind schreibgeschützt (UI **und** Trigger in SQLite).
 - Rechnungs- und Buchungsnummer werden atomar vergeben:
-  `UPDATE nummernkreise SET naechste = naechste + 1 WHERE id = ? RETURNING naechste - 1`.
+  `UPDATE nummernkreise SET naechste = naechste + 1 WHERE id = ? RETURNING naechste - 1`. Schon vergebene Nummern
+  (in der Tabelle oder im Protokoll einer gelöschten Zeile) werden dabei übersprungen, keine Nummer gibt es zweimal
+  (`nummern.rs` `vergeben_mit`). Eine **eigene Nummer** beim Ausstellen (§6.6) prüft Rust in derselben Transaktion
+  (`eigene_uebernehmen`): gültig, noch frei, Zähler ggf. weiter, Protokoll mit `nummer_manuell`.
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
   Storno-Buchung (`storno_von_id`), die ursprüngliche Buchung bleibt erhalten.
@@ -773,7 +776,8 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      **Offene Rechnung zuordnen** · **Ohne eigenen Beleg**. Bei „Beleg erstellen“ wählt man nur die **Art: Quittung | Rechnung**
      (Vorauswahl aus Einstellungen → Belege, Standard Quittung; bei Rechnung zusätzlich „bereits bezahlt | noch offen“),
      dazu eine **Vorlage** (Standard oder eigene aus dem Baukasten §7); angezeigt wird die Nummer, die vergeben wird
-     („erhält Nr. QU-2026-105“). Ein dezenter Hinweis bei Quittung + Bar: „Will der Kunde die Arbeitskosten absetzen
+     („erhält Nr. QU-2026-105“, schon vergebene Nummern übersprungen) und darunter das Feld **„Belegnummer“**
+     („Automatisch · …“ oder „Eigene Nummer“, wie in der Maske, §6.6). Ein dezenter Hinweis bei Quittung + Bar: „Will der Kunde die Arbeitskosten absetzen
      (§ 35a)? Dann Rechnung – absetzbar nur bei Überweisung.“
      **Positionen statt Beschreibung:** Bei „Beleg erstellen“ steht im Kasten eine Positionen-Liste wie in der Maske
      (Beschreibung, Menge, Einzelpreis; Zeilen hinzufügen/entfernen, z. B. jedes Kfz einer Autoreinigung einzeln). Das Feld
@@ -893,6 +897,16 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
 - **Finalisieren** (= Ausstellen; Knopf in der Maske, bei Quittung „Finalisieren & buchen“): vergibt die Nummer, erzeugt das
   PDF, speichert es als Beleg, friert die Daten ein (`snapshot_json`, Kundendaten als Schnappschuss) und legt einen neuen
   Kunden an, falls der Name noch unbekannt ist. Danach keine Änderung mehr, nur noch **Stornorechnung**.
+- **Eigene Nummer** (Maske und Beleg-Kasten der Erfassen-Schublade, gemeinsames Feld `NummerFeld.tsx`): Umschalter
+  „Automatisch · RE-2026-015“ | „Eigene Nummer“, z. B. die Nummer vom Quittungsblock oder aus dem alten Programm. Live-Rückmeldung
+  (`eigeneNummerPruefen` in `lib/numbering.ts`): leer, zu lang (höchstens 40 Zeichen), mit anderen Zeichen als Buchstaben,
+  Ziffern und - _ / . oder schon vergeben ⇒ rot, Ausstellen
+  gesperrt (Pflichtangaben-Check); passt sie ins Muster und liegt über dem Zähler: „Automatische Nummern laufen danach ab …
+  weiter“; darunter: „füllt eine Lücke; der Zähler bleibt“; anderes Format: „die automatischen Nummern laufen unverändert
+  weiter“. Blatt und Check zeigen die Nummer schon vorher (`nummer_vorschau`, nie gespeichert). Der Wunsch steht im
+  Entwurf (`entwurf_json.eigene_nummer`), vergeben wird erst beim Ausstellen – verbindlich in Rust (§5 Regeln), mit
+  Meldung „Die Nummer … ist schon vergeben (Rechnung … vom …)“. Storno und Angebot ⇒ Rechnung nummeriert immer automatisch.
+  Alle Anzeigen der nächsten Nummer (Neu-Menü, Maske, Erfassen, Vorlagen, Einstellungen) überspringen schon vergebene Nummern.
 - Aktionen: PDF öffnen, im Finder zeigen, **per Mail senden** (`mailto:`), als bezahlt markieren (Datum + Zahlungsweg ⇒
   Einnahme; Toast mit „Einnahme ansehen“, in der Maske ist „gebucht als 2026-0042“ ein Link auf die Buchung), duplizieren, Angebot ⇒ Rechnung umwandeln, unterschriebenes Exemplar anhängen.
 - **Quittung** ⇒ A5 quer, „Betrag in Worten“ automatisch; bis 250 € Kleinbetragsrechnung (Hinweis in der Maske).
@@ -905,7 +919,10 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   (Prototyp: `prototyp/js/qr.js`, gegen zwei unabhängige Decoder getestet).
 
 ### 6.7 Vorlagen (Baukasten) → siehe §7
-Erreichbar über den Button „Vorlagen“ auf Belege (kein eigener Menüpunkt), mit Rücklink.
+Erreichbar über den Button „Vorlagen“ auf Belege (kein eigener Menüpunkt), mit Rücklink. Im Seitenkopf ein Knopf je Art
+(„Quittung ausstellen“ · „Rechnung ausstellen“ · „Angebot schreiben“ · „Eigenbeleg ausstellen“), der den Beleg mit der
+gezeigten Vorlage beginnt – auf demselben Weg wie Belege › Neu (Quittung und Rechnung in der Erfassen-Schublade, sonst
+die Maske); ohne Datenbank gesperrt („Nur in der Mac-App“).
 
 ### 6.8 Kunden
 Wofür: sehen, **wie oft und wann** man bei einem Kunden war und **was gemacht wurde**. Keine Lieferanten (Geschäfte bei Ausgaben
@@ -992,6 +1009,11 @@ PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Ken
 mit Vorschau) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Tectonic-Pfad; Demo-Daten
 laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Über Kladdy** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen).
+
+**Nummernkreise:** Muster mit Vorschau und die nächste Nummer je Kreis. Die nächste Nummer lässt sich setzen, auch
+**senken** („Übernehmen“, Hinweis „Schon vergebene Nummern werden übersprungen – keine Nummer wird doppelt vergeben.“);
+das Jahr läuft nie zurück, jede Änderung steht im Protokoll. Der Chip zeigt die Nummer, die wirklich als nächste vergeben
+wird (vergebene übersprungen). Einzelne Belege können beim Ausstellen eine eigene Nummer bekommen (§6.6).
 
 **Datensicherung** (im Prototyp umgesetzt, Ziel dort simuliert): Umschalter **„Sicherung speichern auf: Diesem Mac · USB-Stick ·
 iCloud Drive“** (in der App: Ordner wählen), darunter ein Statuskasten, dann „Jetzt sichern“ und „Wiederherstellen …“.
@@ -1085,7 +1107,9 @@ Firmenkopf mit großem fettem Namen in Versalien, „QUITTUNG“ in Versalien, �
   `ist_standard` hat keine Bedeutung mehr (neue Zeilen 0). Reine Logik: `src/lib/vorlagen/eigene.ts`.
 - **Seite „Vorlagen“:** Eine Leiste über dem Baukasten zeigt die Designs und die eigenen Vorlagen der Art (Haken = aktiv,
   Zusatz „eigene“) mit „Neue Vorlage“, Umbenennen (Stift) und Entfernen (Papierkorb, nur eigene); darunter
-  „Neue Quittungen verwenden „…“ · Diese verwenden“. Zeigen und Bearbeiten ändern nie die aktive Vorlage (außer bei der
+  „Neue Quittungen verwenden „…“ · Diese verwenden“. Im Seitenkopf neben dem Art-Umschalter „Quittung ausstellen“ usw.
+  (§6.7): speichert ausstehende Änderungen, dann Erfassen-Schublade bzw. Maske mit dieser Vorlage
+  (`erfassen({ beleg, vorlage })` bzw. `/belege/neu?art=…&vorlage=eigen:12`). Zeigen und Bearbeiten ändern nie die aktive Vorlage (außer bei der
   automatischen Kopie des aktiven Designs, s. o.). „Zurücksetzen“ gibt es nur bei eigenen Vorlagen (Bausteine ihres
   Designs, mit Rückgängig). Zuletzt gezeigte Vorlage je Art in localStorage (`kladdy.vorlagen.v1`), Adresse
   `?art=quittung&design=formular` bzw. `&design=eigen:12`. Knopf **„Firmendaten“** in der Leiste über dem Blatt (ebenso
@@ -1183,10 +1207,11 @@ kursiv oder unterstrichen setzen (`src/lib/vorlagen/formatierung.ts`).
     „Nr. ___“ im Titel; eine Firmenkopf-Zeile mit so einem Platzhalter bleibt stehen.
   - **Unterschrift:** „Ort, Datum“ bleibt leer (auch mit „vorausfüllen“), die Linien bleiben.
   - **Kein Beleg:** kein Wasserzeichen, kein „Entwurf“, keine Nummer, nichts gespeichert oder abgelegt (GoBD: Nummern
-    erst beim Ausstellen). PDF heißt `Kladdy-Blanko-<Art>.pdf`. Unter der Vorschau ein Hinweis: von Hand
-    ausgefüllte Quittungen trotzdem buchen (Durchschlag oder Kopie aufbewahren, Einnahme über „+ Erfassen“), beim
-    Eigenbeleg die Ausgabe; eine Rechnung von Hand bekommt eine eigene fortlaufende Nummer, die beim Buchen der Einnahme
-    als Beleg-Nr. eingetragen wird.
+    erst beim Ausstellen). PDF heißt `Kladdy-Blanko-<Art>.pdf`. Unter der Vorschau ein Hinweis je Art: Quittung von
+    Hand trotzdem buchen (Buchungsnummer ins Feld „Buchungs-Nr.“; eine eigene Nummer des Zettels als Beleg-Nr. oder beim
+    späteren Ausstellen als „Eigene Nummer“, §6.6); Eigenbeleg mit eigener Nummer und Ausgabe buchen oder gleich
+    „Eigenbeleg ausstellen“; Rechnung und Angebot mit Nummer über den Knopf „Rechnung ausstellen“ bzw. „Angebot
+    schreiben“ oben (§6.7), mit dieser Vorlage.
   - **Pflichtangaben-Check:** prüft weiter, ob die Vorlage jede Angabe druckt, und die Firmendaten; Werte des Belegs
     gelten als offen („wird von Hand eingetragen“, Nummer „von Hand fortlaufend eintragen“, Kunde „Anschrift Pflicht
     über 250 €“). Fußzeile „Geprüft für die Blanko-Vorlage (Werte werden von Hand eingetragen)“.

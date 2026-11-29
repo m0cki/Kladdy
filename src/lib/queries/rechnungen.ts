@@ -167,6 +167,9 @@ export interface AusstellenDaten {
   bausteine: unknown;
   kategorie_id: number | null;
   heute: string;
+  /** eigene Nummer statt der automatischen (null/leer = automatisch); Rust prüft sie (nie doppelt) und stellt den
+   *  Zähler weiter, wenn sie zum Muster passt und nicht darunter liegt */
+  eigene_nummer?: string | null;
 }
 
 export const belegEntwurfSpeichern = (id: number | null, daten: BelegDaten): Promise<BelegErgebnis> =>

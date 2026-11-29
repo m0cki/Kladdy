@@ -124,7 +124,10 @@ export function metaZeilen(b: Pick<Aufgeloest, 'an' | 'text'>, doc: BelegDokumen
     let standard = metaStandardLabel(key, doc.art);
     if (key === 'steuernr') wert = steuernr ? { art: 'text', text: doc.firma.steuernummer } : null;
     else if (doc.blanko) wert = { art: 'luecke' };
-    else if (key === 'nr') wert = doc.nummer ? { art: 'nummer', text: doc.nummer } : { art: 'entwurf' };
+    else if (key === 'nr') {
+      const nr = doc.nummer || doc.nummer_vorschau;
+      wert = nr ? { art: 'nummer', text: nr } : { art: 'entwurf' };
+    }
     else if (key === 'datum') wert = { art: 'text', text: datumFormat(doc.datum, fmt) };
     else if (key === 'leistung') {
       standard = leistungLabel(doc);
