@@ -1012,6 +1012,7 @@ mod tests {
             bausteine: serde_json::json!([{ "typ": "titel" }]),
             kategorie_id: None,
             heute: HEUTE.into(),
+            eigene_nummer: None,
         }
     }
 

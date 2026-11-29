@@ -142,6 +142,10 @@ pub struct AusstellenEingabe {
     pub kategorie_id: Option<i64>,
     /// heutiges lokales Datum 'YYYY-MM-DD'
     pub heute: String,
+    /// selbst eingetragene Nummer statt der automatischen (leer/None = automatisch). Nie doppelt; passt sie zum Muster
+    /// und liegt nicht unter dem Zähler, läuft die automatische Vergabe danach dahinter weiter (nummern.rs).
+    #[serde(default)]
+    pub eigene_nummer: Option<String>,
 }
 
 /// Angebot ⇒ Rechnung (Texte und Fälligkeit kommen aus dem Frontend, dort stehen die Standardtexte).
@@ -1493,7 +1497,36 @@ async fn ausstellen_in(
 
     let kunde = kunde_festhalten(tx, e, jahr_heute, zeitpunkt).await?;
     let (jahr_beleg, _, _) = datum_lesen("Belegdatum", &e.datum)?;
-    let nummer = nummern::vergeben_fortlaufend(tx, art, jahr_beleg).await?;
+    let eigene = a
+        .eigene_nummer
+        .as_deref()
+        .map(str::trim)
+        .filter(|n| !n.is_empty());
+    let (nummer, zaehler_neu) = match eigene {
+        Some(n) => {
+            // schon vergeben? Dann mit dem Beleg, der sie trägt (gelöschte Nummern meldet eigene_uebernehmen)
+            let vorhanden: Option<(String, Option<String>)> =
+                sqlx::query_as("SELECT art, datum FROM rechnungen WHERE nummer = ?")
+                    .bind(n)
+                    .fetch_optional(&mut *tx)
+                    .await
+                    .map_err(db_fehler)?;
+            if let Some((v_art, v_datum)) = vorhanden {
+                let vom = v_datum
+                    .map(|d| format!(" vom {}", datum_de(&d)))
+                    .unwrap_or_default();
+                return Err(format!(
+                    "Die Nummer {n} ist schon vergeben ({} {n}{vom}) – jede Nummer gibt es nur einmal.",
+                    art_name(&v_art)
+                ));
+            }
+            nummern::eigene_uebernehmen(tx, art, jahr_beleg, n, zeitpunkt).await?
+        }
+        None => (
+            nummern::vergeben_fortlaufend(tx, art, jahr_beleg).await?,
+            None,
+        ),
+    };
 
     // Einnahme-Kategorie an den Positionen festhalten (für die Zahlung, auch eine spätere) – vor der Nummer, danach
     // sind die Positionen festgeschrieben
@@ -1575,6 +1608,8 @@ async fn ausstellen_in(
     };
     dok.insert("art".into(), art.into());
     dok.insert("nummer".into(), nummer.clone().into());
+    // nur für die Vorschau des Entwurfs (eigene Nummer vor dem Ausstellen)
+    dok.remove("nummer_vorschau");
     dok.insert("storniert".into(), false.into());
     dok.insert("datum".into(), e.datum.clone().into());
     dok.insert("leistung_von".into(), e.leistung_von.clone().into());
@@ -1662,7 +1697,17 @@ async fn ausstellen_in(
 
     let mut neu_zeile = zeile_json(tx, "rechnungen", id).await?.unwrap_or_default();
     neu_zeile.retain(|k, _| k != "erstellt_am");
-    let (diff_alt, diff_neu) = unterschiede(&alt, &neu_zeile);
+    let (diff_alt, mut diff_neu) = unterschiede(&alt, &neu_zeile);
+    if eigene.is_some() {
+        // eigene Nummer: im Protokoll erkennbar, mit dem neuen Zählerstand (falls er weitergestellt wurde)
+        diff_neu.insert("nummer_manuell".into(), true.into());
+        if let Some((jahr, naechste)) = zaehler_neu {
+            diff_neu.insert(
+                "nummernkreis".into(),
+                serde_json::json!({ "id": art, "jahr": jahr, "naechste": naechste }),
+            );
+        }
+    }
     protokollieren(
         tx,
         zeitpunkt,
@@ -2417,7 +2462,30 @@ mod tests {
             bausteine: serde_json::json!([{ "typ": "titel" }, { "typ": "positionen" }]),
             kategorie_id: None,
             heute: HEUTE.into(),
+            eigene_nummer: None,
         }
+    }
+
+    /// `d` als neuen Beleg mit eigener Nummer ausstellen.
+    async fn mit_eigener(
+        c: &mut SqliteConnection,
+        d: &EntwurfEingabe,
+        nummer: &str,
+    ) -> Result<BelegErgebnis, String> {
+        let mut a = frontend(&d.art);
+        a.eigene_nummer = Some(nummer.into());
+        if let Value::Object(m) = &mut a.dokument {
+            m.insert("nummer_vorschau".into(), nummer.into());
+        }
+        ausstellen(c, None, d, &a, JETZT).await
+    }
+
+    async fn zaehler(c: &mut SqliteConnection, kreis: &str) -> (i64, i64) {
+        sqlx::query_as("SELECT jahr, naechste FROM nummernkreise WHERE id = ?")
+            .bind(kreis)
+            .fetch_one(c)
+            .await
+            .unwrap()
     }
 
     /// `d` als neuen Beleg gleich ausstellen.
@@ -3407,5 +3475,136 @@ mod tests {
             "art": "quittung", "datum": "2026-10-14", "positionen": [], "summe": 1
         }));
         assert!(falsch.is_err());
+    }
+
+    #[test]
+    fn eigene_nummer_beim_ausstellen() {
+        lauf(async {
+            let mut c = test_db().await;
+            // passt zum Muster und liegt über dem Zähler ⇒ angenommen, Zähler läuft dahinter weiter
+            let r = mit_eigener(&mut c, &rechnung(), " RE-2026-012 ")
+                .await
+                .unwrap();
+            assert_eq!(r.nummer.as_deref(), Some("RE-2026-012"));
+            assert_eq!(zaehler(&mut c, "rechnung").await, (2026, 13));
+            let s = schnappschuss(&mut c, r.id).await;
+            assert_eq!(s["dokument"]["nummer"], "RE-2026-012");
+            assert!(s["dokument"].get("nummer_vorschau").is_none());
+            // Protokoll: Ausstellen mit nummer_manuell und dem neuen Zählerstand, dazu der Kreis selbst
+            let neu: String = sqlx::query_scalar(
+                "SELECT neu_json FROM protokoll WHERE tabelle = 'rechnungen' AND datensatz_id = ? AND neu_json LIKE '%nummer_manuell%'",
+            )
+            .bind(r.id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            let neu: Value = serde_json::from_str(&neu).unwrap();
+            assert_eq!(neu["nummer_manuell"], true);
+            assert_eq!(neu["nummer"], "RE-2026-012");
+            assert_eq!(neu["nummernkreis"]["naechste"], 13);
+            assert_eq!(
+                anzahl(&mut c, "SELECT count(*) FROM protokoll WHERE tabelle = 'nummernkreise' AND schluessel = 'rechnung'").await,
+                1
+            );
+            // die automatische Nummer kommt danach
+            let auto = stelle_aus(&mut c, &rechnung()).await.unwrap();
+            assert_eq!(auto.nummer.as_deref(), Some("RE-2026-013"));
+            assert_eq!(
+                anzahl(
+                    &mut c,
+                    "SELECT count(*) FROM protokoll WHERE neu_json LIKE '%nummer_manuell%'"
+                )
+                .await,
+                1
+            );
+
+            // schon vergeben (auch über die Belegarten hinweg) ⇒ abgelehnt, mit dem Beleg, der sie trägt
+            let belege = anzahl(&mut c, "SELECT count(*) FROM rechnungen").await;
+            let f = mit_eigener(&mut c, &quittung(), "RE-2026-012")
+                .await
+                .unwrap_err();
+            assert!(
+                f.contains("schon vergeben (Rechnung RE-2026-012 vom 14.10.2026)"),
+                "{f}"
+            );
+            // ungültige Zeichen ⇒ abgelehnt
+            let f = mit_eigener(&mut c, &rechnung(), "RE 2026 1")
+                .await
+                .unwrap_err();
+            assert!(f.contains("keine Leerzeichen"), "{f}");
+            let f = mit_eigener(&mut c, &rechnung(), "RE#1").await.unwrap_err();
+            assert!(f.contains("Erlaubt sind"), "{f}");
+            // nichts angelegt, Zähler unverändert
+            assert_eq!(
+                anzahl(&mut c, "SELECT count(*) FROM rechnungen").await,
+                belege
+            );
+            assert_eq!(zaehler(&mut c, "rechnung").await, (2026, 14));
+
+            // darunter: füllt eine Lücke, Zähler bleibt
+            let r = mit_eigener(&mut c, &rechnung(), "RE-2026-005")
+                .await
+                .unwrap();
+            assert_eq!(r.nummer.as_deref(), Some("RE-2026-005"));
+            assert_eq!(zaehler(&mut c, "rechnung").await, (2026, 14));
+            // ganz anderes Format (z. B. vom Quittungsblock): angenommen, Zähler bleibt
+            let q = mit_eigener(&mut c, &quittung(), "Block-7/0815")
+                .await
+                .unwrap();
+            assert_eq!(q.nummer.as_deref(), Some("Block-7/0815"));
+            assert_eq!(zaehler(&mut c, "quittung").await, (0, 1));
+            // leer = automatisch
+            let q = mit_eigener(&mut c, &quittung(), "  ").await.unwrap();
+            assert_eq!(q.nummer.as_deref(), Some("QU-2026-001"));
+        });
+    }
+
+    #[test]
+    fn eigene_nummer_und_jahreswechsel() {
+        lauf(async {
+            let mut c = test_db().await;
+            // Kreis steht noch im Vorjahr ⇒ springt ins Jahr des Belegs, hinter die eigene Nummer
+            sqlx::query(
+                "UPDATE nummernkreise SET jahr = 2025, naechste = 40 WHERE id = 'rechnung'",
+            )
+            .execute(&mut c)
+            .await
+            .unwrap();
+            mit_eigener(&mut c, &rechnung(), "RE-2026-003")
+                .await
+                .unwrap();
+            assert_eq!(zaehler(&mut c, "rechnung").await, (2026, 4));
+            // Kreis schon im Folgejahr ⇒ eine Nummer des Belegjahrs ändert nichts
+            sqlx::query("UPDATE nummernkreise SET jahr = 2027, naechste = 2 WHERE id = 'rechnung'")
+                .execute(&mut c)
+                .await
+                .unwrap();
+            mit_eigener(&mut c, &rechnung(), "RE-2026-090")
+                .await
+                .unwrap();
+            assert_eq!(zaehler(&mut c, "rechnung").await, (2027, 2));
+        });
+    }
+
+    #[test]
+    fn automatische_nummer_ueberspringt_vergebene() {
+        lauf(async {
+            let mut c = test_db().await;
+            let a = stelle_aus(&mut c, &quittung()).await.unwrap();
+            assert_eq!(a.nummer.as_deref(), Some("QU-2026-001"));
+            mit_eigener(&mut c, &quittung(), "QU-2026-003")
+                .await
+                .unwrap();
+            assert_eq!(zaehler(&mut c, "quittung").await, (2026, 4));
+            // Zähler in den Einstellungen gesenkt ⇒ 001 und 003 gibt es schon, also 002, danach 004
+            sqlx::query("UPDATE nummernkreise SET naechste = 1 WHERE id = 'quittung'")
+                .execute(&mut c)
+                .await
+                .unwrap();
+            let b = stelle_aus(&mut c, &quittung()).await.unwrap();
+            assert_eq!(b.nummer.as_deref(), Some("QU-2026-002"));
+            let d = stelle_aus(&mut c, &quittung()).await.unwrap();
+            assert_eq!(d.nummer.as_deref(), Some("QU-2026-004"));
+        });
     }
 }

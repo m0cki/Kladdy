@@ -6,6 +6,12 @@
 //! Platzhalter im Muster: {JJJJ} Jahr vierstellig · {JJ} Jahr zweistellig · {N…} laufende Nummer, mit Nullen auf so viele
 //! Stellen aufgefüllt, wie N dastehen (1–8). Größere Nummern werden nicht abgeschnitten (RE-2026-1000).
 //! Kreise mit Jahr im Muster beginnen jedes Jahr wieder bei 1; Kreise ohne Jahr (Kunde) laufen weiter, jahr bleibt 0.
+//!
+//! Eindeutig bleibt jede Nummer auch, wenn der Zähler gesenkt wurde (Einstellungen › Nummernkreise) oder ein Beleg eine
+//! eigene Nummer bekam: Die automatische Vergabe überspringt Nummern, die es in der Zieltabelle schon gibt oder gab
+//! (`nummer_vergeben`), Lücken werden nie rückwärts gefüllt. Eine eigene Nummer, die zum Muster passt und nicht unter
+//! dem Zähler liegt, stellt den Zähler dahinter (`stand_nach_eigener`, `eigene_uebernehmen`; wie `standNachEigener` in
+//! numbering.ts).
 
 use sqlx::SqliteConnection;
 
@@ -232,7 +238,16 @@ async fn vergeben_mit(
     } else {
         jahr
     };
-    let v = naechste_nummer(&kreis, jahr)?;
+    // schon vergebene Nummern überspringen (gesenkter Zähler, eigene Nummern): nie doppelt, Lücken bleiben Lücken
+    let mut v = naechste_nummer(&kreis, jahr)?;
+    while nummer_vergeben(conn, kreis_id, &v.nummer).await? {
+        let weiter = Kreis {
+            muster: kreis.muster.clone(),
+            jahr: v.jahr,
+            naechste: v.naechste,
+        };
+        v = naechste_nummer(&weiter, jahr)?;
+    }
     let geaendert = sqlx::query(
         "UPDATE nummernkreise SET jahr = ?, naechste = ? WHERE id = ? AND jahr = ? AND naechste = ?",
     )
@@ -251,6 +266,188 @@ async fn vergeben_mit(
         ));
     }
     Ok(v.nummer)
+}
+
+/// Tabelle, in der die Nummern eines Kreises stehen (wie `nummernTabelle` in src/lib/queries/nummernkreise.ts).
+/// rechnungen.nummer ist über alle Belegarten eindeutig, Stornobelege zählen im Kreis ihres Originals.
+pub fn nummern_tabelle(kreis_id: &str) -> &'static str {
+    match kreis_id {
+        "buchung" => "buchungen",
+        "kunde" => "kunden",
+        _ => "rechnungen",
+    }
+}
+
+/// Gibt es die Nummer in der Tabelle des Kreises – oder gab es sie (gelöschte Buchung bzw. gelöschter Kunde, im
+/// Protokoll mit der ganzen Zeile)? Dann wird sie nie (wieder) vergeben.
+pub async fn nummer_vergeben(
+    conn: &mut SqliteConnection,
+    kreis_id: &str,
+    nummer: &str,
+) -> Result<bool, String> {
+    let t = nummern_tabelle(kreis_id);
+    let sql = format!(
+        "SELECT EXISTS (SELECT 1 FROM {t} WHERE nummer = ?)
+             OR EXISTS (SELECT 1 FROM protokoll WHERE tabelle = '{t}' AND aktion = 'geloescht'
+                          AND json_valid(alt_json) AND json_extract(alt_json, '$.nummer') = ?)"
+    );
+    sqlx::query_scalar(&sql)
+        .bind(nummer)
+        .bind(nummer)
+        .fetch_one(&mut *conn)
+        .await
+        .map_err(db_fehler)
+}
+
+/* ---------- Eigene Nummer für einen Beleg (Beleg-Maske, Erfassen) ---------- */
+
+/// Prüft eine selbst eingetragene Belegnummer (Zeichen und Länge wie im Muster). Dieselben Texte wie
+/// `eigeneNummerFehler` in numbering.ts.
+pub fn eigene_nummer_fehler(nummer: &str) -> Option<String> {
+    let n = nummer.trim();
+    if n.is_empty() {
+        return Some("Bitte eine Nummer eintragen.".into());
+    }
+    if n.chars().count() > MAX_LAENGE {
+        return Some(format!(
+            "Die Nummer darf höchstens {MAX_LAENGE} Zeichen lang sein."
+        ));
+    }
+    let erlaubt =
+        |c: char| c.is_alphabetic() || c.is_ascii_digit() || matches!(c, '-' | '_' | '/' | '.');
+    if !n.chars().all(erlaubt) {
+        return Some("Erlaubt sind Buchstaben, Ziffern und - _ / . (keine Leerzeichen).".into());
+    }
+    None
+}
+
+/// Größte laufende Nummer, die eine eigene Nummer in den Zähler übernehmen kann (wie ZAEHLER_MAX in numbering.ts).
+pub const ZAEHLER_MAX: i64 = 99_999_999;
+
+/// Laufender Teil einer Nummer, wenn sie genau zum Muster im Jahr `jahr` passt (wie `musterRegex` in numbering.ts:
+/// Text und Jahr wörtlich, die laufende Nummer mit mindestens so vielen Ziffern, wie N dastehen). None, wenn sie nicht
+/// passt, 0 ist oder über ZAEHLER_MAX liegt.
+pub fn laufende_aus_nummer(muster: &str, jahr: i64, nummer: &str) -> Option<i64> {
+    if muster_fehler(muster).is_some() {
+        return None;
+    }
+    if ist_jahresabhaengig(muster) && !(1000..=9999).contains(&jahr) {
+        return None;
+    }
+    // Text vor und nach der laufenden Nummer, mit eingesetztem Jahr
+    let mut vorn = String::new();
+    let mut hinten = String::new();
+    let mut stellen = 0;
+    for t in zerlegen(muster) {
+        let ziel = if stellen == 0 { &mut vorn } else { &mut hinten };
+        match t {
+            Teil::Zeichen(c) => ziel.push(c),
+            Teil::Platzhalter("JJJJ") => ziel.push_str(&jahr.to_string()),
+            Teil::Platzhalter("JJ") => ziel.push_str(&format!("{:02}", jahr % 100)),
+            Teil::Platzhalter(n) => stellen = n.len(),
+        }
+    }
+    let mitte = nummer.strip_prefix(&vorn)?.strip_suffix(&hinten)?;
+    if mitte.len() < stellen || !mitte.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let ziffern = mitte.trim_start_matches('0');
+    if ziffern.len() > 8 {
+        return None;
+    }
+    let laufend: i64 = if ziffern.is_empty() {
+        0
+    } else {
+        ziffern.parse().ok()?
+    };
+    (1..=ZAEHLER_MAX).contains(&laufend).then_some(laufend)
+}
+
+/// Neuer Stand (jahr, naechste) des Kreises nach einer eigenen Nummer für einen Beleg vom Jahr `jahr_beleg`, damit die
+/// automatische Vergabe nie mit ihr zusammenstößt; None = Zähler bleibt (passt nicht zum Muster, liegt darunter und
+/// füllt eine Lücke, oder gehört zu einem älteren Jahr). Wie `standNachEigener` in numbering.ts.
+pub fn stand_nach_eigener(kreis: &Kreis, jahr_beleg: i64, nummer: &str) -> Option<(i64, i64)> {
+    let laufend = laufende_aus_nummer(&kreis.muster, jahr_beleg, nummer)?;
+    if !ist_jahresabhaengig(&kreis.muster) {
+        return (laufend >= kreis.naechste).then_some((0, laufend + 1));
+    }
+    if jahr_beleg > kreis.jahr {
+        return Some((jahr_beleg, laufend + 1));
+    }
+    (jahr_beleg == kreis.jahr && laufend >= kreis.naechste).then_some((kreis.jahr, laufend + 1))
+}
+
+/// Eigene Nummer übernehmen (in der Transaktion des Ausstellens): prüfen (Zeichen, nie doppelt, auch nicht gegen
+/// gelöschte) und, wenn sie zum Muster passt und nicht unter dem Zähler liegt, den Zähler dahinter stellen – mit
+/// demselben Schutz wie `vergeben` (UPDATE nur auf den gelesenen Stand) und einem Protokolleintrag für den Kreis.
+/// Gibt die bereinigte Nummer zurück und, falls der Zähler weitergestellt wurde, seinen neuen Stand (jahr, naechste).
+pub async fn eigene_uebernehmen(
+    conn: &mut SqliteConnection,
+    kreis_id: &str,
+    jahr_beleg: i64,
+    nummer: &str,
+    zeitpunkt: &str,
+) -> Result<(String, Option<(i64, i64)>), String> {
+    let nummer = nummer.trim();
+    if let Some(f) = eigene_nummer_fehler(nummer) {
+        return Err(format!("Eigene Nummer: {f}"));
+    }
+    if nummer_vergeben(conn, kreis_id, nummer).await? {
+        return Err(format!(
+            "Die Nummer {nummer} ist schon vergeben – jede Nummer gibt es nur einmal."
+        ));
+    }
+    let zeile: Option<(String, i64, i64)> =
+        sqlx::query_as("SELECT muster, jahr, naechste FROM nummernkreise WHERE id = ?")
+            .bind(kreis_id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db_fehler)?;
+    let Some((muster, alt_jahr, alt_naechste)) = zeile else {
+        return Err(format!("Den Nummernkreis „{kreis_id}“ gibt es nicht."));
+    };
+    let kreis = Kreis {
+        muster,
+        jahr: alt_jahr,
+        naechste: alt_naechste,
+    };
+    let stand = stand_nach_eigener(&kreis, jahr_beleg, nummer);
+    if let Some((jahr, naechste)) = stand {
+        let geaendert = sqlx::query(
+            "UPDATE nummernkreise SET jahr = ?, naechste = ? WHERE id = ? AND jahr = ? AND naechste = ?",
+        )
+        .bind(jahr)
+        .bind(naechste)
+        .bind(kreis_id)
+        .bind(alt_jahr)
+        .bind(alt_naechste)
+        .execute(&mut *conn)
+        .await
+        .map_err(db_fehler)?
+        .rows_affected();
+        if geaendert != 1 {
+            return Err(format!(
+                "Der Nummernkreis „{kreis_id}“ wurde gleichzeitig verändert. Bitte noch einmal versuchen."
+            ));
+        }
+        // Stammdaten mit Textschlüssel: datensatz_id 0, Kreis-ID in `schluessel` (Migration 0003)
+        let alt = serde_json::json!({ "jahr": alt_jahr, "naechste": alt_naechste }).to_string();
+        let neu =
+            serde_json::json!({ "jahr": jahr, "naechste": naechste, "eigene_nummer": nummer })
+                .to_string();
+        sqlx::query(
+            "INSERT INTO protokoll (zeitpunkt, tabelle, datensatz_id, aktion, alt_json, neu_json, schluessel)
+             VALUES (?, 'nummernkreise', 0, 'geaendert', ?, ?, ?)",
+        )
+        .bind(zeitpunkt)
+        .bind(alt)
+        .bind(neu)
+        .bind(kreis_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(db_fehler)?;
+    }
+    Ok((nummer.to_string(), stand))
 }
 
 #[cfg(test)]
@@ -467,6 +664,214 @@ mod tests {
             assert_eq!(vergeben(&mut c, "kunde", 2030).await.unwrap(), "K-0002");
             assert_eq!(stand(&mut c, "kunde").await, (0, 3));
             assert!(vergeben(&mut c, "gibtsnicht", 2026).await.is_err());
+        });
+    }
+
+    #[test]
+    fn eigene_nummer_pruefen_wie_im_frontend() {
+        for ok in ["RE-2026-012", "Gü_26/7.a", "2026/A-1", " RE-1 "] {
+            assert_eq!(eigene_nummer_fehler(ok), None, "{ok}");
+        }
+        let faelle = [
+            ("", "eintragen"),
+            ("   ", "eintragen"),
+            ("RE 2026", "keine Leerzeichen"),
+            ("RE-{NNN}", "Erlaubt sind"),
+            ("RE#1", "Erlaubt sind"),
+            ("RE\\1", "Erlaubt sind"),
+        ];
+        for (n, teil) in faelle {
+            let f = eigene_nummer_fehler(n).unwrap_or_default();
+            assert!(f.contains(teil), "„{n}“ ⇒ „{f}“, erwartet „{teil}“");
+        }
+        assert!(
+            eigene_nummer_fehler(&"R".repeat(41))
+                .unwrap()
+                .contains("höchstens 40")
+        );
+        assert_eq!(eigene_nummer_fehler(&"R".repeat(40)), None);
+    }
+
+    #[test]
+    fn laufende_nummer_aus_dem_muster_lesen() {
+        let m = "RE-{JJJJ}-{NNN}";
+        assert_eq!(laufende_aus_nummer(m, 2026, "RE-2026-012"), Some(12));
+        assert_eq!(laufende_aus_nummer(m, 2026, "RE-2026-1000"), Some(1000));
+        assert_eq!(laufende_aus_nummer(m, 2026, "RE-2026-12"), None); // zu wenige Stellen
+        assert_eq!(laufende_aus_nummer(m, 2027, "RE-2026-012"), None); // anderes Jahr
+        assert_eq!(laufende_aus_nummer(m, 2026, "RE-2026-000"), None);
+        assert_eq!(laufende_aus_nummer(m, 2026, "RE-2026-01a"), None);
+        assert_eq!(laufende_aus_nummer(m, 2026, "XRE-2026-012"), None);
+        assert_eq!(laufende_aus_nummer(m, 2026, "RE-2026-123456789"), None); // über ZAEHLER_MAX
+        assert_eq!(laufende_aus_nummer("K-{NNNN}", 0, "K-0012"), Some(12));
+        assert_eq!(laufende_aus_nummer("{NNN}{JJ}", 2026, "00726"), Some(7));
+        assert_eq!(laufende_aus_nummer("R{JJ}/{NN}", 2026, "R26/05"), Some(5));
+        assert_eq!(laufende_aus_nummer("RE-{JJJJ}", 2026, "RE-2026"), None); // ungültiges Muster
+    }
+
+    #[test]
+    fn zaehler_nach_eigener_nummer() {
+        let k = kreis("RE-{JJJJ}-{NNN}", 2026, 7);
+        // passt und liegt auf/über dem Zähler ⇒ dahinter
+        assert_eq!(
+            stand_nach_eigener(&k, 2026, "RE-2026-012"),
+            Some((2026, 13))
+        );
+        assert_eq!(stand_nach_eigener(&k, 2026, "RE-2026-007"), Some((2026, 8)));
+        // darunter: Lücke, Zähler bleibt
+        assert_eq!(stand_nach_eigener(&k, 2026, "RE-2026-003"), None);
+        // passt nicht zum Muster
+        assert_eq!(stand_nach_eigener(&k, 2026, "2026/12"), None);
+        // neues Jahr ⇒ Kreis springt ins Jahr des Belegs
+        assert_eq!(stand_nach_eigener(&k, 2027, "RE-2027-005"), Some((2027, 6)));
+        // älteres Jahr ⇒ keine Änderung
+        assert_eq!(stand_nach_eigener(&k, 2025, "RE-2025-099"), None);
+        // frischer Kreis
+        let frisch = kreis("RE-{JJJJ}-{NNN}", 0, 1);
+        assert_eq!(
+            stand_nach_eigener(&frisch, 2026, "RE-2026-015"),
+            Some((2026, 16))
+        );
+        // ohne Jahr
+        let kunde = kreis("K-{NNNN}", 0, 12);
+        assert_eq!(stand_nach_eigener(&kunde, 2030, "K-0020"), Some((0, 21)));
+        assert_eq!(stand_nach_eigener(&kunde, 2030, "K-0011"), None);
+    }
+
+    async fn rechnung_mit_nummer(c: &mut SqliteConnection, nummer: &str) {
+        sqlx::query(
+            "INSERT INTO rechnungen (art, nummer, status, erstellt_am, geaendert_am)
+             VALUES ('rechnung', ?, 'offen', 'x', 'x')",
+        )
+        .bind(nummer)
+        .execute(c)
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn automatische_vergabe_ueberspringt_vorhandene_nummern() {
+        tauri::async_runtime::block_on(async {
+            let mut c = test_db().await;
+            // z. B. nach einer eigenen Nummer unter dem Zähler oder einem gesenkten Zähler
+            rechnung_mit_nummer(&mut c, "RE-2026-001").await;
+            rechnung_mit_nummer(&mut c, "RE-2026-002").await;
+            rechnung_mit_nummer(&mut c, "RE-2026-004").await;
+            assert_eq!(
+                vergeben_fortlaufend(&mut c, "rechnung", 2026)
+                    .await
+                    .unwrap(),
+                "RE-2026-003"
+            );
+            assert_eq!(stand(&mut c, "rechnung").await, (2026, 4));
+            assert_eq!(
+                vergeben_fortlaufend(&mut c, "rechnung", 2026)
+                    .await
+                    .unwrap(),
+                "RE-2026-005"
+            );
+            assert_eq!(stand(&mut c, "rechnung").await, (2026, 6));
+            // Lücken werden nie rückwärts gefüllt: Zähler auf 6, frei wäre nur noch 3 (schon vergeben) – weiter mit 6
+            assert_eq!(
+                vergeben_fortlaufend(&mut c, "rechnung", 2026)
+                    .await
+                    .unwrap(),
+                "RE-2026-006"
+            );
+            // Nummern aus anderen Kreisen derselben Tabelle zählen auch (rechnungen.nummer ist eindeutig)
+            assert_eq!(nummern_tabelle("storno"), "rechnungen");
+            assert!(
+                nummer_vergeben(&mut c, "quittung", "RE-2026-004")
+                    .await
+                    .unwrap()
+            );
+            assert!(
+                !nummer_vergeben(&mut c, "quittung", "RE-2026-007")
+                    .await
+                    .unwrap()
+            );
+            // gelöschte Buchung: ihre Nummer gab es, sie wird nie wieder vergeben
+            sqlx::query(
+                "INSERT INTO protokoll (zeitpunkt, tabelle, datensatz_id, aktion, alt_json)
+                 VALUES ('x', 'buchungen', 9, 'geloescht', '{\"nummer\":\"2026-0001\"}')",
+            )
+            .execute(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(
+                vergeben_fortlaufend(&mut c, "buchung", 2026).await.unwrap(),
+                "2026-0002"
+            );
+        });
+    }
+
+    #[test]
+    fn eigene_nummer_stellt_den_zaehler_weiter() {
+        tauri::async_runtime::block_on(async {
+            let mut c = test_db().await;
+            assert_eq!(
+                vergeben_fortlaufend(&mut c, "rechnung", 2026)
+                    .await
+                    .unwrap(),
+                "RE-2026-001"
+            );
+            // passt zum Muster und liegt darüber ⇒ Zähler dahinter, protokolliert
+            let n = eigene_uebernehmen(&mut c, "rechnung", 2026, " RE-2026-012 ", "t1")
+                .await
+                .unwrap();
+            assert_eq!(n, ("RE-2026-012".to_string(), Some((2026, 13))));
+            assert_eq!(stand(&mut c, "rechnung").await, (2026, 13));
+            let (schluessel, neu): (String, String) = sqlx::query_as(
+                "SELECT schluessel, neu_json FROM protokoll WHERE tabelle = 'nummernkreise'",
+            )
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(schluessel, "rechnung");
+            assert!(neu.contains("\"naechste\":13") && neu.contains("RE-2026-012"));
+            // darunter: Lücke, Zähler bleibt, kein weiterer Eintrag
+            let n = eigene_uebernehmen(&mut c, "rechnung", 2026, "RE-2026-005", "t2")
+                .await
+                .unwrap();
+            assert_eq!(n.1, None);
+            assert_eq!(stand(&mut c, "rechnung").await, (2026, 13));
+            let eintraege: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM protokoll WHERE tabelle = 'nummernkreise'",
+            )
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(eintraege, 1);
+            // ganz anderes Format: Zähler bleibt
+            eigene_uebernehmen(&mut c, "rechnung", 2026, "ALT/4711", "t3")
+                .await
+                .unwrap();
+            assert_eq!(stand(&mut c, "rechnung").await, (2026, 13));
+            // ungültig bzw. schon vergeben
+            rechnung_mit_nummer(&mut c, "RE-2026-020").await;
+            let f = eigene_uebernehmen(&mut c, "rechnung", 2026, "RE-2026-020", "t4")
+                .await
+                .unwrap_err();
+            assert!(f.contains("schon vergeben"), "{f}");
+            let f = eigene_uebernehmen(&mut c, "rechnung", 2026, "RE 7", "t4")
+                .await
+                .unwrap_err();
+            assert!(f.contains("Leerzeichen"), "{f}");
+            // neues Jahr: Kreis springt ins Jahr des Belegs; älteres Jahr: keine Änderung
+            eigene_uebernehmen(&mut c, "rechnung", 2027, "RE-2027-003", "t5")
+                .await
+                .unwrap();
+            assert_eq!(stand(&mut c, "rechnung").await, (2027, 4));
+            eigene_uebernehmen(&mut c, "rechnung", 2026, "RE-2026-050", "t6")
+                .await
+                .unwrap();
+            assert_eq!(stand(&mut c, "rechnung").await, (2027, 4));
+            assert_eq!(
+                vergeben_fortlaufend(&mut c, "rechnung", 2026)
+                    .await
+                    .unwrap(),
+                "RE-2027-004"
+            );
         });
     }
 }
