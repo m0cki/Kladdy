@@ -142,8 +142,10 @@ pub struct AusstellenEingabe {
     pub kategorie_id: Option<i64>,
     /// heutiges lokales Datum 'YYYY-MM-DD'
     pub heute: String,
-    /// selbst eingetragene Nummer statt der automatischen (leer/None = automatisch). Nie doppelt; passt sie zum Muster
-    /// und liegt nicht unter dem Zähler, läuft die automatische Vergabe danach dahinter weiter (nummern.rs).
+    /// selbst eingetragene Nummer (leer/None = automatisch, nur mit der Einstellung „Belegnummern automatisch
+    /// vergeben“, sonst Fehler). Darf ungewöhnliche Zeichen enthalten und schon vorkommen (Protokoll
+    /// `nummer_doppelt`); passt sie zum Muster und liegt nicht unter dem Zähler, läuft die automatische Vergabe danach
+    /// dahinter weiter (nummern.rs).
     #[serde(default)]
     pub eigene_nummer: Option<String>,
 }
@@ -1502,30 +1504,28 @@ async fn ausstellen_in(
         .as_deref()
         .map(str::trim)
         .filter(|n| !n.is_empty());
-    let (nummer, zaehler_neu) = match eigene {
+    let (nummer, eigen) = match eigene {
+        // selbst eingetragen: ungewöhnliche Zeichen und schon vorhandene Nummern sind erlaubt (nur ein Hinweis)
         Some(n) => {
-            // schon vergeben? Dann mit dem Beleg, der sie trägt (gelöschte Nummern meldet eigene_uebernehmen)
-            let vorhanden: Option<(String, Option<String>)> =
-                sqlx::query_as("SELECT art, datum FROM rechnungen WHERE nummer = ?")
-                    .bind(n)
-                    .fetch_optional(&mut *tx)
-                    .await
-                    .map_err(db_fehler)?;
-            if let Some((v_art, v_datum)) = vorhanden {
-                let vom = v_datum
-                    .map(|d| format!(" vom {}", datum_de(&d)))
-                    .unwrap_or_default();
-                return Err(format!(
-                    "Die Nummer {n} ist schon vergeben ({} {n}{vom}) – jede Nummer gibt es nur einmal.",
-                    art_name(&v_art)
-                ));
-            }
-            nummern::eigene_uebernehmen(tx, art, jahr_beleg, n, zeitpunkt).await?
+            let e = nummern::eigene_uebernehmen(tx, art, jahr_beleg, n, zeitpunkt).await?;
+            (e.nummer.clone(), Some(e))
         }
-        None => (
+        None if nummern::automatisch(tx).await? => (
             nummern::vergeben_fortlaufend(tx, art, jahr_beleg).await?,
             None,
         ),
+        None => {
+            return Err(format!(
+                "Bitte eine Belegnummer für {} eintragen – automatische Belegnummern sind aus (Einstellungen › Nummernkreise).",
+                match art {
+                    "rechnung" => "die Rechnung",
+                    "quittung" => "die Quittung",
+                    "angebot" => "das Angebot",
+                    "eigenbeleg" => "den Eigenbeleg",
+                    _ => "den Beleg",
+                }
+            ));
+        }
     };
 
     // Einnahme-Kategorie an den Positionen festhalten (für die Zahlung, auch eine spätere) – vor der Nummer, danach
@@ -1698,10 +1698,14 @@ async fn ausstellen_in(
     let mut neu_zeile = zeile_json(tx, "rechnungen", id).await?.unwrap_or_default();
     neu_zeile.retain(|k, _| k != "erstellt_am");
     let (diff_alt, mut diff_neu) = unterschiede(&alt, &neu_zeile);
-    if eigene.is_some() {
-        // eigene Nummer: im Protokoll erkennbar, mit dem neuen Zählerstand (falls er weitergestellt wurde)
+    if let Some(e) = &eigen {
+        // eigene Nummer: im Protokoll erkennbar (auch, ob es sie schon gab), mit dem neuen Zählerstand (falls er
+        // weitergestellt wurde)
         diff_neu.insert("nummer_manuell".into(), true.into());
-        if let Some((jahr, naechste)) = zaehler_neu {
+        if e.doppelt {
+            diff_neu.insert("nummer_doppelt".into(), true.into());
+        }
+        if let Some((jahr, naechste)) = e.stand {
             diff_neu.insert(
                 "nummernkreis".into(),
                 serde_json::json!({ "id": art, "jahr": jahr, "naechste": naechste }),
@@ -2393,7 +2397,7 @@ pub async fn beleg_scan_anhaengen(
 mod tests {
     use super::*;
     use crate::buchungen::{self, BuchungEingabe};
-    use crate::datenbank::testhilfe::test_db;
+    use crate::datenbank::testhilfe::{test_db, test_db_auto};
     use std::path::PathBuf;
 
     const JETZT: &str = "2026-10-15T08:00:00Z";
@@ -2598,7 +2602,7 @@ mod tests {
     #[test]
     fn entwurf_anlegen_aendern_und_verwerfen() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let r = entwurf_speichern(&mut c, None, &rechnung(), JETZT)
                 .await
                 .unwrap();
@@ -2648,7 +2652,7 @@ mod tests {
     #[test]
     fn quittung_ausstellen_bucht_einnahme_und_legt_kunden_an() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let r = stelle_aus(&mut c, &quittung()).await.unwrap();
             assert_eq!(r.nummer.as_deref(), Some("QU-2026-001"));
             assert_eq!(r.status, "bezahlt");
@@ -2741,7 +2745,7 @@ mod tests {
     #[test]
     fn rechnung_offen_bezahlt_und_wieder_offen() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let hausverwaltung = kunden::KundeEingabe {
                 name: "Hausverwaltung Kaiser".into(),
                 strasse: Some("Seeufer 5".into()),
@@ -2798,7 +2802,7 @@ mod tests {
     #[test]
     fn rechnung_schon_bezahlt_ist_quittiert() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let d = EntwurfEingabe {
                 bezahlt_am: Some("2026-10-14".into()),
                 zahlungsart: Some("bank".into()),
@@ -2818,7 +2822,7 @@ mod tests {
     #[test]
     fn eigenbeleg_bucht_ausgabe_beim_geschaeft() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let d = EntwurfEingabe {
                 art: "eigenbeleg".into(),
                 kunde_name: Some("Parkhaus am Markt".into()),
@@ -2860,7 +2864,7 @@ mod tests {
     #[test]
     fn angebot_umwandeln_und_entwurf_verwerfen() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let d = EntwurfEingabe {
                 art: "angebot".into(),
                 zahlungsart: None,
@@ -2908,7 +2912,7 @@ mod tests {
     #[test]
     fn stornieren_mit_stornobeleg_und_gegenbuchung() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let q = stelle_aus(&mut c, &quittung()).await.unwrap();
             let s = stornieren(&mut c, q.id, "2026-10-16", SPAETER)
                 .await
@@ -2964,7 +2968,7 @@ mod tests {
     #[test]
     fn vorhandene_zahlung_wird_verknuepft() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let ohne = Path::new("/kladdy-test-ohne-belegablage");
             let einnahme = BuchungEingabe {
                 typ: "einnahme".into(),
@@ -3048,7 +3052,7 @@ mod tests {
     #[test]
     fn beleg_nachtraeglich_zur_einnahme() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let ohne = Path::new("/kladdy-test-ohne-belegablage");
             let b = buchungen::anlegen(&mut c, ohne, &einnahme_ohne_beleg(), JETZT)
                 .await
@@ -3109,7 +3113,7 @@ mod tests {
     #[test]
     fn beleg_zur_einnahme_mit_geaendertem_betrag_und_neuem_kunden() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let ohne = Path::new("/kladdy-test-ohne-belegablage");
             let b = buchungen::anlegen(&mut c, ohne, &einnahme_ohne_beleg(), JETZT)
                 .await
@@ -3205,7 +3209,7 @@ mod tests {
     #[test]
     fn beleg_zur_einnahme_nur_wenn_frei() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let ohne = Path::new("/kladdy-test-ohne-belegablage");
             let d = quittung_zur_einnahme();
             // Ausgabe
@@ -3284,7 +3288,7 @@ mod tests {
     #[test]
     fn pruefungen_und_festgeschriebener_zeitraum() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let faelle: Vec<(EntwurfEingabe, &str)> = vec![
                 (
                     EntwurfEingabe {
@@ -3406,7 +3410,7 @@ mod tests {
         let ordner = testordner("pdf");
         let ablage = ordner.join("belege");
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let q = stelle_aus(&mut c, &quittung()).await.unwrap();
             let f = pdf_ablegen(&mut c, &ablage, q.id, b"kein pdf", SPAETER)
                 .await
@@ -3480,7 +3484,7 @@ mod tests {
     #[test]
     fn eigene_nummer_beim_ausstellen() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             // passt zum Muster und liegt über dem Zähler ⇒ angenommen, Zähler läuft dahinter weiter
             let r = mit_eigener(&mut c, &rechnung(), " RE-2026-012 ")
                 .await
@@ -3518,23 +3522,58 @@ mod tests {
                 1
             );
 
-            // schon vergeben (auch über die Belegarten hinweg) ⇒ abgelehnt, mit dem Beleg, der sie trägt
-            let belege = anzahl(&mut c, "SELECT count(*) FROM rechnungen").await;
-            let f = mit_eigener(&mut c, &quittung(), "RE-2026-012")
+            // schon vorhanden (auch über die Belegarten hinweg) ⇒ trotzdem ausgestellt, nur im Protokoll vermerkt;
+            // der Zähler bleibt
+            let doppelt = mit_eigener(&mut c, &quittung(), "RE-2026-012")
                 .await
-                .unwrap_err();
-            assert!(
-                f.contains("schon vergeben (Rechnung RE-2026-012 vom 14.10.2026)"),
-                "{f}"
+                .unwrap();
+            assert_eq!(doppelt.nummer.as_deref(), Some("RE-2026-012"));
+            assert_eq!(
+                anzahl(
+                    &mut c,
+                    "SELECT count(*) FROM rechnungen WHERE nummer = 'RE-2026-012'"
+                )
+                .await,
+                2
             );
-            // ungültige Zeichen ⇒ abgelehnt
-            let f = mit_eigener(&mut c, &rechnung(), "RE 2026 1")
+            let neu: String = sqlx::query_scalar(
+                "SELECT neu_json FROM protokoll WHERE tabelle = 'rechnungen' AND datensatz_id = ? AND neu_json LIKE '%nummer_manuell%'",
+            )
+            .bind(doppelt.id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            let neu: Value = serde_json::from_str(&neu).unwrap();
+            assert_eq!(neu["nummer_manuell"], true);
+            assert_eq!(neu["nummer_doppelt"], true);
+            assert!(neu.get("nummernkreis").is_none());
+            assert_eq!(zaehler(&mut c, "rechnung").await, (2026, 14));
+            assert_eq!(zaehler(&mut c, "quittung").await, (0, 1));
+            // ungewöhnliche Zeichen ⇒ erlaubt (Hinweis im Frontend), auch fürs Blatt (LaTeX escaped das Frontend)
+            let r = mit_eigener(&mut c, &rechnung(), " RE 2026 #1 & 100% ")
+                .await
+                .unwrap();
+            assert_eq!(r.nummer.as_deref(), Some("RE 2026 #1 & 100%"));
+            assert_eq!(
+                schnappschuss(&mut c, r.id).await["dokument"]["nummer"],
+                "RE 2026 #1 & 100%"
+            );
+            let neu: String = sqlx::query_scalar(
+                "SELECT neu_json FROM protokoll WHERE tabelle = 'rechnungen' AND datensatz_id = ? AND neu_json LIKE '%nummer_manuell%'",
+            )
+            .bind(r.id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            assert!(!neu.contains("nummer_doppelt"), "{neu}");
+            // Zeilenumbruch, Steuerzeichen, zu lang ⇒ abgelehnt, nichts angelegt
+            let belege = anzahl(&mut c, "SELECT count(*) FROM rechnungen").await;
+            let f = mit_eigener(&mut c, &rechnung(), "RE\n1").await.unwrap_err();
+            assert!(f.contains("Zeilenumbrüche"), "{f}");
+            let f = mit_eigener(&mut c, &rechnung(), &"R".repeat(61))
                 .await
                 .unwrap_err();
-            assert!(f.contains("keine Leerzeichen"), "{f}");
-            let f = mit_eigener(&mut c, &rechnung(), "RE#1").await.unwrap_err();
-            assert!(f.contains("Erlaubt sind"), "{f}");
-            // nichts angelegt, Zähler unverändert
+            assert!(f.contains("höchstens 60"), "{f}");
             assert_eq!(
                 anzahl(&mut c, "SELECT count(*) FROM rechnungen").await,
                 belege
@@ -3589,7 +3628,7 @@ mod tests {
     #[test]
     fn automatische_nummer_ueberspringt_vergebene() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let a = stelle_aus(&mut c, &quittung()).await.unwrap();
             assert_eq!(a.nummer.as_deref(), Some("QU-2026-001"));
             mit_eigener(&mut c, &quittung(), "QU-2026-003")
@@ -3605,6 +3644,183 @@ mod tests {
             assert_eq!(b.nummer.as_deref(), Some("QU-2026-002"));
             let d = stelle_aus(&mut c, &quittung()).await.unwrap();
             assert_eq!(d.nummer.as_deref(), Some("QU-2026-004"));
+        });
+    }
+
+    /// Standard (Einstellung fehlt): Belegnummern trägt man selbst ein (Entscheidung vom 29.11.2026, §6.6).
+    #[test]
+    fn ohne_automatik_nur_mit_eingetragener_nummer() {
+        lauf(async {
+            let mut c = test_db().await;
+            let belege = "SELECT count(*) FROM rechnungen";
+            let buchungen_sql = "SELECT count(*) FROM buchungen";
+            let kunden = "SELECT count(*) FROM kunden";
+            let vorher = (
+                anzahl(&mut c, belege).await,
+                anzahl(&mut c, buchungen_sql).await,
+                anzahl(&mut c, kunden).await,
+                protokoll(&mut c).await.len(),
+            );
+            // keine Nummer ⇒ klarer Fehler, nichts angelegt (auch kein Kunde, keine Buchung, kein Protokoll)
+            for (d, wort) in [
+                (quittung(), "die Quittung"),
+                (rechnung(), "die Rechnung"),
+                (
+                    EntwurfEingabe {
+                        art: "angebot".into(),
+                        zahlungsart: None,
+                        ..rechnung()
+                    },
+                    "das Angebot",
+                ),
+            ] {
+                let f = stelle_aus(&mut c, &d).await.unwrap_err();
+                assert!(
+                    f.contains(&format!("Belegnummer für {wort} eintragen")),
+                    "{f}"
+                );
+                assert!(f.contains("Einstellungen › Nummernkreise"), "{f}");
+                let f = mit_eigener(&mut c, &d, "   ").await.unwrap_err();
+                assert!(f.contains("Belegnummer"), "{f}");
+            }
+            assert_eq!(
+                (
+                    anzahl(&mut c, belege).await,
+                    anzahl(&mut c, buchungen_sql).await,
+                    anzahl(&mut c, kunden).await,
+                    protokoll(&mut c).await.len(),
+                ),
+                vorher
+            );
+            assert_eq!(zaehler(&mut c, "quittung").await, (0, 1));
+
+            // mit Nummer ⇒ ausgestellt; der Zähler läuft (für Vorschläge) dahinter weiter
+            let q = mit_eigener(&mut c, &quittung(), "QU-2026-001")
+                .await
+                .unwrap();
+            assert_eq!(q.nummer.as_deref(), Some("QU-2026-001"));
+            assert_eq!(zaehler(&mut c, "quittung").await, (2026, 2));
+
+            // schon vorhanden ⇒ trotzdem ausgestellt, im Protokoll nummer_doppelt
+            let d2 = mit_eigener(&mut c, &quittung(), "QU-2026-001")
+                .await
+                .unwrap();
+            assert_eq!(d2.nummer.as_deref(), Some("QU-2026-001"));
+            assert_ne!(d2.id, q.id);
+            let neu: String = sqlx::query_scalar(
+                "SELECT neu_json FROM protokoll WHERE tabelle = 'rechnungen' AND datensatz_id = ? AND neu_json LIKE '%nummer_manuell%'",
+            )
+            .bind(d2.id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            let neu: Value = serde_json::from_str(&neu).unwrap();
+            assert_eq!(neu["nummer_manuell"], true);
+            assert_eq!(neu["nummer_doppelt"], true);
+            // jede Quittung hat ihre eigene Einnahme, verknüpft per ID
+            for id in [q.id, d2.id] {
+                let n = anzahl(
+                    &mut c,
+                    &format!("SELECT count(*) FROM buchungen WHERE rechnung_id = {id}"),
+                )
+                .await;
+                assert_eq!(n, 1);
+            }
+
+            // ungewöhnliche Zeichen ⇒ angenommen
+            let r = mit_eigener(&mut c, &rechnung(), "Rg. 7 – Müller/Ä & Co. #3 {x}")
+                .await
+                .unwrap();
+            assert_eq!(r.nummer.as_deref(), Some("Rg. 7 – Müller/Ä & Co. #3 {x}"));
+
+            // Storno vergibt seine Nummer immer automatisch, auch ohne Automatik
+            let s = stornieren(&mut c, d2.id, "2026-10-16", SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(s.storno_nummer.as_deref(), Some("QU-2026-002"));
+            let st = s.storno_id.unwrap();
+            let snap = schnappschuss(&mut c, st).await;
+            assert_eq!(snap["dokument"]["storno_von"]["nummer"], "QU-2026-001");
+            assert_eq!(
+                spalte(&mut c, "rechnungen", "CAST(storno_von_id AS TEXT)", st).await,
+                Some(d2.id.to_string())
+            );
+            // das andere QU-2026-001 bleibt unberührt
+            assert_eq!(
+                spalte(&mut c, "rechnungen", "status", q.id)
+                    .await
+                    .as_deref(),
+                Some("bezahlt")
+            );
+        });
+    }
+
+    #[test]
+    fn ohne_automatik_umwandeln_und_beleg_zur_einnahme() {
+        lauf(async {
+            let mut c = test_db().await;
+            let d = EntwurfEingabe {
+                art: "angebot".into(),
+                zahlungsart: None,
+                ..rechnung()
+            };
+            let a = mit_eigener(&mut c, &d, "A-1").await.unwrap();
+            // Umwandeln legt nur einen Entwurf an (ohne Nummer) …
+            let u = UmwandelnEingabe {
+                heute: "2026-10-16".into(),
+                einleitung: None,
+                schlusstext: None,
+                faellig_am: Some("2026-10-30".into()),
+            };
+            let neu = umwandeln(&mut c, a.id, &u, SPAETER)
+                .await
+                .unwrap()
+                .entwurf_id
+                .unwrap();
+            assert_eq!(spalte(&mut c, "rechnungen", "nummer", neu).await, None);
+            // … ausstellen geht nur mit eingetragener Nummer
+            let daten = entwurf_eingabe_lesen(&mut c, neu).await.unwrap();
+            let f = ausstellen(&mut c, Some(neu), &daten, &frontend("rechnung"), SPAETER)
+                .await
+                .unwrap_err();
+            assert!(f.contains("die Rechnung eintragen"), "{f}");
+            assert_eq!(spalte(&mut c, "rechnungen", "nummer", neu).await, None);
+            let mut e = frontend("rechnung");
+            e.eigene_nummer = Some("A-1".into());
+            let r = ausstellen(&mut c, Some(neu), &daten, &e, SPAETER)
+                .await
+                .unwrap();
+            assert_eq!((r.id, r.nummer.as_deref()), (neu, Some("A-1")));
+            // Angebot und Rechnung tragen dieselbe Nummer, bleiben aber getrennt (per ID)
+            assert_eq!(
+                spalte(&mut c, "rechnungen", "status", a.id)
+                    .await
+                    .as_deref(),
+                Some("angenommen")
+            );
+
+            // Beleg zu einer schon gebuchten Einnahme
+            let ohne = Path::new("/kladdy-test-ohne-belegablage");
+            let b = buchungen::anlegen(&mut c, ohne, &einnahme_ohne_beleg(), JETZT)
+                .await
+                .unwrap();
+            let q = quittung_zur_einnahme();
+            let f = zu_buchung_ausstellen(&mut c, b.id, None, &q, &frontend("quittung"), SPAETER)
+                .await
+                .unwrap_err();
+            assert!(f.contains("die Quittung eintragen"), "{f}");
+            let verweis = "CAST(rechnung_id AS TEXT)";
+            assert_eq!(spalte(&mut c, "buchungen", verweis, b.id).await, None);
+            let mut e = frontend("quittung");
+            e.eigene_nummer = Some("Block 4/12".into());
+            let r = zu_buchung_ausstellen(&mut c, b.id, None, &q, &e, SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(r.nummer.as_deref(), Some("Block 4/12"));
+            assert_eq!(
+                spalte(&mut c, "buchungen", verweis, b.id).await,
+                Some(r.id.to_string())
+            );
         });
     }
 }

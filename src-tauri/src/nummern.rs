@@ -7,8 +7,14 @@
 //! Stellen aufgefüllt, wie N dastehen (1–8). Größere Nummern werden nicht abgeschnitten (RE-2026-1000).
 //! Kreise mit Jahr im Muster beginnen jedes Jahr wieder bei 1; Kreise ohne Jahr (Kunde) laufen weiter, jahr bleibt 0.
 //!
-//! Eindeutig bleibt jede Nummer auch, wenn der Zähler gesenkt wurde (Einstellungen › Nummernkreise) oder ein Beleg eine
-//! eigene Nummer bekam: Die automatische Vergabe überspringt Nummern, die es in der Zieltabelle schon gibt oder gab
+//! Belegnummern (Quittung, Rechnung, Angebot, Eigenbeleg) trägt man standardmäßig selbst ein (§6.6, Entscheidung vom
+//! 29.11.2026); automatisch vergeben werden sie nur mit der Einstellung `belegnummern_auto` (`automatisch`). Eine eigene
+//! Nummer darf ungewöhnliche Zeichen enthalten und schon vorkommen – das ist nur ein Hinweis (Protokoll
+//! `nummer_doppelt`), rechnungen.nummer ist seit Migration 0013 nicht mehr eindeutig. Gesperrt sind nur leere Nummern,
+//! Steuerzeichen/Zeilenumbrüche und mehr als `MAX_NUMMER` Zeichen (`eigene_nummer_fehler`).
+//! Buchungs- und Kundennummern sowie Stornobelege werden immer automatisch vergeben, und die automatische Vergabe
+//! vergibt nie eine Nummer doppelt, auch wenn der Zähler gesenkt wurde (Einstellungen › Nummernkreise) oder ein Beleg
+//! eine eigene Nummer bekam: Sie überspringt Nummern, die es in der Zieltabelle schon gibt oder gab
 //! (`nummer_vergeben`), Lücken werden nie rückwärts gefüllt. Eine eigene Nummer, die zum Muster passt und nicht unter
 //! dem Zähler liegt, stellt den Zähler dahinter (`stand_nach_eigener`, `eigene_uebernehmen`; wie `standNachEigener` in
 //! numbering.ts).
@@ -18,6 +24,10 @@ use sqlx::SqliteConnection;
 use crate::datenbank::db_fehler;
 
 const MAX_LAENGE: usize = 40;
+/// Längste eigene Belegnummer (wie MAX_NUMMER in numbering.ts und maxLength im Nummernfeld).
+pub const MAX_NUMMER: usize = 60;
+/// Einstellung „Belegnummern automatisch vergeben“ (JSON `true`; fehlt sie oder ist sie etwas anderes ⇒ aus).
+pub const EINSTELLUNG_AUTO: &str = "belegnummern_auto";
 
 /// Ein Stück des Musters: einzelnes Zeichen außerhalb der Platzhalter oder Platzhalter-Name (ohne Klammern).
 enum Teil<'a> {
@@ -269,7 +279,8 @@ async fn vergeben_mit(
 }
 
 /// Tabelle, in der die Nummern eines Kreises stehen (wie `nummernTabelle` in src/lib/queries/nummernkreise.ts).
-/// rechnungen.nummer ist über alle Belegarten eindeutig, Stornobelege zählen im Kreis ihres Originals.
+/// Alle Belegarten teilen sich rechnungen.nummer (die automatische Vergabe meidet Nummern aller Arten), Stornobelege
+/// zählen im Kreis ihres Originals.
 pub fn nummern_tabelle(kreis_id: &str) -> &'static str {
     match kreis_id {
         "buchung" => "buchungen",
@@ -301,24 +312,39 @@ pub async fn nummer_vergeben(
 
 /* ---------- Eigene Nummer für einen Beleg (Beleg-Maske, Erfassen) ---------- */
 
-/// Prüft eine selbst eingetragene Belegnummer (Zeichen und Länge wie im Muster). Dieselben Texte wie
-/// `eigeneNummerFehler` in numbering.ts.
+/// Prüft eine selbst eingetragene Belegnummer: nicht leer, keine Steuerzeichen (Zeilenumbruch, Tab …), höchstens
+/// `MAX_NUMMER` Zeichen. Alles andere (Leerzeichen, #, Umlaute, eine schon vorhandene Nummer) ist erlaubt und im
+/// Frontend nur ein Hinweis. Dieselben Texte wie `eigeneNummerFehler` in numbering.ts.
 pub fn eigene_nummer_fehler(nummer: &str) -> Option<String> {
     let n = nummer.trim();
     if n.is_empty() {
-        return Some("Bitte eine Nummer eintragen.".into());
+        return Some("Bitte eine Belegnummer eintragen.".into());
     }
-    if n.chars().count() > MAX_LAENGE {
+    if n.chars().count() > MAX_NUMMER {
         return Some(format!(
-            "Die Nummer darf höchstens {MAX_LAENGE} Zeichen lang sein."
+            "Die Nummer darf höchstens {MAX_NUMMER} Zeichen lang sein."
         ));
     }
-    let erlaubt =
-        |c: char| c.is_alphabetic() || c.is_ascii_digit() || matches!(c, '-' | '_' | '/' | '.');
-    if !n.chars().all(erlaubt) {
-        return Some("Erlaubt sind Buchstaben, Ziffern und - _ / . (keine Leerzeichen).".into());
+    if n.chars().any(char::is_control) {
+        return Some("Die Nummer darf keine Zeilenumbrüche oder Steuerzeichen enthalten.".into());
     }
     None
+}
+
+/// Werden Belegnummern automatisch vergeben (Einstellungen › Nummernkreise)? Standard: nein, man trägt sie selbst ein.
+/// In der Transaktion des Ausstellens gelesen.
+pub async fn automatisch(conn: &mut SqliteConnection) -> Result<bool, String> {
+    let wert: Option<String> =
+        sqlx::query_scalar("SELECT wert FROM einstellungen WHERE schluessel = ?")
+            .bind(EINSTELLUNG_AUTO)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(db_fehler)?;
+    Ok(matches!(
+        wert.as_deref()
+            .map(serde_json::from_str::<serde_json::Value>),
+        Some(Ok(serde_json::Value::Bool(true)))
+    ))
 }
 
 /// Größte laufende Nummer, die eine eigene Nummer in den Zähler übernehmen kann (wie ZAEHLER_MAX in numbering.ts).
@@ -377,26 +403,33 @@ pub fn stand_nach_eigener(kreis: &Kreis, jahr_beleg: i64, nummer: &str) -> Optio
     (jahr_beleg == kreis.jahr && laufend >= kreis.naechste).then_some((kreis.jahr, laufend + 1))
 }
 
-/// Eigene Nummer übernehmen (in der Transaktion des Ausstellens): prüfen (Zeichen, nie doppelt, auch nicht gegen
-/// gelöschte) und, wenn sie zum Muster passt und nicht unter dem Zähler liegt, den Zähler dahinter stellen – mit
-/// demselben Schutz wie `vergeben` (UPDATE nur auf den gelesenen Stand) und einem Protokolleintrag für den Kreis.
-/// Gibt die bereinigte Nummer zurück und, falls der Zähler weitergestellt wurde, seinen neuen Stand (jahr, naechste).
+/// Ergebnis von `eigene_uebernehmen`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EigeneNummer {
+    /// die bereinigte Nummer (ohne Leerraum außen)
+    pub nummer: String,
+    /// neuer Stand (jahr, naechste) des Kreises, falls er weitergestellt wurde
+    pub stand: Option<(i64, i64)>,
+    /// die Nummer gab es schon (nur ein Hinweis, fürs Protokoll)
+    pub doppelt: bool,
+}
+
+/// Eigene Nummer übernehmen (in der Transaktion des Ausstellens): prüfen (leer, Steuerzeichen, Länge – eine schon
+/// vorhandene Nummer ist erlaubt und wird nur gemeldet) und, wenn sie zum Muster passt und nicht unter dem Zähler
+/// liegt, den Zähler dahinter stellen – mit demselben Schutz wie `vergeben` (UPDATE nur auf den gelesenen Stand) und
+/// einem Protokolleintrag für den Kreis.
 pub async fn eigene_uebernehmen(
     conn: &mut SqliteConnection,
     kreis_id: &str,
     jahr_beleg: i64,
     nummer: &str,
     zeitpunkt: &str,
-) -> Result<(String, Option<(i64, i64)>), String> {
+) -> Result<EigeneNummer, String> {
     let nummer = nummer.trim();
     if let Some(f) = eigene_nummer_fehler(nummer) {
         return Err(format!("Eigene Nummer: {f}"));
     }
-    if nummer_vergeben(conn, kreis_id, nummer).await? {
-        return Err(format!(
-            "Die Nummer {nummer} ist schon vergeben – jede Nummer gibt es nur einmal."
-        ));
-    }
+    let doppelt = nummer_vergeben(conn, kreis_id, nummer).await?;
     let zeile: Option<(String, i64, i64)> =
         sqlx::query_as("SELECT muster, jahr, naechste FROM nummernkreise WHERE id = ?")
             .bind(kreis_id)
@@ -447,7 +480,11 @@ pub async fn eigene_uebernehmen(
         .await
         .map_err(db_fehler)?;
     }
-    Ok((nummer.to_string(), stand))
+    Ok(EigeneNummer {
+        nummer: nummer.to_string(),
+        stand,
+        doppelt,
+    })
 }
 
 #[cfg(test)]
@@ -669,27 +706,62 @@ mod tests {
 
     #[test]
     fn eigene_nummer_pruefen_wie_im_frontend() {
-        for ok in ["RE-2026-012", "Gü_26/7.a", "2026/A-1", " RE-1 "] {
+        // ungewöhnliche Zeichen sind erlaubt (im Frontend nur ein Hinweis)
+        for ok in [
+            "RE-2026-012",
+            "Gü_26/7.a",
+            "2026/A-1",
+            " RE-1 ",
+            "RE 2026",
+            "RE#1",
+            "RE\\1",
+            "R&D {7} 100%",
+        ] {
             assert_eq!(eigene_nummer_fehler(ok), None, "{ok}");
         }
         let faelle = [
             ("", "eintragen"),
             ("   ", "eintragen"),
-            ("RE 2026", "keine Leerzeichen"),
-            ("RE-{NNN}", "Erlaubt sind"),
-            ("RE#1", "Erlaubt sind"),
-            ("RE\\1", "Erlaubt sind"),
+            ("RE\n7", "Zeilenumbrüche"),
+            ("RE\t7", "Steuerzeichen"),
+            ("RE\u{7}7", "Steuerzeichen"),
         ];
         for (n, teil) in faelle {
             let f = eigene_nummer_fehler(n).unwrap_or_default();
             assert!(f.contains(teil), "„{n}“ ⇒ „{f}“, erwartet „{teil}“");
         }
         assert!(
-            eigene_nummer_fehler(&"R".repeat(41))
+            eigene_nummer_fehler(&"R".repeat(61))
                 .unwrap()
-                .contains("höchstens 40")
+                .contains("höchstens 60")
         );
-        assert_eq!(eigene_nummer_fehler(&"R".repeat(40)), None);
+        assert_eq!(eigene_nummer_fehler(&"Ü".repeat(60)), None);
+    }
+
+    #[test]
+    fn automatisch_nur_mit_einstellung() {
+        tauri::async_runtime::block_on(async {
+            let mut c = test_db().await;
+            assert!(!automatisch(&mut c).await.unwrap(), "Standard: aus");
+            for (wert, an) in [
+                ("true", true),
+                ("false", false),
+                ("\"true\"", false),
+                ("1", false),
+                ("kaputt", false),
+            ] {
+                sqlx::query(
+                    "INSERT INTO einstellungen (schluessel, wert) VALUES (?, ?)
+                     ON CONFLICT (schluessel) DO UPDATE SET wert = excluded.wert",
+                )
+                .bind(EINSTELLUNG_AUTO)
+                .bind(wert)
+                .execute(&mut c)
+                .await
+                .unwrap();
+                assert_eq!(automatisch(&mut c).await.unwrap(), an, "{wert}");
+            }
+        });
     }
 
     #[test]
@@ -778,7 +850,7 @@ mod tests {
                     .unwrap(),
                 "RE-2026-006"
             );
-            // Nummern aus anderen Kreisen derselben Tabelle zählen auch (rechnungen.nummer ist eindeutig)
+            // Nummern aus anderen Kreisen derselben Tabelle zählen auch (alle Belegarten in rechnungen)
             assert_eq!(nummern_tabelle("storno"), "rechnungen");
             assert!(
                 nummer_vergeben(&mut c, "quittung", "RE-2026-004")
@@ -819,7 +891,14 @@ mod tests {
             let n = eigene_uebernehmen(&mut c, "rechnung", 2026, " RE-2026-012 ", "t1")
                 .await
                 .unwrap();
-            assert_eq!(n, ("RE-2026-012".to_string(), Some((2026, 13))));
+            assert_eq!(
+                n,
+                EigeneNummer {
+                    nummer: "RE-2026-012".into(),
+                    stand: Some((2026, 13)),
+                    doppelt: false
+                }
+            );
             assert_eq!(stand(&mut c, "rechnung").await, (2026, 13));
             let (schluessel, neu): (String, String) = sqlx::query_as(
                 "SELECT schluessel, neu_json FROM protokoll WHERE tabelle = 'nummernkreise'",
@@ -833,7 +912,7 @@ mod tests {
             let n = eigene_uebernehmen(&mut c, "rechnung", 2026, "RE-2026-005", "t2")
                 .await
                 .unwrap();
-            assert_eq!(n.1, None);
+            assert_eq!(n.stand, None);
             assert_eq!(stand(&mut c, "rechnung").await, (2026, 13));
             let eintraege: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM protokoll WHERE tabelle = 'nummernkreise'",
@@ -847,16 +926,21 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(stand(&mut c, "rechnung").await, (2026, 13));
-            // ungültig bzw. schon vergeben
+            // schon vorhanden: erlaubt, nur gemeldet (auch über die Belegarten hinweg); Zähler bleibt
             rechnung_mit_nummer(&mut c, "RE-2026-020").await;
-            let f = eigene_uebernehmen(&mut c, "rechnung", 2026, "RE-2026-020", "t4")
+            let n = eigene_uebernehmen(&mut c, "quittung", 2026, "RE-2026-020", "t4")
+                .await
+                .unwrap();
+            assert!(n.doppelt && n.stand.is_none());
+            // ungewöhnliche Zeichen: erlaubt; Zeilenumbruch nicht
+            let n = eigene_uebernehmen(&mut c, "rechnung", 2026, "RE 7 #ä", "t4")
+                .await
+                .unwrap();
+            assert_eq!((n.nummer.as_str(), n.doppelt), ("RE 7 #ä", false));
+            let f = eigene_uebernehmen(&mut c, "rechnung", 2026, "RE\n7", "t4")
                 .await
                 .unwrap_err();
-            assert!(f.contains("schon vergeben"), "{f}");
-            let f = eigene_uebernehmen(&mut c, "rechnung", 2026, "RE 7", "t4")
-                .await
-                .unwrap_err();
-            assert!(f.contains("Leerzeichen"), "{f}");
+            assert!(f.contains("Zeilenumbrüche"), "{f}");
             // neues Jahr: Kreis springt ins Jahr des Belegs; älteres Jahr: keine Änderung
             eigene_uebernehmen(&mut c, "rechnung", 2027, "RE-2027-003", "t5")
                 .await
