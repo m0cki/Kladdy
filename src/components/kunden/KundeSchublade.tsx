@@ -65,6 +65,7 @@ import {
 import { kundeOeffnen, kundeSchliessen, useKundeSchublade } from '../../lib/kunden-schublade';
 import { terminNeu } from '../../lib/termin-schublade';
 import { formatBetrag } from '../../lib/money';
+import { nummerText } from '../../lib/numbering';
 import { ladeKundenKurz } from '../../lib/queries/buchungen';
 import { kundeAendern, kundeAnlegen, kundeLoeschen, kundeNotiz, ladeKunde, ladeVerlauf, linkOeffnen } from '../../lib/queries/kunden';
 import { heute } from '../../lib/zeitraum';
@@ -720,7 +721,7 @@ function Kopf({ x, h, ergaenzen }: { x: KundenInfo; h: string; ergaenzen: () => 
             <Link key={e.z.id} className={`ku-hw ${ueber ? 'neg' : ''}`} to={`/belege/${e.z.id}`} title="Rechnung öffnen">
               {ueber ? <TriangleAlert /> : <Clock />}
               <span>
-                <b className="mono">{e.z.nummer ?? 'Rechnung'}</b> · {formatBetrag(e.z.betrag_cent ?? 0)} offen
+                <b className="mono">{nummerText(e.z.nummer, 'Rechnung')}</b> · {formatBetrag(e.z.betrag_cent ?? 0)} offen
                 {e.z.faellig_am ? `, ${ueber ? `fällig seit ${datumKurz(e.z.faellig_am)}` : `fällig ${faelligText(e.z.faellig_am, h)}`}` : ''}
               </span>
               <ChevronRight />
@@ -780,9 +781,9 @@ function VerlaufEintrag({ e, h }: { e: Eintrag; h: string }) {
   let nummer: ReactNode = null;
   if (z.quelle === 'beleg') {
     nummer = (
-      <Link className={`ku-nr ${z.nummer ? '' : 'leer'}`} to={`/belege/${z.id}`} title={`${ART_NAME[z.art]} öffnen`}>
+      <Link className={`ku-nr ${z.nummer != null ? '' : 'leer'}`} to={`/belege/${z.id}`} title={`${ART_NAME[z.art]} öffnen`}>
         <ArtIcon />
-        {z.nummer ?? 'Entwurf'}
+        {nummerText(z.nummer, 'Entwurf')}
       </Link>
     );
   } else if (z.quelle === 'einnahme') {

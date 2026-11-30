@@ -117,7 +117,8 @@ import {
 import { ladeErtragStamm, type ErtragStamm } from '../../lib/queries/ertrag';
 import { belegAusstellen, belegBezahlt, belegScanAnhaengen, belegZuBuchung, ladeBeleg } from '../../lib/queries/rechnungen';
 import { ladeTermin } from '../../lib/queries/termine';
-import { formularAusEntwurf, type BelegZeile as RechnungsZeile, type PositionFormular } from '../../lib/rechnungen';
+import { belegName, formularAusEntwurf, type BelegZeile as RechnungsZeile, type PositionFormular } from '../../lib/rechnungen';
+import { istAusgestellt, nummerText } from '../../lib/numbering';
 import { storniere, storniereMitNachfrage } from '../../lib/storno';
 import { ART_LABEL, erfassenHinweis, ertragAusEntwurf, ertragBezug, vorbelegungMitBezug, type ErfassenBezug } from '../../lib/termine';
 import { heute, imZeitraum, istDatum, zeitraum } from '../../lib/zeitraum';
@@ -163,7 +164,7 @@ async function ladeBezug(v: Vorbelegung, h: string): Promise<ErfassenBezug | nul
   let entwurf: ErfassenBezug['entwurf'] = null;
   if (entwurfId != null) {
     const b = await ladeBeleg(entwurfId);
-    if (b && !b.beleg.nummer) {
+    if (b && !istAusgestellt(b.beleg)) {
       entwurf = { id: entwurfId, kundeId: b.beleg.kunde_id, formular: formularAusEntwurf(b.beleg, b.positionen, h) };
       if (!termin && b.beleg.termin_id != null) termin = await ladeTermin(b.beleg.termin_id);
     }
@@ -518,7 +519,7 @@ export function ErfassenSchublade() {
           }
           const ziel = { ...re, status: 'bezahlt' as const, bezahlt_am: form.zahlungsdatum, zahlungsart: form.zahlungsart };
           const zumTermin = re.termin_id != null && re.termin_id === termin ? '' : terminText(bezug, 'erledigt (mit dieser Rechnung)');
-          toastMit({ text: `${re.nummer} bezahlt · Einnahme ${res.buchung_nummer ?? ''} gespeichert${zumTermin}`, icon: 'check' }, [
+          toastMit({ text: `${belegName(re)} bezahlt · Einnahme ${res.buchung_nummer ?? ''} gespeichert${zumTermin}`, icon: 'check' }, [
             { label: 'Beleg öffnen', run: () => navigate(`/belege/${re.id}`) },
             { label: 'Rückgängig', run: () => belegDialog('doch-offen', ziel) },
           ]);
@@ -613,7 +614,7 @@ export function ErfassenSchublade() {
             eigene_nummer: v.formular.eigeneNummer,
           });
           ui.datenGeaendert();
-          const teile = [`${was} ${res.nummer} erstellt · mit Einnahme ${zeile.nummer} verknüpft`];
+          const teile = [`${was} ${nummerText(res.nummer)} erstellt · mit Einnahme ${zeile.nummer} verknüpft`];
           if (geaendert) teile.push('Änderung gespeichert (im Protokoll)');
           if (res.kunde_neu && res.kunde_nummer) teile.push(`neuer Kunde ${res.kunde_nummer}`);
           const scan = belege[0];
@@ -686,7 +687,7 @@ export function ErfassenSchublade() {
             eigene_nummer: v.formular.eigeneNummer,
           });
           ui.datenGeaendert();
-          const teile = [offenRechnung ? `${res.nummer} ausgestellt · noch offen` : `Einnahme gespeichert · ${res.nummer} erstellt`];
+          const teile = [offenRechnung ? `${belegName({ art: ertrag.art, nummer: res.nummer })} ausgestellt · noch offen` : `Einnahme gespeichert · ${belegName({ art: ertrag.art, nummer: res.nummer })} erstellt`];
           if (bezug?.termin) teile.push('Termin erledigt');
           if (res.kunde_neu && res.kunde_nummer) teile.push(`neuer Kunde ${res.kunde_nummer}`);
           // Schritt 2: unterschriebenes Exemplar (ergänzt den Beleg, ersetzt ihn nicht)
@@ -1207,9 +1208,9 @@ function FormularInhalt(props: InhaltProps) {
         <div className={`bu-link ${sp !== 'festgeschrieben' ? 'lock' : ''}`}>
           <Lock />
           <span>
-            {sp === 'beleg' && zeile.rechnung_nummer ? (
+            {sp === 'beleg' && zeile.rechnung_id != null ? (
               <>
-                Zahlung zu <b>{zeile.rechnung_nummer}</b>
+                Zahlung zu <b>{nummerText(zeile.rechnung_nummer, 'Beleg')}</b>
               </>
             ) : sp === 'storniert' ? (
               'Storniert'

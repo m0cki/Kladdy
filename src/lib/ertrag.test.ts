@@ -34,7 +34,7 @@ import {
   type ErtragKontext,
 } from './ertrag';
 import { formatBetrag } from './money';
-import { HINWEIS_UNUEBLICH, type Nummernkreis } from './numbering';
+import { HINWEIS_OHNE_NUMMER, HINWEIS_UNUEBLICH, type Nummernkreis } from './numbering';
 import { neuesFormular, type BelegFormular, type BelegZeile, type KundeAnschrift } from './rechnungen';
 import { BEISPIEL_FIRMA } from './vorlagen/beispiel';
 import { standardVorlage } from './vorlagen/standard';
@@ -511,11 +511,11 @@ describe('eigene Nummer und schon vergebene Nummern', () => {
 
   it('ohne automatische Vergabe (Standard): Nummer eintragen, die nächste ist nur der Vorschlag', () => {
     const aus: ErtragKontext = { ...mitVergebenen, belegnummernAuto: false };
-    // nichts eingetragen ⇒ nicht ausstellbar, mit klarer Meldung
+    // nichts eingetragen ⇒ trotzdem ausstellbar (ohne Nummer), nur ein Hinweis
     const leer = belegVorbereiten(formular(), ertrag(), aus);
     expect(leer.formular.eigeneNummer).toBe('');
-    expect(leer.eigene).toEqual({ art: 'fehler', text: 'Bitte eine Belegnummer eintragen.', hinweise: [] });
-    expect(leer.fehlt).toContain('Fortlaufende Nummer');
+    expect(leer.eigene).toEqual({ art: 'leer', text: HINWEIS_OHNE_NUMMER, hinweise: [] });
+    expect(leer.fehlt).toEqual([]);
     expect(leer.naechste).toBe('QU-2026-107');
     // Vorschlag übernommen ⇒ ausstellbar
     const v = belegVorbereiten(formular(), ertrag({ eigeneNummer: 'QU-2026-107' }), aus);

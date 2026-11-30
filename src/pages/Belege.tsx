@@ -12,7 +12,7 @@ import { speichereQuelle } from '../lib/vorlagen/vorschau';
 import { pdfOeffnenFuer } from '../lib/belegaktionen';
 import { anzahlText } from '../lib/buchungen';
 import { bearbeiten, erfassen } from '../lib/erfassen';
-import { naechsteFreieNummer } from '../lib/numbering';
+import { istAusgestellt, naechsteFreieNummer, nummerText, OHNE_NR } from '../lib/numbering';
 import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
 import { ladeScans } from '../lib/queries/belege';
 import { ladeBelege } from '../lib/queries/rechnungen';
@@ -552,8 +552,8 @@ function Zeile({ z, heute, oeffnen, aktion }: { z: BelegZeile; heute: string; oe
   const Icon = ART_SYMBOL[z.art];
   const f = faelligText(z, heute);
   const s = statusSchluessel(z, heute);
-  const kunde = z.kunde_name || (z.art === 'quittung' && z.nummer ? 'Barverkauf' : '—');
-  const offen = z.art === 'rechnung' && z.status === 'offen' && z.nummer;
+  const kunde = z.kunde_name || (z.art === 'quittung' && istAusgestellt(z) ? 'Barverkauf' : '—');
+  const offen = z.art === 'rechnung' && z.status === 'offen' && istAusgestellt(z);
   const onKey = (e: KeyboardEvent<HTMLTableRowElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') {
@@ -571,13 +571,13 @@ function Zeile({ z, heute, oeffnen, aktion }: { z: BelegZeile; heute: string; oe
       onKeyDown={onKey}
     >
       <td className="l bl-nr">
-        <Link to={`/belege/${z.id}`} className={z.nummer ? '' : 'bl-draftnr'} title={z.nummer ? undefined : 'Die Nummer wird beim Ausstellen vergeben'}>
-          {z.nummer ?? 'ohne Nr.'}
+        <Link to={`/belege/${z.id}`} className={istAusgestellt(z) ? '' : 'bl-draftnr'} title={z.nummer ? undefined : istAusgestellt(z) ? 'Ohne Nummer ausgestellt' : 'Die Nummer wird beim Ausstellen vergeben'}>
+          {nummerText(z.nummer, OHNE_NR)}
         </Link>
         {z.buchung_nummer ? (
           <small
             className="bl-buchnr"
-            title={`Belegnummer ${z.nummer ?? ''} bekommt der Kunde. Unter der Buchungsnummer ${z.buchung_nummer} steht die Einnahme in Ein- & Ausgänge.`}
+            title={`${z.nummer ? `Belegnummer ${z.nummer}` : 'Den Beleg (ohne Nummer)'} bekommt der Kunde. Unter der Buchungsnummer ${z.buchung_nummer} steht die Einnahme in Ein- & Ausgänge.`}
           >
             Buchung {z.buchung_nummer}
           </small>
@@ -616,7 +616,7 @@ function Zeile({ z, heute, oeffnen, aktion }: { z: BelegZeile; heute: string; oe
               <Check />
             </button>
           ) : null}
-          {z.nummer ? (
+          {istAusgestellt(z) ? (
             <button type="button" className="icon-btn sm" title="PDF öffnen (drucken, sichern)" aria-label="PDF öffnen" onClick={() => void pdfOeffnenFuer(z.id)}>
               <Printer />
             </button>

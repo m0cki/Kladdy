@@ -357,7 +357,7 @@ function Banner({ v, d, h }: { v: Vorschau; d: Daten; h: string }) {
           {re ? (
             <Link className="chip" to={`/belege/${re.id}`}>
               <FileText />
-              {re.nummer ?? 'Rechnung'} öffnen
+              {re.nummer || 'Rechnung'} öffnen
             </Link>
           ) : null}
         </div>

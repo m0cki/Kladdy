@@ -112,7 +112,7 @@ export async function belegLogo(doc: BelegDokument): Promise<Uint8Array | null> 
   try {
     return await logoBytes(doc.logo);
   } catch (e) {
-    if (doc.nummer) throw new Error(`Das Firmenlogo des Belegs (${doc.logo}) fehlt: ${fehlerText(e)}`);
+    if (doc.nummer != null) throw new Error(`Das Firmenlogo des Belegs (${doc.logo}) fehlt: ${fehlerText(e)}`);
     return null;
   }
 }

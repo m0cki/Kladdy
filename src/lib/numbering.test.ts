@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   EINSTELLUNG_BELEGNUMMERN_AUTO,
+  HINWEIS_OHNE_NUMMER,
   HINWEIS_UNUEBLICH,
   KREIS_NAMEN,
   MAX_NUMMER,
@@ -12,6 +13,7 @@ import {
   eigeneNummerPruefen,
   formatNummer,
   hoechsteLaufende,
+  istAusgestellt,
   istJahresabhaengig,
   kreisVorschau,
   laufendeAusNummer,
@@ -22,6 +24,9 @@ import {
   musterWechselFehler,
   naechsteFreieNummer,
   naechsteNummer,
+  nummerText,
+  ohneNummer,
+  OHNE_NR,
   standNachEigener,
   vorschau,
   zaehlerSetzen,
@@ -372,7 +377,10 @@ describe('eigene Nummer', () => {
 
   it('Rückmeldung ohne automatische Vergabe: Vorschlag statt Automatik', () => {
     const k = { muster: 'RE-{JJJJ}-{NNN}', jahr: 2026, naechste: 7 };
-    expect(eigeneNummerPruefen('', k, 2026, undefined, false)).toEqual({ art: 'fehler', text: 'Bitte eine Belegnummer eintragen.', hinweise: [] });
+    // leer sperrt nicht: ohne Nummer ausgestellt, nur ein Hinweis (mit Automatik bleibt „Eigene Nummer“ leer ein Fehler)
+    expect(eigeneNummerPruefen('', k, 2026, undefined, false)).toEqual({ art: 'leer', text: HINWEIS_OHNE_NUMMER, hinweise: [] });
+    expect(eigeneNummerPruefen('   ', k, 2026, undefined, false).art).toBe('leer');
+    expect(eigeneNummerPruefen('', k, 2026, undefined, true)).toEqual({ art: 'fehler', text: 'Bitte eine Belegnummer eintragen.', hinweise: [] });
     expect(eigeneNummerPruefen('RE-2026-007', k, 2026, undefined, false).text).toBe('Nächster Vorschlag danach: RE-2026-008.');
     expect(eigeneNummerPruefen('RE-2026-003', k, 2026, undefined, false).text).toBe('Liegt unter dem nächsten Vorschlag; der Zähler bleibt.');
     expect(eigeneNummerPruefen('Block 7', k, 2026, undefined, false)).toEqual({ art: 'fremd', text: '', hinweise: [HINWEIS_UNUEBLICH] });
@@ -407,5 +415,26 @@ describe('laufendeLesen', () => {
     expect(laufendeLesen('-3')).toBeNull();
     expect(laufendeLesen('12,5')).toBeNull();
     expect(laufendeLesen('abc')).toBeNull();
+  });
+});
+
+describe('ohne Nummer ausgestellt: Helfer', () => {
+  it('Entwurf = nummer null, ausgestellt auch mit leerer Nummer', () => {
+    expect(istAusgestellt({ nummer: null })).toBe(false);
+    expect(istAusgestellt({})).toBe(false);
+    expect(istAusgestellt({ nummer: '' })).toBe(true);
+    expect(istAusgestellt({ nummer: 'RE-2026-001' })).toBe(true);
+    expect(ohneNummer('')).toBe(true);
+    expect(ohneNummer(null)).toBe(false);
+    expect(ohneNummer('QU-1')).toBe(false);
+  });
+
+  it('nummerText', () => {
+    expect(nummerText('RE-2026-001')).toBe('RE-2026-001');
+    expect(nummerText('')).toBe(OHNE_NR);
+    expect(nummerText('', 'Entwurf')).toBe('ohne Nr.');
+    expect(nummerText(null)).toBe('');
+    expect(nummerText(null, 'Entwurf')).toBe('Entwurf');
+    expect(nummerText(undefined, 'Rechnung')).toBe('Rechnung');
   });
 });

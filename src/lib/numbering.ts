@@ -4,7 +4,9 @@
  * Belegnummern (Quittung, Rechnung, Angebot, Eigenbeleg) trägt man standardmäßig selbst ein (Entscheidung vom
  * 29.11.2026); die Kreise liefern dann nur den Vorschlag. Automatisch vergeben nur mit der Einstellung
  * „Belegnummern automatisch vergeben“ (belegnummernAutomatisch). Schon vorhandene Nummern und unübliche Zeichen sind nur
- * Hinweise (eigeneNummerHinweise), hart sind nur leer, Steuerzeichen und Länge (eigeneNummerFehler, wie Rust).
+ * Hinweise (eigeneNummerHinweise), hart sind nur Steuerzeichen und Länge (eigeneNummerFehler, wie Rust). Ohne Automatik
+ * darf die Nummer leer bleiben: der Beleg wird ohne Nummer ausgestellt (rechnungen.nummer '', Entwurf = null;
+ * istAusgestellt, nummerText).
  * Buchungs- und Kundennummern bleiben automatisch und eindeutig. Tests: numbering.test.ts
  *
  * Platzhalter im Muster:  {JJJJ} Jahr vierstellig · {JJ} Jahr zweistellig · {N…} laufende Nummer, mit Nullen auf so viele
@@ -259,6 +261,27 @@ export const belegnummernAutomatisch = (wert: unknown): boolean => wert === true
 /** Höchstlänge einer Belegnummer in Zeichen (wie MAX_NUMMER in nummern.rs). */
 export const MAX_NUMMER = 60;
 
+/* ---------- Ausgestellt oder Entwurf, Anzeige der Nummer ---------- */
+
+/**
+ * Ausgestellt? Entwurf = nummer null. Ausgestellt ist jede gesetzte Nummer, auch '' – so steht ein Beleg, der ohne
+ * Automatik und ohne eingetragene Nummer ausgestellt wurde (Entscheidung vom 29.11.2026). Nie über Wahrheitswert prüfen
+ * (`!!nummer`), sonst gilt er als Entwurf. Wie `ist_ausgestellt` in rechnungen.rs und die Trigger aus 0007.
+ */
+export const istAusgestellt = (b: { nummer?: string | null }): boolean => b.nummer != null;
+
+/** Ohne Nummer ausgestellt (nummer '')? */
+export const ohneNummer = (n: string | null | undefined): boolean => n === '';
+
+/** Text für „ohne Nummer ausgestellt“ (Liste, Titel, Meldungen; wie nummer_anzeige in nummern.rs). */
+export const OHNE_NR = 'ohne Nr.';
+
+/** Belegnummer zur Anzeige: '' ⇒ „ohne Nr.“, null/undefined (Entwurf, keine) ⇒ `sonst`. */
+export const nummerText = (n: string | null | undefined, sonst = ''): string => (n ? n : n === '' ? OHNE_NR : sonst);
+
+/** Hinweis im Nummernfeld, wenn ohne Automatik nichts eingetragen ist (blockiert nicht). */
+export const HINWEIS_OHNE_NUMMER = 'Ohne Belegnummer – der Beleg wird ohne Nummer ausgestellt.';
+
 /** Schon vorhandene Belegnummern: Nummer ⇒ der (erste) Beleg, der sie trägt – für den Hinweis „gibt es schon“. */
 export type VorhandeneBelege = ReadonlyMap<string, { art: string; datum: string | null }>;
 
@@ -269,7 +292,8 @@ export const HINWEIS_UNUEBLICH = 'Enthält Zeichen außer Buchstaben, Ziffern un
 
 /**
  * Prüft eine selbst eingetragene Belegnummer auf das, was das Ausstellen wirklich verhindert (wie eigene_nummer_fehler
- * in nummern.rs): leer, länger als MAX_NUMMER Zeichen, Zeilenumbrüche oder Steuerzeichen. null = ausstellbar.
+ * in nummern.rs): länger als MAX_NUMMER Zeichen, Zeilenumbrüche oder Steuerzeichen; leer nur, wenn „Eigene Nummer“ bei
+ * automatischer Vergabe gewählt ist (ohne Automatik ist leer erlaubt: eigeneNummerPruefen ⇒ 'leer'). null = ausstellbar.
  * Schon vorhandene Nummern und unübliche Zeichen sind nur Hinweise (eigeneNummerHinweise).
  */
 export function eigeneNummerFehler(nummer: string): string | null {
@@ -333,8 +357,9 @@ export function standNachEigener(
 }
 
 export interface EigeneNummerPruefung {
-  /** fehler: so nicht ausstellbar · sprung: Zähler läuft danach dahinter weiter · luecke: liegt darunter · fremd: anderes Format */
-  art: 'fehler' | 'sprung' | 'luecke' | 'fremd';
+  /** fehler: so nicht ausstellbar · leer: ohne Automatik nichts eingetragen ⇒ ohne Nummer ausgestellt (Hinweis, sperrt
+   *  nicht) · sprung: Zähler läuft danach dahinter weiter · luecke: liegt darunter · fremd: anderes Format */
+  art: 'fehler' | 'leer' | 'sprung' | 'luecke' | 'fremd';
   /** Rückmeldung (leer = nichts zu sagen) */
   text: string;
   /** Hinweise im Warnstil (schon vorhanden, unübliche Zeichen) – blockieren nie */
@@ -354,6 +379,8 @@ export function eigeneNummerPruefen(
   automatisch = true,
 ): EigeneNummerPruefung {
   const nummer = eingabe.trim();
+  // ohne Automatik darf das Feld leer bleiben: der Beleg wird dann ohne Nummer ausgestellt (nummer '')
+  if (!nummer && !automatisch) return { art: 'leer', text: HINWEIS_OHNE_NUMMER, hinweise: [] };
   const fehler = eigeneNummerFehler(nummer);
   if (fehler) return { art: 'fehler', text: fehler, hinweise: [] };
   const hinweise = eigeneNummerHinweise(nummer, vorhandene);

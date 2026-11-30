@@ -70,7 +70,7 @@ import { BAUSTEINE, aufloesen, type Aufgeloest, type Baustein, type BausteinTyp,
 import { META_NAME, labelKey, metaReihenfolge, metaStandardLabel, metaVerschieben, type MetaAngabe } from '../lib/vorlagen/meta';
 import { klartext } from '../lib/vorlagen/formatierung';
 import { erfassen } from '../lib/erfassen';
-import { kreisVorschau, NUMMER_NAMEN } from '../lib/numbering';
+import { istAusgestellt, kreisVorschau, nummerText, NUMMER_NAMEN } from '../lib/numbering';
 import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
 import { ART_SYMBOL } from './Belege';
 import { FirmaBearbeiten } from './einstellungen/FirmaFormular';
@@ -1387,7 +1387,7 @@ function Baukasten({
           {blanko ? null : mitBeleg ? (
             <span className="vl-doc" title="Gezeigt als Entwurf ohne Nummer in den aktuellen Bausteinen – der Beleg selbst bleibt unverändert">
               {laedt ? <LoaderCircle className="ic spin" /> : <FileText />}
-              {[letzter.nummer ?? 'Entwurf', letzter.kunde_name, letzter.nummer && 'als Entwurf'].filter(Boolean).join(' · ')}
+              {[nummerText(letzter.nummer, 'Entwurf'), letzter.kunde_name, istAusgestellt(letzter) && 'als Entwurf'].filter(Boolean).join(' · ')}
             </span>
           ) : null}
           {ansicht === 'vorschau' && !laedt ? (

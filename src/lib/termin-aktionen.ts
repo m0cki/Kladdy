@@ -7,6 +7,7 @@ import { useUi, type ToastAction, type ToastIcon } from '../store/ui';
 import { bearbeiten, erfassen } from './erfassen';
 import type { ErtragsArt } from './ertrag';
 import { fehlerText } from './fehler';
+import { istAusgestellt } from './numbering';
 import { ladeBeleg } from './queries/rechnungen';
 import {
   terminAbsagen,
@@ -187,6 +188,6 @@ export function einnahmeOeffnen(t: Termin): void {
 /** Vorbereiteten Beleg (Entwurf ohne Nummer) als Formular der Beleg-Maske laden; null, wenn er schon ausgestellt ist. */
 export async function entwurfFormular(id: number, h: string): Promise<BelegFormular | null> {
   const b = await ladeBeleg(id);
-  if (!b || b.beleg.nummer) return null;
+  if (!b || istAusgestellt(b.beleg)) return null;
   return formularAusEntwurf(b.beleg, b.positionen, h);
 }

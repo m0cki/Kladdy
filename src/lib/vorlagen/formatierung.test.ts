@@ -168,6 +168,12 @@ describe('Vorschau: Platzhalter ersetzen mit Formatierung (ohne HTML)', () => {
   const doc = testbeleg('rechnung', BEISPIEL_FIRMA, 'klein', '2026-10-18');
   const werte = platzhalterWerte(doc);
 
+  it('{nr} ohne Nummer: im Entwurf grau „Entwurf“, ausgestellt leer', () => {
+    const w = { ...werte, nr: '' };
+    expect(ersetzteZeilen('Nr. {nr}', w)?.[0].some((s) => s.entwurf && s.text === 'Entwurf')).toBe(true);
+    expect(ersetzteZeilen('Nr. {nr}', w, undefined, false)?.[0].some((s) => s.entwurf || s.text.includes('Entwurf'))).toBe(false);
+  });
+
   it('Formatierung aus der Vorlage, Werte bleiben Text (auch mit <b>)', () => {
     const w = { ...werte, kunde: '<b>Müller</b> & Co' };
     expect(ersetzteZeilen('Hallo <b>{kunde}</b>!', w)).toEqual([

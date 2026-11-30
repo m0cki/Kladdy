@@ -126,7 +126,8 @@ export function metaZeilen(b: Pick<Aufgeloest, 'an' | 'text'>, doc: BelegDokumen
     else if (doc.blanko) wert = { art: 'luecke' };
     else if (key === 'nr') {
       const nr = doc.nummer || doc.nummer_vorschau;
-      wert = nr ? { art: 'nummer', text: nr } : { art: 'entwurf' };
+      // ohne Nummer ausgestellt (nummer ''): die Zeile fällt weg (wie im PDF)
+      wert = nr ? { art: 'nummer', text: nr } : doc.nummer === '' ? null : { art: 'entwurf' };
     }
     else if (key === 'datum') wert = { art: 'text', text: datumFormat(doc.datum, fmt) };
     else if (key === 'leistung') {

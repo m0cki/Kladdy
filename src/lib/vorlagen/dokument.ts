@@ -87,7 +87,7 @@ export const EIGENBELEG_GRUENDE: Readonly<Record<EigenbelegGrund, string>> = {
 
 export interface BelegDokument {
   art: Belegart;
-  /** null = Entwurf */
+  /** null = Entwurf, '' = ohne Nummer ausgestellt (kein „Nr.“ auf dem Blatt, kein Wasserzeichen) */
   nummer: string | null;
   /** nur Entwurf: selbst eingetragene Nummer für die Vorschau (BelegFormular.eigeneNummer); vergeben wird sie erst beim
    *  Ausstellen, Rust entfernt das Feld aus dem Schnappschuss */
@@ -253,8 +253,27 @@ export function quittungFuer(doc: Pick<BelegDokument, 'betreff' | 'positionen'>)
 export const unterschriftDatum = (doc: Pick<BelegDokument, 'art' | 'datum' | 'ausgestellt_am'>): string =>
   datumText(doc.art === 'eigenbeleg' ? (doc.ausgestellt_am ?? doc.datum) : doc.datum);
 
-/** Entwurf ⇒ Wasserzeichen ENTWURF. Ein Blanko-Formular ist kein Beleg (keine Nummer, aber auch kein Entwurf). */
-export const istEntwurf = (doc: Pick<BelegDokument, 'nummer' | 'storniert' | 'blanko'>): boolean => !doc.storniert && !doc.nummer && !doc.blanko;
+/** Entwurf ⇒ Wasserzeichen ENTWURF. Entwurf heißt nummer null – ein ohne Nummer ausgestellter Beleg (nummer '') ist
+ *  keiner. Ein Blanko-Formular ist kein Beleg (keine Nummer, aber auch kein Entwurf). */
+export const istEntwurf = (doc: Pick<BelegDokument, 'nummer' | 'storniert' | 'blanko'>): boolean => !doc.storniert && doc.nummer == null && !doc.blanko;
+
+/**
+ * Verwendungszweck einer ohne Nummer ausgestellten Rechnung (Zahlungsblock, GiroCode): Kunde und Belegdatum
+ * („Anna Schmidt 14.10.2026“). Der Name ist auf 70 Zeichen gekürzt – so bleibt der Zweck unter den 140 Zeichen und der
+ * GiroCode unter den 331 Byte des EPC-Standards.
+ */
+export function zweckOhneNummer(doc: BelegDokument): string {
+  const name = [...empfaenger(doc).name.replace(/\s+/g, ' ').trim()].slice(0, 70).join('').trim();
+  return [name, datumText(doc.datum)].filter(Boolean).join(' ');
+}
+
+/** Verwendungszweck auf dem Blatt: Nummer (im Entwurf die eingetragene), ohne Nummer ausgestellt `zweckOhneNummer`;
+ *  '' = Entwurf ohne Nummer (Vorschau grau „Rechnungsnummer“). */
+export function verwendungszweck(doc: BelegDokument): string {
+  if (doc.nummer) return doc.nummer;
+  if (doc.nummer === '') return zweckOhneNummer(doc);
+  return doc.nummer_vorschau ?? '';
+}
 
 /** Titel der Belegart; ein Stornobeleg heißt „Stornorechnung“, „Storno-Quittung“ bzw. „Storno-Eigenbeleg“. */
 export function belegTitel(doc: Pick<BelegDokument, 'art' | 'storno_von'>): string {
@@ -398,11 +417,12 @@ function platzhalterWerteRoh(doc: BelegDokument): Record<PlatzhalterName, string
   };
 }
 
-/** Platzhalter als Klartext ersetzen (fehlende Nummer ⇒ „Entwurf“), Leerzeilen am Rand entfernt. */
-export function ersetzen(text: string, werte: Record<PlatzhalterName, string>): string {
+/** Platzhalter als Klartext ersetzen (fehlende Nummer im Entwurf ⇒ „Entwurf“; `entwurf` false = ohne Nummer
+ *  ausgestellt, {nr} bleibt leer), Leerzeilen am Rand entfernt. */
+export function ersetzen(text: string, werte: Record<PlatzhalterName, string>, entwurf = true): string {
   return zerlegen(text)
-    .map((t) => (t.art === 'text' ? t.text : t.name === 'nr' && !werte.nr ? 'Entwurf' : werte[t.name]))
+    .map((t) => (t.art === 'text' ? t.text : t.name === 'nr' && !werte.nr && entwurf ? 'Entwurf' : werte[t.name]))
     .join('')
-    .replace(/[ \t]+\n/g, '\n')
+    .replace(/[ \t]+(\n|$)/g, '$1')
     .replace(/^\n+|\n+$/g, '');
 }

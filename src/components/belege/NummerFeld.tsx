@@ -1,7 +1,8 @@
 /* Nummer eines Belegs vor dem Ausstellen (§6.6 „Belegnummer“). Dasselbe Feld in der Beleg-Maske und im Beleg-Kasten
  * der Erfassen-Schublade.
  * - Standard (Einstellung „Belegnummern automatisch vergeben“ aus): Nummer selbst eintragen, daneben der Vorschlag aus
- *   dem Nummernkreis („Vorschlag: RE-2026-007 übernehmen“, ein Klick füllt das Feld). Leer = nicht ausstellbar.
+ *   dem Nummernkreis („Vorschlag: RE-2026-007 übernehmen“, ein Klick füllt das Feld). Leer sperrt nicht: Hinweis
+ *   (warn) „Ohne Belegnummer …“, der Beleg wird ohne Nummer ausgestellt (rechnungen.nummer '').
  * - Automatik an: „Automatisch · RE-2026-007“ oder „Eigene Nummer“ (z. B. die vom Quittungsblock).
  * Live-Rückmeldung aus lib/numbering.ts eigeneNummerPruefen: hart (--neg) nur Steuerzeichen und Länge; schon vorhandene
  * Nummer und unübliche Zeichen nur als Hinweis (warn). Verbindlich gesetzt wird beim Ausstellen in Rust (nummern.rs
@@ -28,7 +29,8 @@ export function NummerFeld({ id, wert, onChange, naechste, pruefung, automatisch
   const eingeben = !automatisch || wert !== null;
   const text = wert ?? '';
   const hinweisId = `${id}-hint`;
-  // leer ist (noch) kein Fehler zum Anzeigen – das meldet der Pflichtangaben-Check beim Ausstellen
+  // leer: mit Automatik („Eigene Nummer“ gewählt) meldet es der Pflichtangaben-Check beim Ausstellen, ohne ist es nur
+  // ein Hinweis (pruefung.art 'leer')
   const fehler = pruefung?.art === 'fehler' && text.trim() !== '';
   const doppelt = (pruefung?.hinweise ?? []).some((h) => h.startsWith('Diese Nummer gibt es schon'));
   const uebernehmen = !automatisch && naechste && text.trim() !== naechste;
@@ -96,6 +98,8 @@ export function NummerFeld({ id, wert, onChange, naechste, pruefung, automatisch
               <p className="hint neg" role="alert">
                 {pruefung?.text}
               </p>
+            ) : pruefung?.art === 'leer' ? (
+              <p className="hint warn">{pruefung.text}</p>
             ) : pruefung?.text && text.trim() ? (
               <p className="hint">{pruefung.text}</p>
             ) : null}

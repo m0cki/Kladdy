@@ -20,7 +20,8 @@ import {
   ladeKundenAnschrift,
 } from './queries/rechnungen';
 import { ladeAktiveWahl } from './queries/vorlagen';
-import { artWechseln, formularAusDokument, formularZuDaten, ART_NAME, type BelegZeile } from './rechnungen';
+import { istAusgestellt } from './numbering';
+import { artWechseln, belegName, formularAusDokument, formularZuDaten, ART_NAME, type BelegZeile } from './rechnungen';
 import type { Zahlungsart } from './buchungen';
 import { HINWEIS_14B, type Belegart } from './vorlagen/dokument';
 import { heute as heuteIso, plusTage } from './zeitraum';
@@ -29,7 +30,7 @@ type Ziel = Pick<BelegZeile, 'id' | 'nummer' | 'art'>;
 
 const ui = () => useUi.getState();
 const akzent = () => akzentPapier(useUi.getState().settings);
-const nr = (z: Ziel) => z.nummer ?? 'Entwurf';
+const nr = (z: Ziel) => belegName(z);
 
 function fehler(was: string, e: unknown): void {
   ui().showToast({ text: `${was} ging nicht: ${fehlerText(e)}`, icon: 'warn', sticky: true });
@@ -39,7 +40,7 @@ function fehler(was: string, e: unknown): void {
 export async function pdfNachholen(id: number): Promise<number | null> {
   try {
     const geladen = await ladeBeleg(id);
-    if (!geladen || !geladen.beleg.nummer) return null;
+    if (!geladen || !istAusgestellt(geladen.beleg)) return null;
     if (geladen.beleg.pdf_beleg_id) return geladen.beleg.pdf_beleg_id;
     const [firma, ust] = await Promise.all([ladeFirma(), ladeUstModus()]);
     const s = ausgestellterBeleg(geladen.beleg, geladen.positionen, firma, ust);
@@ -60,7 +61,7 @@ export async function pdfNachholen(id: number): Promise<number | null> {
 export async function pdfOeffnenFuer(id: number): Promise<void> {
   try {
     const geladen = await ladeBeleg(id);
-    if (!geladen || !geladen.beleg.nummer) throw new Error('Den Beleg gibt es nicht (mehr).');
+    if (!geladen || !istAusgestellt(geladen.beleg)) throw new Error('Den Beleg gibt es nicht (mehr).');
     const [firma, ust] = await Promise.all([ladeFirma(), ladeUstModus()]);
     const s = ausgestellterBeleg(geladen.beleg, geladen.positionen, firma, ust);
     const vorher = geladen.beleg.pdf_beleg_id;
@@ -143,7 +144,7 @@ export async function umwandeln(z: Ziel): Promise<number | null> {
     const e = await ladeBelegEinstellungen();
     const r = await belegUmwandeln(z.id, {
       heute,
-      einleitung: `vielen Dank für Ihren Auftrag gemäß meinem Angebot ${nr(z)}. Ich berechne Ihnen folgende Leistungen:`,
+      einleitung: `vielen Dank für Ihren Auftrag gemäß meinem Angebot${z.nummer ? ` ${z.nummer}` : ''}. Ich berechne Ihnen folgende Leistungen:`,
       schlusstext: HINWEIS_14B,
       faellig_am: plusTage(heute, e.zahlungsziel_tage),
     });

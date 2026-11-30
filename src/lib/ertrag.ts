@@ -13,6 +13,7 @@ import { formatBetrag, parseBetrag } from './money';
 import type { Firma } from './firma';
 import {
   eigeneNummerPruefen,
+  istAusgestellt,
   naechsteFreieNummer,
   type EigeneNummerPruefung,
   type Nummernkreis,
@@ -254,7 +255,7 @@ export function summenAbweichung(e: Pick<Ertrag, 'positionen'>, betragCent: numb
 export function offeneRechnungen(zeilen: readonly BelegZeile[]): BelegZeile[] {
   const schluessel = (z: BelegZeile) => z.faellig_am ?? z.datum ?? '';
   return zeilen
-    .filter((z) => z.art === 'rechnung' && z.status === 'offen' && z.nummer)
+    .filter((z) => z.art === 'rechnung' && z.status === 'offen' && istAusgestellt(z))
     .sort((a, b) => schluessel(a).localeCompare(schluessel(b)) || a.id - b.id);
 }
 

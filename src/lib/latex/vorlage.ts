@@ -41,7 +41,7 @@ import { escapeStueck } from './escape';
 
 const L = String.raw;
 
-/** Platzhalter ⇒ Makro aus daten.tex. {nr} ⇒ \KNr (Nummer oder graues „Entwurf“). */
+/** Platzhalter ⇒ Makro aus daten.tex. {nr} ⇒ \KNr (Nummer, im Entwurf graues „Entwurf“, ohne Nummer ausgestellt leer). */
 const MAKRO: Readonly<Record<PlatzhalterName, string>> = {
   kunde: 'KundeAnzeige',
   nr: 'KNr',
@@ -333,7 +333,8 @@ const BLOCK: Readonly<Record<BausteinTyp, (b: Aufgeloest, x: Ctx) => Schnipsel>>
       if (x.blanko) return meta(L`\KLuecke`);
       switch (key) {
         case 'nr':
-          return meta(L`\ifdefempty{\Nummer}{\textcolor{leer}{\itshape Entwurf}}{\textbf{\Nummer}}`);
+          // ohne Nummer ausgestellt (\Nummer leer, kein \Entwurf): die Zeile fällt weg (wie meta.ts in der Vorschau)
+          return L`\ifdefempty{\Nummer}{\ifdefempty{\Entwurf}{}{${meta(L`\textcolor{leer}{\itshape Entwurf}`)}}}{${meta(L`\textbf{\Nummer}`)}}`;
         case 'datum':
           return meta(lang ? L`\DatumLang` : L`\Datum`);
         case 'leistung':
@@ -453,7 +454,7 @@ const BLOCK: Readonly<Record<BausteinTyp, (b: Aufgeloest, x: Ctx) => Schnipsel>>
         x.blanko ? L`\textcolor{grau}{Betrag} & \KLuecke\ €\\` : L`\textcolor{grau}{Betrag} & \textbf{\Gesamt}\\`,
         x.blanko
           ? L`\textcolor{grau}{Verwendungszweck} & \KLuecke\\`
-          : L`\textcolor{grau}{Verwendungszweck} & \ifdefempty{\Nummer}{\textcolor{leer}{\itshape Rechnungsnummer}}{\Nummer}\\`,
+          : L`\textcolor{grau}{Verwendungszweck} & \ifdefempty{\Verwendungszweck}{\textcolor{leer}{\itshape Rechnungsnummer}}{\Verwendungszweck}\\`,
         L`\end{tabular}\end{minipage}%`,
       );
     // GiroCode wie .blk-qr: Code (girocode.png) mit 2 mm weißem Rand, darunter die Bildunterschrift. Nur auf Rechnungen
@@ -679,7 +680,7 @@ function praeambel(art: Belegart, akzentHex: string): string {
     L`\newlength{\KPosB}`,
     L`\newsavebox{\KBox}`,
     L`\providecommand{\Position}[6]{}`,
-    L`\newcommand{\KNr}{\ifdefempty{\Nummer}{\textcolor{leer}{\itshape Entwurf}}{\Nummer}}`,
+    L`\newcommand{\KNr}{\ifdefempty{\Nummer}{\ifdefempty{\Entwurf}{}{\textcolor{leer}{\itshape Entwurf}}}{\Nummer}}`,
     L`\newcommand{\KZeile}[1]{\ifdefempty{#1}{}{#1\par}}`,
     L`\newcommand{\KZeileVor}[2]{\ifdefempty{#2}{}{#1#2\par}}`,
     L`\newcommand{\KMeta}[2]{\noindent\strut\textcolor{grau}{#1}\hfill #2\par\vspace{1.1mm}}`,
@@ -731,7 +732,8 @@ export function mainTex(art: Belegart, bausteine: readonly Baustein[], akzent: s
   add(L`\begin{document}`);
   add(L`\raggedright\color{ink}` + fs(10));
   // Blanko-Formular: kein Beleg, also weder ENTWURF noch STORNIERT
-  if (!blanko) add(L`\ifdefempty{\Storniert}{\ifdefempty{\Nummer}{\KWasserzeichen{ENTWURF}{wm}{wmrand}}{}}{\KWasserzeichen{STORNIERT}{wmstorno}{wmstornorand}}`);
+  // ENTWURF nur für Entwürfe (\Entwurf), nie für einen ohne Nummer ausgestellten Beleg
+  if (!blanko) add(L`\ifdefempty{\Storniert}{\ifdefempty{\Entwurf}{}{\KWasserzeichen{ENTWURF}{wm}{wmrand}}}{\KWasserzeichen{STORNIERT}{wmstorno}{wmstornorand}}`);
   if (a4) {
     // Falz- und Lochmarken am linken Rand der ersten Seite (wie die Vorschau)
     const marke = (mm: string, breite: number) => L`\put(0,\LenToUnit{-${mm}mm}){\textcolor{marke}{\rule{${String(breite)}mm}{.2mm}}}`;

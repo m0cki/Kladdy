@@ -358,7 +358,7 @@ export function vorschau(d: VorschauDaten, heute: string, horizont: number, a: A
       if (ueberfaellig && !a.ueberfaellige) continue;
       let t = plusTage(faellig, verzug);
       if (t <= heute) t = plusTage(heute, 3);
-      const text = `${r.nummer ?? 'Rechnung'} · ${r.kunde_name || 'Kunde'}${ueberfaellig ? ' (überfällig)' : ''}`;
+      const text = `${r.nummer || 'Rechnung'} · ${r.kunde_name || 'Kunde'}${ueberfaellig ? ' (überfällig)' : ''}`;
       add({ datum: t, text, betrag_cent: r.summe_cent, art: 'rechnung', ref: r.id, ueberfaellig });
     }
   }

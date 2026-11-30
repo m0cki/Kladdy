@@ -7,7 +7,7 @@ import { create } from 'zustand';
 import { alsBezahlt, alsRechnungNeu, dochOffen, entwurfLoeschen, stornieren } from '../../lib/belegaktionen';
 import { ZAHLUNGSWEGE, type Zahlungsart } from '../../lib/buchungen';
 import { formatBetrag } from '../../lib/money';
-import { ART_NAME, type BelegZeile } from '../../lib/rechnungen';
+import { ART_NAME, belegName, type BelegZeile } from '../../lib/rechnungen';
 import { datumText } from '../../lib/vorlagen/dokument';
 import { heute } from '../../lib/zeitraum';
 import { useUi } from '../../store/ui';
@@ -60,7 +60,7 @@ export function BelegDialog() {
 
   if (!auftrag) return null;
   const { art, ziel, danach } = auftrag;
-  const nr = ziel.nummer ?? 'Entwurf';
+  const nr = belegName(ziel);
   const betrag = formatBetrag(Math.abs(ziel.summe_cent));
   const was = ziel.art === 'eigenbeleg' ? 'Ausgabe' : 'Einnahme';
   const mitZahlung = ziel.status === 'bezahlt';

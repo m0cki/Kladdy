@@ -33,7 +33,7 @@ import { kundeOeffnen } from '../lib/kunden-schublade';
 import { betragInWorten } from '../lib/latex/zahl-in-worten';
 import { inTauri } from '../lib/menu';
 import { formatBetrag, parseBetrag } from '../lib/money';
-import { eigeneNummerPruefen, naechsteFreieNummer, type EigeneNummerPruefung, type Nummernkreis, type VorhandeneBelege } from '../lib/numbering';
+import { eigeneNummerPruefen, istAusgestellt, naechsteFreieNummer, nummerText, type EigeneNummerPruefung, type Nummernkreis, type VorhandeneBelege } from '../lib/numbering';
 import { belegOeffnen, belegZeigen } from '../lib/queries/belege';
 import { ladeKategorienWahl } from '../lib/queries/buchungen';
 import {
@@ -78,6 +78,7 @@ import {
   type BelegZeile,
   type FormularFehler,
   type KundeAnschrift,
+  belegName,
 } from '../lib/rechnungen';
 import type { KennwerteJahr } from '../lib/steuer-kennwerte';
 import { istBausteinTyp, type Baustein } from '../lib/vorlagen/bausteine';
@@ -92,6 +93,7 @@ import {
   type BelegDokument,
   type Belegart,
   type EigenbelegGrund,
+  verwendungszweck,
 } from '../lib/vorlagen/dokument';
 import { KLEINBETRAG_STANDARD_CENT, pflichtCheck, type Pflichtangabe } from '../lib/vorlagen/pflicht';
 import { waehlbar, wahlFinden, wahlName } from '../lib/vorlagen/eigene';
@@ -244,7 +246,7 @@ function Maske({ belegId, params, schluessel, uebergabe }: { belegId: number | n
       }
       const b = await ladeBeleg(belegId);
       if (!b) return setGeladen({ status: 'fehlt' });
-      if (b.beleg.nummer) {
+      if (istAusgestellt(b.beleg)) {
         const s = ausgestellterBeleg(b.beleg, b.positionen, stamm.firma, stamm.ustModus);
         const form = formularAusDokument(s.dokument, { vorlageId: b.beleg.vorlage_id, terminId: b.beleg.termin_id });
         setGeladen({ status: 'ok', stamm, beleg: b.beleg, ausgestellt: s, form });
@@ -491,7 +493,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
       setStart(formularSchluessel(form));
       ui().datenGeaendert();
       const was = art === 'eigenbeleg' ? 'Ausgabe' : 'Einnahme';
-      const teile = [`${r.nummer} ausgestellt`];
+      const teile = [`${belegName({ art, nummer: r.nummer })} ausgestellt`];
       if (r.buchung_nummer) teile.push(`${was} ${r.buchung_nummer} ${d.zusatz.buchung_id != null ? 'verknüpft' : 'gebucht'}`);
       if (r.kunde_neu && r.kunde_nummer) teile.push(`Kunde ${r.kunde_nummer} angelegt`);
       ui().showToast({ text: teile.join(' · '), icon: 'check', actions: [{ label: 'PDF öffnen', run: () => void pdfOeffnenFuer(r.id) }] });
@@ -576,7 +578,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
       try {
         await belegScanAnhaengen(beleg.id, pfad);
         useUi.getState().datenGeaendert();
-        useUi.getState().showToast({ text: `Unterschriebenes Exemplar an ${beleg.nummer ?? 'den Beleg'} angehängt (im Protokoll)`, icon: 'check' });
+        useUi.getState().showToast({ text: `Unterschriebenes Exemplar an ${beleg.nummer || 'den Beleg'} angehängt (im Protokoll)`, icon: 'check' });
       } catch (e) {
         useUi.getState().showToast({ text: `Anhängen ging nicht: ${fehlerText(e)}`, icon: 'warn', sticky: true });
       }
@@ -602,7 +604,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
 
   /* ---------- Kopf ---------- */
   const Icon = beleg ? ART_SYMBOL[beleg.art] : ART_SYMBOL[art];
-  const titel = beleg?.nummer ?? (beleg ? ARTEN[art].label : NEU_TITEL[art]);
+  const titel = beleg ? belegName(beleg, ARTEN[art].label) : NEU_TITEL[art];
   const untertitel = (() => {
     const t: string[] = [];
     const name = doc.kunde?.name || (art === 'quittung' && !editierbar ? 'Barverkauf' : '');
@@ -821,7 +823,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
                     type="button"
                     className="btn-primary sm"
                     title={
-                      wirdNummer ? `Mit Nummer ${wirdNummer} festschreiben` : auto ? 'Nummer vergeben und festschreiben' : 'Belegnummer eintragen, dann festschreiben'
+                      wirdNummer ? `Mit Nummer ${wirdNummer} festschreiben` : auto ? 'Nummer vergeben und festschreiben' : 'Ohne Belegnummer festschreiben (oder oben eintragen)'
                     }
                     disabled={laeuft}
                     onClick={() => void ausstellen()}
@@ -874,7 +876,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
                 </Link>
               ) : null}
             </div>
-            <BlattGross kompakt={editierbar} doc={doc} bausteine={gedruckt} titel={`${beleg?.nummer ?? 'Entwurf'} in Lesegröße`} />
+            <BlattGross kompakt={editierbar} doc={doc} bausteine={gedruckt} titel={`${beleg ? belegName(beleg) : 'Entwurf'} in Lesegröße`} />
             {editierbar ? (
               <button type="button" className="btn ghost" title="Nur das Blatt drucken – in der Vorschau „Drucken“ oder „Als PDF sichern“ (⌘P)" onClick={() => void drucken()}>
                 <Printer />
@@ -1251,7 +1253,7 @@ function ZahlungsartWahl({ m, id }: { m: MaskeKontext; id: string }) {
 }
 
 function ZahlungKarte({ m, i, bausteine }: { m: MaskeKontext; i: number; bausteine: readonly Baustein[] }) {
-  const { form, set, setForm, editierbar, stamm, doc, beleg } = m;
+  const { form, set, setForm, editierbar, stamm, doc } = m;
   const F = stamm.firma;
   if (form.bezahltAm) {
     return (
@@ -1314,7 +1316,7 @@ function ZahlungKarte({ m, i, bausteine }: { m: MaskeKontext; i: number; baustei
           <div className="bl-note ok">
             <QrCode />
             <span>
-              GiroCode bereit – Verwendungszweck <b className="mono">{doc.nummer ?? beleg?.nummer ?? 'Rechnungsnummer'}</b>, Betrag {formatBetrag(m.summe)}.
+              GiroCode bereit – Verwendungszweck <b className="mono">{verwendungszweck(doc) || 'Rechnungsnummer'}</b>, Betrag {formatBetrag(m.summe)}.
             </span>
           </div>
         ) : gcFehler ? (
@@ -1678,7 +1680,7 @@ function SperrHinweis({ beleg }: { beleg: BelegVoll }) {
     <div className="bl-lock reveal" style={reveal(1)}>
       <Lock />
       <div>
-        <b>{beleg.art === 'storno' ? `Stornobeleg zu ${beleg.storno_von_nummer ?? '—'}` : storniert ? 'Storniert' : 'Ausgestellt und festgeschrieben (GoBD)'}</b>
+        <b>{beleg.art === 'storno' ? `Stornobeleg zu ${beleg.storno_von_nummer === '' ? 'einem Beleg ohne Nr.' : (beleg.storno_von_nummer ?? '—')}` : storniert ? 'Storniert' : 'Ausgestellt und festgeschrieben (GoBD)'}</b>
         <span>
           {beleg.art === 'storno'
             ? 'Hebt das Original auf. Endgültig und unverändert archiviert.'
@@ -1686,7 +1688,7 @@ function SperrHinweis({ beleg }: { beleg: BelegVoll }) {
               ? `Storniert${beleg.storno_nummer ? ` durch ${beleg.storno_nummer}` : ''} – bleibt unverändert archiviert.`
               : 'Ändern geht nur über „Stornieren …“ und neu ausstellen.'}
         </span>
-        {beleg.angebot_nummer ? <span>Aus Angebot {beleg.angebot_nummer}.</span> : null}
+        {beleg.angebot_nummer != null ? <span>Aus Angebot {nummerText(beleg.angebot_nummer)}.</span> : null}
       </div>
       {beleg.art === 'storno' && beleg.storno_von_id != null ? (
         <Link className="link" to={`/belege/${beleg.storno_von_id}`}>
@@ -1705,7 +1707,7 @@ function ScanKarte({ beleg, onDatei }: { beleg: BelegVoll; onDatei: (pfad: strin
   const waehlen = async () => {
     if (!inTauri()) return;
     const r: string | string[] | null = await dateiDialog({
-      title: `Unterschriebenes Exemplar zu ${beleg.nummer ?? 'diesem Beleg'}`,
+      title: `Unterschriebenes Exemplar zu ${beleg.nummer || 'diesem Beleg'}`,
       multiple: false,
       directory: false,
       filters: [{ name: 'PDF oder Bild', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'heic', 'heif', 'webp', 'tif', 'tiff'] }],

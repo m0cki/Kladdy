@@ -40,7 +40,12 @@ describe('Pflichtangaben (§ 2.3)', () => {
 
   it('ohne automatische Vergabe: kein Versprechen einer Nummer, nur der Vorschlag', () => {
     const offen = punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', automatisch: false }), 'Fortlaufende Nummer');
-    expect(offen).toMatchObject({ ok: true, offen: true, hint: 'trägst du beim Ausstellen ein (Vorschlag RE-2026-007)' });
+    // leer sperrt nicht: ohne Nummer ausgestellt
+    expect(offen).toMatchObject({ ok: true, offen: true, hint: 'ohne Nummer – wird ohne Nummer ausgestellt (Vorschlag RE-2026-007)' });
+    expect(pflichtOk(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: '', automatisch: false }))).toBe(true);
+    // ausgestellt ohne Nummer (nummer '')
+    const aus = punkt(pflichtCheck({ ...rechnung(), nummer: '' }, standardVorlage('rechnung')), 'Fortlaufende Nummer');
+    expect(aus).toMatchObject({ ok: true, hint: 'ohne Nummer ausgestellt' });
     const eingetragen = punkt(
       pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: 'RE 7', automatisch: false }),
       'Fortlaufende Nummer',

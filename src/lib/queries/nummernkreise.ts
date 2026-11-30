@@ -49,10 +49,10 @@ export async function ladeNummernkreise(): Promise<Nummernkreis[]> {
  */
 export async function vergebeneInTabelle(tabelle: NummernTabelle): Promise<Set<string>> {
   const zeilen = await abfrage<{ nummer: string }>(
-    `SELECT nummer FROM ${tabelle} WHERE nummer IS NOT NULL
+    `SELECT nummer FROM ${tabelle} WHERE nummer IS NOT NULL AND nummer <> ''
      UNION
      SELECT json_extract(alt_json, '$.nummer') FROM protokoll
-      WHERE tabelle = $1 AND aktion = 'geloescht' AND json_valid(alt_json) AND json_extract(alt_json, '$.nummer') IS NOT NULL`,
+      WHERE tabelle = $1 AND aktion = 'geloescht' AND json_valid(alt_json) AND json_extract(alt_json, '$.nummer') IS NOT NULL AND json_extract(alt_json, '$.nummer') <> ''`,
     [tabelle],
   );
   return new Set(zeilen.map((z) => String(z.nummer)));
@@ -64,7 +64,7 @@ export async function vergebeneInTabelle(tabelle: NummernTabelle): Promise<Set<s
  */
 export async function vorhandeneBelege(): Promise<VorhandeneBelege> {
   const zeilen = await abfrage<{ nummer: string; art: string; datum: string | null }>(
-    'SELECT nummer, art, datum FROM rechnungen WHERE nummer IS NOT NULL ORDER BY id',
+    "SELECT nummer, art, datum FROM rechnungen WHERE nummer IS NOT NULL AND nummer <> '' ORDER BY id",
   );
   const m = new Map<string, { art: string; datum: string | null }>();
   for (const z of zeilen) {

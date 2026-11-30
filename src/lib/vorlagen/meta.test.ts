@@ -62,6 +62,8 @@ describe('Belegdaten: Vorschau-Daten (metaZeilen)', () => {
     expect(metaZeilen(b, rechnung()).every((z) => !z.eigen)).toBe(true);
     // Entwurf ohne Nummer
     expect(metaZeilen(b, { ...rechnung(), nummer: null })[0].wert).toEqual({ art: 'entwurf' });
+    // ohne Nummer ausgestellt: die Zeile fällt weg (kein „Entwurf“)
+    expect(zeilen(b, { ...rechnung(), nummer: '' })[0]).toEqual(['Datum', '18.10.2026']);
   });
 
   it('eigene Reihenfolge, Beschriftungen und langes Datum', () => {

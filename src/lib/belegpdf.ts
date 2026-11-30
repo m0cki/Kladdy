@@ -78,7 +78,8 @@ export function dokumentAusJson(v: unknown): BelegDokument | null {
   const gebucht = istObjekt(e) && istObjekt(e.gebucht) ? { nummer: str(e.gebucht.nummer), kategorie: str(e.gebucht.kategorie) } : null;
   return {
     art: v.art,
-    nummer: strOderNull(v.nummer),
+    // '' = ohne Nummer ausgestellt (nicht null, sonst gälte der Beleg als Entwurf: Wasserzeichen ENTWURF)
+    nummer: typeof v.nummer === 'string' ? v.nummer : null,
     storniert: v.storniert === true,
     datum: str(v.datum),
     leistung_von: strOderNull(v.leistung_von),

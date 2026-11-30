@@ -23,7 +23,8 @@ import {
 import { alsEntwurfKopieren, angebotStatus, pdfOeffnenFuer, umwandeln } from '../../lib/belegaktionen';
 import { erfassen } from '../../lib/erfassen';
 import { ladeBeleg } from '../../lib/queries/rechnungen';
-import { STATUS_BADGE, istVorbereitet, statusMenue, statusSchluessel, type BelegZeile, type StatusAktion } from '../../lib/rechnungen';
+import { istAusgestellt } from '../../lib/numbering';
+import { STATUS_BADGE, belegName, istVorbereitet, statusMenue, statusSchluessel, type BelegZeile, type StatusAktion } from '../../lib/rechnungen';
 import { belegDialog } from './BelegDialog';
 
 export function StatusBadge({ z, heute }: { z: BelegZeile; heute: string }) {
@@ -111,7 +112,7 @@ export function StatusKnopf({ z, heute, hier = false, onAktion }: Props) {
   const pop = useRef<HTMLDivElement>(null);
   // Nur Badge: freie Entwürfe; in der Beleg-Maske auch alle ausgestellten Belege – dort stehen „Als bezahlt markieren“,
   // „Stornieren …“ und „Duplizieren“ als eigene Knöpfe (das Menü am Badge bleibt in der Liste)
-  const nurBadge = (z.status === 'entwurf' && !istVorbereitet(z)) || (hier && !!z.nummer);
+  const nurBadge = (z.status === 'entwurf' && !istVorbereitet(z)) || (hier && istAusgestellt(z));
 
   const zu = (fokus = false) => {
     setOffen(false);
@@ -200,7 +201,7 @@ export function StatusKnopf({ z, heute, hier = false, onAktion }: Props) {
               ref={pop}
               className="bl-stmenu"
               role="menu"
-              aria-label={`Status ${z.nummer ?? ''}`}
+              aria-label={`Status ${belegName(z, '')}`}
               style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: -9999 }}
               onClick={(e) => e.stopPropagation()}
               onKeyDown={tasten}

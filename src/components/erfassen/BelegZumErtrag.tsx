@@ -38,6 +38,7 @@ import {
   type Ertragsweg,
 } from '../../lib/ertrag';
 import { formatBetrag, parseBetrag } from '../../lib/money';
+import { HINWEIS_OHNE_NUMMER, nummerText } from '../../lib/numbering';
 import type { ErtragStamm } from '../../lib/queries/ertrag';
 import { anschriftText, type BelegZeile, type PositionFormular } from '../../lib/rechnungen';
 import { heute } from '../../lib/zeitraum';
@@ -257,7 +258,7 @@ function BelegKasten({
               ? 'Eingetragene Nummer – wird beim Speichern gesetzt'
               : auto
                 ? 'Die Nummer wird beim Speichern vergeben – fortlaufend, ohne Lücken'
-                : 'Die Belegnummer trägst du unten ein'
+                : HINWEIS_OHNE_NUMMER
           }
         >
           <small>erhält Nr.</small>
@@ -552,7 +553,7 @@ function OffeneListe({ offene, ertrag, heute: h, fehler, onOffen }: { offene: re
               const f = offenFaellig(z, h);
               return (
                 <button key={z.id} type="button" className={`bu-offen-opt ${an ? 'on' : ''}`} role="radio" aria-checked={an} onClick={() => onOffen(z)}>
-                  <span className="bu-nr-chip">{z.nummer}</span>
+                  <span className="bu-nr-chip">{nummerText(z.nummer)}</span>
                   <b>{z.kunde_name ?? 'ohne Kunde'}</b>
                   <span className="num">{formatBetrag(z.summe_cent)}</span>
                   <small>{z.betreff ?? ''}</small>

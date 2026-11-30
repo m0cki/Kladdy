@@ -9,6 +9,7 @@ import type { Firma } from './firma';
 import { formatBetrag, parseBetrag } from './money';
 import type { UstModus } from './queries/einstellungen';
 import type { ScanZeile } from './scans';
+import { istAusgestellt, nummerText, ohneNummer } from './numbering';
 import { normalize } from './suche';
 import {
   EIGENBELEG_GRUENDE,
@@ -36,7 +37,7 @@ export type BelegStatus = 'entwurf' | 'offen' | 'bezahlt' | 'storniert' | 'angen
 export interface BelegZeile {
   id: number;
   art: ListenArt;
-  /** null = Entwurf */
+  /** null = Entwurf, '' = ohne Nummer ausgestellt (istAusgestellt, nummerText in numbering.ts) */
   nummer: string | null;
   status: BelegStatus;
   kunde_id: number | null;
@@ -74,6 +75,10 @@ export const ART_NAME: Readonly<Record<ListenArt, string>> = {
   eigenbeleg: 'Eigenbeleg',
   storno: 'Storno',
 };
+
+/** Beleg in Titeln und Meldungen: seine Nummer; ohne Nummer ausgestellt „Rechnung ohne Nr.“; Entwurf (null) ⇒ `entwurf`. */
+export const belegName = (z: { art: ListenArt; nummer: string | null | undefined }, entwurf = 'Entwurf'): string =>
+  z.nummer ? z.nummer : ohneNummer(z.nummer) ? `${ART_NAME[z.art]} ${nummerText(z.nummer)}` : entwurf;
 
 /** Für einen Termin vorbereiteter Beleg: Entwurf mit Termin (Nummer erst beim Ausstellen, §6.5). */
 export const istVorbereitet = (z: Pick<BelegZeile, 'status' | 'termin_id'>): boolean => z.status === 'entwurf' && z.termin_id != null;
@@ -155,11 +160,11 @@ export function reiterAusAdresse(r: string | null): Reiter | null {
  * Scans (Belegdateien): immer unter „Alle“, mit gebuchter (nicht stornierter) Buchung auch unter „Bezahlt“, nie „Offen“. */
 export function passtReiter(z: ListenZeile, r: Reiter): boolean {
   if (istScan(z)) return r === 'alle' || (r === 'bezahlt' && z.status === 'gebucht');
-  if (r === 'offen') return z.art === 'rechnung' && z.status === 'offen' && !!z.nummer;
+  if (r === 'offen') return z.art === 'rechnung' && z.status === 'offen' && istAusgestellt(z);
   if (r === 'bezahlt') return z.status === 'bezahlt' && z.art !== 'angebot' && z.art !== 'storno';
-  if (r === 'angebote') return z.art === 'angebot' && !!z.nummer;
-  if (r === 'entwuerfe') return !z.nummer;
-  return !!z.nummer;
+  if (r === 'angebote') return z.art === 'angebot' && istAusgestellt(z);
+  if (r === 'entwuerfe') return !istAusgestellt(z);
+  return istAusgestellt(z);
 }
 
 
@@ -182,14 +187,14 @@ const betragSuchtext = (cent: number): string => {
   return `${de} ${de.replace(/\./g, '')} ${de.replace(/\./g, '').replace(',', '.')}`;
 };
 
-/** Suchtext einer Zeile: Nummer (oder „Entwurf“), Kunde, Betreff, Betrag, Art; bei Scans Beleg- und Buchungsnummer,
+/** Suchtext einer Zeile: Nummer (oder „Entwurf“ bzw. „ohne Nr.“), Kunde, Betreff, Betrag, Art; bei Scans Beleg- und Buchungsnummer,
  *  Kunde bzw. Geschäft, Beschreibung, Dateiname, Betrag. */
 export const heuhaufen = (z: ListenZeile): string =>
   istScan(z)
     ? normalize(
         [z.nummer ?? '', z.buchung_nummer ?? '', z.kunde_name ?? '', z.betreff, z.dateiname, z.buchung_id != null ? betragSuchtext(Math.abs(z.summe_cent)) : '', 'Scan'].join(' '),
       )
-    : normalize([z.nummer ?? 'Entwurf', z.kunde_name ?? '', z.betreff ?? '', betragSuchtext(z.summe_cent), ART_NAME[z.art]].join(' '));
+    : normalize([nummerText(z.nummer, 'Entwurf'), z.kunde_name ?? '', z.betreff ?? '', betragSuchtext(z.summe_cent), ART_NAME[z.art]].join(' '));
 
 export type SortFeld = 'nr' | 'kunde' | 'datum' | 'faellig' | 'betrag';
 export interface Sortierung {
@@ -208,11 +213,12 @@ export const faelligSchluessel = (z: ListenZeile): string =>
     : ((istVorbereitet(z) && z.termin_datum ? `${z.termin_datum} ${z.termin_von ?? ''}` : (z.faellig_am ?? z.datum)) ?? '');
 
 /** Im Belegregister (ausgestellt mit Nummer bzw. abgelegte Datei) – Entwürfe sortieren dahinter. */
-const imRegister = (z: ListenZeile): boolean => istScan(z) || !!z.nummer;
+const imRegister = (z: ListenZeile): boolean => istScan(z) || istAusgestellt(z);
 
 const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Belegregister: ausgestellte Belege nach Nummer bzw. Datum, Entwürfe (ohne Nummer) dahinter; andere Spalten nach ihrem Wert. */
+/** Belegregister: ausgestellte Belege nach Nummer bzw. Datum, ohne Nummer ausgestellte (nummer '') ans Ende des Registers
+ *  (nach Datum), Entwürfe dahinter; andere Spalten nach ihrem Wert. */
 export function vergleiche(a: ListenZeile, b: ListenZeile, s: Sortierung): number {
   const r = s.richtung;
   if (s.feld === 'betrag') return r * (a.summe_cent - b.summe_cent) || b.id - a.id;
@@ -223,8 +229,9 @@ export function vergleiche(a: ListenZeile, b: ListenZeile, s: Sortierung): numbe
   }
   if (s.feld === 'faellig') return r * text(faelligSchluessel(a), faelligSchluessel(b)) || text(a.nummer ?? '', b.nummer ?? '');
   if (imRegister(a) !== imRegister(b)) return imRegister(a) ? -1 : 1;
+  if (s.feld === 'nr' && ohneNummer(a.nummer) !== ohneNummer(b.nummer)) return ohneNummer(a.nummer) ? 1 : -1;
   if (s.feld === 'datum' || (a.datum !== b.datum && a.art !== b.art)) return r * text(a.datum ?? '', b.datum ?? '') || r * (a.id - b.id);
-  return r * text(a.nummer ?? a.datum ?? '', b.nummer ?? b.datum ?? '') || r * (a.id - b.id);
+  return r * text(a.nummer || a.datum || '', b.nummer || b.datum || '') || r * (a.id - b.id);
 }
 
 export interface ListenErgebnis {
