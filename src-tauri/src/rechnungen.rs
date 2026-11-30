@@ -14,8 +14,9 @@
 //! - Nachträglich zu einer schon gebuchten Einnahme (`zu_buchung_ausstellen`, „Buchung bearbeiten“ → „Beleg
 //!   erstellen“): Quittung bzw. bezahlte Rechnung über genau deren Betrag, verknüpft statt neu gebucht.
 //! - Danach nur noch Status (Rechnung offen ⇄ bezahlt per Buchung bzw. Gegenbuchung, Angebot offen/abgelehnt,
-//!   angenommen = in eine Rechnung umgewandelt) und Storno: Stornobeleg (Art 'storno') mit eigener Nummer aus dem Kreis
-//!   des Originals, negativen Positionen und Gegenbuchung der Zahlung. Trigger aus Migration 0007 sichern das ab.
+//!   angenommen = in eine Rechnung umgewandelt) und Storno: Stornobeleg (Art 'storno') mit negativen Positionen und
+//!   Gegenbuchung der Zahlung; seine Nummer wie beim Ausstellen (`nummer_festlegen`, Kreis des Originals): eingetragen,
+//!   mit Automatik die nächste freie, sonst ohne Nummer (''). Trigger aus Migration 0007 sichern das ab.
 //! - Ein neuer Kundenname legt den Kunden erst beim Ausstellen an (kunden::anlegen_in). Ob es Namensvettern gibt, klärt
 //!   das Frontend vorher (wie bei buchung_anlegen).
 //! - Termine (termine.rs): für einen Termin vorbereitete Belege sind Entwürfe mit `termin_id`
@@ -1482,6 +1483,60 @@ async fn freie_einnahme(tx: &mut SqliteConnection, id: i64) -> Result<Map<String
     Ok(z)
 }
 
+/// Belegnummer beim Ausstellen und beim Stornieren (dieselbe Regel, Entscheidung vom 29.11.2026), in der Transaktion:
+/// - eingetragen (`eigene`, außen ohne Leerraum nicht leer): genau so übernommen, auch mit Automatik – ungewöhnliche
+///   Zeichen und schon vorhandene Nummern sind erlaubt (nur ein Hinweis, Protokoll `nummer_doppelt`); passt sie zum
+///   Muster des Kreises und liegt nicht unter dem Zähler, läuft er dahinter weiter (`nummern::eigene_uebernehmen`);
+/// - sonst mit der Einstellung „Belegnummern automatisch vergeben“ die nächste freie aus dem Kreis (nie rückwärts);
+/// - sonst ohne Nummer: '' (nicht NULL – NULL heißt Entwurf), der Zähler bleibt unberührt.
+///
+/// `kreis` = Belegart (beim Stornobeleg die des Originals), `jahr` = Jahr des Belegdatums (Storno: heute).
+async fn nummer_festlegen(
+    tx: &mut SqliteConnection,
+    kreis: &str,
+    jahr: i64,
+    eigene: Option<&str>,
+    zeitpunkt: &str,
+) -> Result<(String, Option<nummern::EigeneNummer>), String> {
+    match eigene.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => {
+            let e = nummern::eigene_uebernehmen(tx, kreis, jahr, n, zeitpunkt).await?;
+            Ok((e.nummer.clone(), Some(e)))
+        }
+        None if nummern::automatisch(tx).await? => {
+            Ok((nummern::vergeben_fortlaufend(tx, kreis, jahr).await?, None))
+        }
+        None => Ok((String::new(), None)),
+    }
+}
+
+/// Wie die Nummer zustande kam, im Protokoll erkennbar (zu `nummer_festlegen`): ohne Nummer `nummer_manuell` und
+/// `nummer_leer` (vom Nutzer so entschieden, nicht automatisch); eingetragen `nummer_manuell`, ggf. `nummer_doppelt`
+/// und der neue Zählerstand `nummernkreis` (falls er weitergestellt wurde).
+fn nummer_vermerken(
+    neu: &mut Map<String, Value>,
+    kreis: &str,
+    nummer: &str,
+    eigen: Option<&nummern::EigeneNummer>,
+) {
+    if nummer.is_empty() {
+        neu.insert("nummer_manuell".into(), true.into());
+        neu.insert("nummer_leer".into(), true.into());
+    }
+    if let Some(e) = eigen {
+        neu.insert("nummer_manuell".into(), true.into());
+        if e.doppelt {
+            neu.insert("nummer_doppelt".into(), true.into());
+        }
+        if let Some((jahr, naechste)) = e.stand {
+            neu.insert(
+                "nummernkreis".into(),
+                serde_json::json!({ "id": kreis, "jahr": jahr, "naechste": naechste }),
+            );
+        }
+    }
+}
+
 async fn ausstellen_in(
     tx: &mut SqliteConnection,
     id: i64,
@@ -1512,25 +1567,8 @@ async fn ausstellen_in(
 
     let kunde = kunde_festhalten(tx, e, jahr_heute, zeitpunkt).await?;
     let (jahr_beleg, _, _) = datum_lesen("Belegdatum", &e.datum)?;
-    let eigene = a
-        .eigene_nummer
-        .as_deref()
-        .map(str::trim)
-        .filter(|n| !n.is_empty());
-    let (nummer, eigen) = match eigene {
-        // selbst eingetragen: ungewöhnliche Zeichen und schon vorhandene Nummern sind erlaubt (nur ein Hinweis)
-        Some(n) => {
-            let e = nummern::eigene_uebernehmen(tx, art, jahr_beleg, n, zeitpunkt).await?;
-            (e.nummer.clone(), Some(e))
-        }
-        None if nummern::automatisch(tx).await? => (
-            nummern::vergeben_fortlaufend(tx, art, jahr_beleg).await?,
-            None,
-        ),
-        // leer ohne Automatik: ohne Nummer ausgestellt (nummer '', nicht NULL – NULL heißt Entwurf); Zähler unberührt
-        None => (String::new(), None),
-    };
-    let ohne_nummer = nummer.is_empty();
+    let (nummer, eigen) =
+        nummer_festlegen(tx, art, jahr_beleg, a.eigene_nummer.as_deref(), zeitpunkt).await?;
 
     // Einnahme-Kategorie an den Positionen festhalten (für die Zahlung, auch eine spätere) – vor der Nummer, danach
     // sind die Positionen festgeschrieben
@@ -1702,25 +1740,7 @@ async fn ausstellen_in(
     let mut neu_zeile = zeile_json(tx, "rechnungen", id).await?.unwrap_or_default();
     neu_zeile.retain(|k, _| k != "erstellt_am");
     let (diff_alt, mut diff_neu) = unterschiede(&alt, &neu_zeile);
-    if ohne_nummer {
-        // ohne Nummer ausgestellt: im Protokoll erkennbar (vom Nutzer so entschieden, nicht automatisch)
-        diff_neu.insert("nummer_manuell".into(), true.into());
-        diff_neu.insert("nummer_leer".into(), true.into());
-    }
-    if let Some(e) = &eigen {
-        // eigene Nummer: im Protokoll erkennbar (auch, ob es sie schon gab), mit dem neuen Zählerstand (falls er
-        // weitergestellt wurde)
-        diff_neu.insert("nummer_manuell".into(), true.into());
-        if e.doppelt {
-            diff_neu.insert("nummer_doppelt".into(), true.into());
-        }
-        if let Some((jahr, naechste)) = e.stand {
-            diff_neu.insert(
-                "nummernkreis".into(),
-                serde_json::json!({ "id": art, "jahr": jahr, "naechste": naechste }),
-            );
-        }
-    }
+    nummer_vermerken(&mut diff_neu, art, &nummer, eigen.as_ref());
     protokollieren(
         tx,
         zeitpunkt,
@@ -2009,16 +2029,19 @@ pub async fn umwandeln(
 /* ---------- Stornieren ---------- */
 
 /// Storniert einen ausgestellten Beleg (GoBD: nie löschen, nie ändern): Gegenbuchung der Zahlung, Stornobeleg mit
-/// eigener Nummer aus dem Kreis des Originals und negativen Positionen, Original „storniert“ (endgültig).
+/// negativen Positionen, Original „storniert“ (endgültig). Die Nummer des Stornobelegs folgt derselben Regel wie beim
+/// Ausstellen (`nummer_festlegen`, Kreis des Originals, Jahr von heute): `eigene_nummer` aus dem Storno-Dialog, sonst
+/// mit der Einstellung „Belegnummern automatisch vergeben“ die nächste freie, sonst ohne Nummer ('').
 pub async fn stornieren(
     conn: &mut SqliteConnection,
     id: i64,
     heute: &str,
+    eigene_nummer: Option<&str>,
     zeitpunkt: &str,
 ) -> Result<BelegErgebnis, String> {
     let (jahr_heute, _, _) = datum_lesen("Heutiges Datum", heute)?;
     in_transaktion(conn, async |tx| {
-        stornieren_in(tx, id, heute, jahr_heute, zeitpunkt).await
+        stornieren_in(tx, id, heute, jahr_heute, eigene_nummer, zeitpunkt).await
     })
     .await
 }
@@ -2028,6 +2051,7 @@ async fn stornieren_in(
     id: i64,
     heute: &str,
     jahr_heute: i64,
+    eigene_nummer: Option<&str>,
     zeitpunkt: &str,
 ) -> Result<BelegErgebnis, String> {
     let (alt, nummer) = ausgestellt_lesen(tx, id).await?;
@@ -2088,7 +2112,8 @@ async fn stornieren_in(
     .map_err(db_fehler)?
     .last_insert_rowid();
     positionen_schreiben(tx, storno_id, &positionen).await?;
-    let storno_nummer = nummern::vergeben_fortlaufend(tx, &art, jahr_heute).await?;
+    let (storno_nummer, eigen) =
+        nummer_festlegen(tx, &art, jahr_heute, eigene_nummer, zeitpunkt).await?;
     let schnappschuss = storno_schnappschuss(&alt, &storno_nummer, heute, &positionen, &betreff);
     sqlx::query("UPDATE rechnungen SET nummer = ?, snapshot_json = ? WHERE id = ?")
         .bind(&storno_nummer)
@@ -2101,6 +2126,7 @@ async fn stornieren_in(
         .await?
         .unwrap_or_default();
     storno_zeile.insert("positionen".into(), positionen_wert(&positionen));
+    nummer_vermerken(&mut storno_zeile, &art, &storno_nummer, eigen.as_ref());
     protokollieren(
         tx,
         zeitpunkt,
@@ -2419,15 +2445,24 @@ pub async fn beleg_umwandeln(
     umwandeln(&mut c, id, &daten, &datenbank::zeitstempel()).await
 }
 
-/// Frontend: `invoke('beleg_stornieren', { id, heute })`.
+/// Frontend: `invoke('beleg_stornieren', { id, heute, eigeneNummer })` (eigeneNummer: im Storno-Dialog eingetragene
+/// Nummer des Stornobelegs, nur ohne Automatik; null/fehlt bzw. leer = automatisch bzw. ohne Nummer).
 #[tauri::command]
 pub async fn beleg_stornieren(
     instanzen: tauri::State<'_, DbInstances>,
     id: i64,
     heute: String,
+    eigene_nummer: Option<String>,
 ) -> Result<BelegErgebnis, String> {
     let mut c = verbindung(&instanzen).await?;
-    stornieren(&mut c, id, &heute, &datenbank::zeitstempel()).await
+    stornieren(
+        &mut c,
+        id,
+        &heute,
+        eigene_nummer.as_deref(),
+        &datenbank::zeitstempel(),
+    )
+    .await
 }
 
 /// Frontend: `invoke('beleg_pdf_ablegen', { id, pdf })` (pdf = Bytes als Zahlenliste).
@@ -2967,7 +3002,9 @@ mod tests {
             entwurf_loeschen(&mut c, neu, SPAETER).await.unwrap();
             let status = spalte(&mut c, "rechnungen", "status", a.id).await;
             assert_eq!(status.as_deref(), Some("offen"));
-            let f = stornieren(&mut c, a.id, HEUTE, SPAETER).await.unwrap_err();
+            let f = stornieren(&mut c, a.id, HEUTE, None, SPAETER)
+                .await
+                .unwrap_err();
             assert!(f.contains("nicht storniert"), "{f}");
         });
     }
@@ -2977,7 +3014,7 @@ mod tests {
         lauf(async {
             let mut c = test_db_auto().await;
             let q = stelle_aus(&mut c, &quittung()).await.unwrap();
-            let s = stornieren(&mut c, q.id, "2026-10-16", SPAETER)
+            let s = stornieren(&mut c, q.id, "2026-10-16", None, SPAETER)
                 .await
                 .unwrap();
             assert_eq!(s.status, "storniert");
@@ -3014,9 +3051,11 @@ mod tests {
             // Einnahme aufgehoben
             assert_eq!(anzahl(&mut c, SALDO).await, 0);
             // endgültig
-            let f = stornieren(&mut c, q.id, HEUTE, SPAETER).await.unwrap_err();
+            let f = stornieren(&mut c, q.id, HEUTE, None, SPAETER)
+                .await
+                .unwrap_err();
             assert!(f.contains("schon storniert"), "{f}");
-            let f = stornieren(&mut c, storno, HEUTE, SPAETER)
+            let f = stornieren(&mut c, storno, HEUTE, None, SPAETER)
                 .await
                 .unwrap_err();
             assert!(f.contains("selbst ein Stornobeleg"), "{f}");
@@ -3760,8 +3799,8 @@ mod tests {
                 .unwrap();
             assert_eq!(r.nummer.as_deref(), Some("Rg. 7 – Müller/Ä & Co. #3 {x}"));
 
-            // Storno vergibt seine Nummer immer automatisch, auch ohne Automatik
-            let s = stornieren(&mut c, d2.id, "2026-10-16", SPAETER)
+            // Storno ohne Automatik: die im Dialog eingetragene Nummer (Vorschlag aus dem Kreis der Quittung)
+            let s = stornieren(&mut c, d2.id, "2026-10-16", Some("QU-2026-002"), SPAETER)
                 .await
                 .unwrap();
             assert_eq!(s.storno_nummer.as_deref(), Some("QU-2026-002"));
@@ -3842,7 +3881,8 @@ mod tests {
     }
 
     /// Ohne Automatik und ohne eingetragene Nummer: ausgestellt OHNE Nummer (nummer '', Entscheidung vom 29.11.2026) –
-    /// festgeschrieben wie jeder andere Beleg, Storno mit automatischer Nummer, Entwürfe (NULL) bleiben frei.
+    /// festgeschrieben wie jeder andere Beleg, der Stornobeleg ohne eingetragene Nummer ebenso, Entwürfe (NULL) bleiben
+    /// frei.
     #[test]
     fn ohne_nummer_ausgestellt() {
         let ordner = testordner("ohne-nummer");
@@ -3945,12 +3985,12 @@ mod tests {
                 .unwrap_err();
             assert!(f.contains("Das PDF von ohne Nr. ist schon abgelegt"), "{f}");
 
-            // Storno: Stornobeleg mit automatischer Nummer, Betreff ohne Nummer
-            let s = stornieren(&mut c, q.id, "2026-10-16", SPAETER)
+            // Storno ohne eingetragene Nummer: Stornobeleg ebenfalls ohne Nummer, Betreff ohne Nummer
+            let s = stornieren(&mut c, q.id, "2026-10-16", None, SPAETER)
                 .await
                 .unwrap();
             assert_eq!(s.nummer.as_deref(), Some(""));
-            assert_eq!(s.storno_nummer.as_deref(), Some("QU-2026-001"));
+            assert_eq!(s.storno_nummer.as_deref(), Some(""));
             let st = s.storno_id.unwrap();
             assert_eq!(
                 spalte(&mut c, "rechnungen", "betreff", st).await.as_deref(),
@@ -3959,7 +3999,7 @@ mod tests {
             let snap = schnappschuss(&mut c, st).await;
             assert_eq!(snap["dokument"]["storno_von"]["nummer"], "");
             assert_eq!(anzahl(&mut c, SALDO).await, 6_500);
-            let f = stornieren(&mut c, q.id, "2026-10-16", SPAETER)
+            let f = stornieren(&mut c, q.id, "2026-10-16", None, SPAETER)
                 .await
                 .unwrap_err();
             assert!(f.contains("Quittung ohne Nr. ist schon storniert"), "{f}");
@@ -4008,9 +4048,9 @@ mod tests {
             );
             assert!(o.gegenbuchung_nummer.is_some());
 
-            // Zähler der Belegarten unberührt (nur der Storno hat eine Nummer gezogen)
+            // Zähler der Belegarten unberührt (auch der Stornobeleg ohne Nummer zieht keine)
             assert_eq!(zaehler(&mut c, "rechnung").await, (0, 1));
-            assert_eq!(zaehler(&mut c, "quittung").await, (2026, 2));
+            assert_eq!(zaehler(&mut c, "quittung").await, (0, 1));
 
             // ein Entwurf (nummer NULL) bleibt frei änder- und löschbar
             let e = entwurf_speichern(&mut c, None, &rechnung(), JETZT)
@@ -4051,6 +4091,175 @@ mod tests {
                 spalte(&mut c, "buchungen", "CAST(rechnung_id AS TEXT)", b.id).await,
                 Some(z.id.to_string())
             );
+        });
+    }
+
+    /// Protokolleintrag „neu“ des Stornobelegs `id` (neu_json).
+    async fn storno_protokoll(c: &mut SqliteConnection, id: i64) -> Value {
+        let neu: String = sqlx::query_scalar(
+            "SELECT neu_json FROM protokoll WHERE tabelle = 'rechnungen' AND datensatz_id = ? AND aktion = 'neu'",
+        )
+        .bind(id)
+        .fetch_one(c)
+        .await
+        .unwrap();
+        serde_json::from_str(&neu).unwrap()
+    }
+
+    /// Nummer des Stornobelegs wie beim Ausstellen (Entscheidung vom 30.11.2026): ohne Automatik die im Storno-Dialog
+    /// eingetragene (Zähler springt dahinter, doppelt nur ein Hinweis) oder keine (''); mit Automatik die nächste freie.
+    #[test]
+    fn stornobeleg_nummer_wie_beim_ausstellen() {
+        lauf(async {
+            let mut c = test_db().await;
+            // eingetragen, passt zum Muster und liegt über dem Zähler ⇒ übernommen, Zähler springt dahinter
+            let q1 = mit_eigener(&mut c, &quittung(), "QU-2026-001")
+                .await
+                .unwrap();
+            assert_eq!(zaehler(&mut c, "quittung").await, (2026, 2));
+            let s1 = stornieren(&mut c, q1.id, "2026-10-16", Some(" QU-2026-005 "), SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(s1.storno_nummer.as_deref(), Some("QU-2026-005"));
+            let st1 = s1.storno_id.unwrap();
+            assert_eq!(
+                spalte(&mut c, "rechnungen", "nummer", st1).await.as_deref(),
+                Some("QU-2026-005")
+            );
+            assert_eq!(zaehler(&mut c, "quittung").await, (2026, 6));
+            assert_eq!(
+                schnappschuss(&mut c, st1).await["dokument"]["nummer"],
+                "QU-2026-005"
+            );
+            let neu = storno_protokoll(&mut c, st1).await;
+            assert_eq!(neu["nummer_manuell"], true);
+            assert_eq!(
+                neu["nummernkreis"],
+                serde_json::json!({ "id": "quittung", "jahr": 2026, "naechste": 6 })
+            );
+            assert!(neu.get("nummer_doppelt").is_none());
+            assert!(neu.get("nummer_leer").is_none());
+            assert_eq!(
+                anzahl(
+                    &mut c,
+                    "SELECT count(*) FROM protokoll WHERE tabelle = 'nummernkreise' AND schluessel = 'quittung'"
+                )
+                .await,
+                2
+            );
+
+            // schon vorhanden ⇒ trotzdem übernommen (nummer_doppelt), Zähler bleibt (liegt darunter)
+            let q2 = mit_eigener(&mut c, &quittung(), "QU-2026-006")
+                .await
+                .unwrap();
+            let s2 = stornieren(&mut c, q2.id, "2026-10-16", Some("QU-2026-005"), SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(s2.storno_nummer.as_deref(), Some("QU-2026-005"));
+            assert_eq!(zaehler(&mut c, "quittung").await, (2026, 7));
+            let neu = storno_protokoll(&mut c, s2.storno_id.unwrap()).await;
+            assert_eq!(neu["nummer_doppelt"], true);
+            assert!(neu.get("nummernkreis").is_none());
+
+            // Steuerzeichen ⇒ abgelehnt, nichts geändert (eine Transaktion)
+            let q3 = mit_eigener(&mut c, &quittung(), "Q-3").await.unwrap();
+            let f = stornieren(&mut c, q3.id, "2026-10-16", Some("QU\n1"), SPAETER)
+                .await
+                .unwrap_err();
+            assert!(f.contains("Steuerzeichen"), "{f}");
+            assert_eq!(
+                spalte(&mut c, "rechnungen", "status", q3.id)
+                    .await
+                    .as_deref(),
+                Some("bezahlt")
+            );
+            let zahlung = q3.buchung_id.unwrap();
+            let gegen = format!("SELECT count(*) FROM buchungen WHERE storno_von_id = {zahlung}");
+            assert_eq!(anzahl(&mut c, &gegen).await, 0);
+
+            // leer ⇒ Stornobeleg ohne Nummer (''), ausgestellt; Original storniert, Gegenbuchung, Zähler unberührt
+            let s3 = stornieren(&mut c, q3.id, "2026-10-16", Some("   "), SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(s3.storno_nummer.as_deref(), Some(""));
+            assert!(s3.gegenbuchung_nummer.is_some());
+            assert_eq!(anzahl(&mut c, &gegen).await, 1);
+            assert_eq!(zaehler(&mut c, "quittung").await, (2026, 7));
+            let st3 = s3.storno_id.unwrap();
+            for (sp, wert) in [
+                ("nummer", ""),
+                ("art", "storno"),
+                ("status", "storniert"),
+                ("CAST(summe_cent AS TEXT)", "-6500"),
+            ] {
+                let ist = spalte(&mut c, "rechnungen", sp, st3).await;
+                assert_eq!(ist.as_deref(), Some(wert), "{sp}");
+            }
+            assert_eq!(
+                spalte(&mut c, "rechnungen", "status", q3.id)
+                    .await
+                    .as_deref(),
+                Some("storniert")
+            );
+            let snap = schnappschuss(&mut c, st3).await;
+            assert_eq!(snap["dokument"]["nummer"], "");
+            assert_eq!(snap["dokument"]["storno_von"]["nummer"], "Q-3");
+            let neu = storno_protokoll(&mut c, st3).await;
+            assert_eq!(neu["nummer_leer"], true);
+            assert_eq!(neu["nummer_manuell"], true);
+            let vermerk: String = sqlx::query_scalar(
+                "SELECT neu_json FROM protokoll WHERE tabelle = 'rechnungen' AND datensatz_id = ? AND aktion = 'storniert'",
+            )
+            .bind(q3.id)
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            let vermerk: Value = serde_json::from_str(&vermerk).unwrap();
+            assert_eq!(vermerk["storno_nummer"], "");
+            assert_eq!(vermerk["storniert_durch"], st3);
+            // GoBD: wie jeder ausgestellte Beleg geschützt
+            for sql in [
+                "UPDATE rechnungen SET betreff = 'x' WHERE id = ?",
+                "UPDATE rechnungen SET nummer = NULL WHERE id = ?",
+                "UPDATE rechnungen SET nummer = 'QU-9' WHERE id = ?",
+                "UPDATE rechnungen SET status = 'bezahlt' WHERE id = ?",
+                "DELETE FROM rechnungen WHERE id = ?",
+                "UPDATE rechnungspositionen SET einzelpreis_cent = 1 WHERE rechnung_id = ?",
+                "DELETE FROM rechnungspositionen WHERE rechnung_id = ?",
+            ] {
+                let f = sqlx::query(sql).bind(st3).execute(&mut c).await;
+                assert!(f.is_err(), "{sql}");
+            }
+            let f = sqlx::query(
+                "INSERT INTO rechnungspositionen (rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (?, 9, 'x', 1, 1)",
+            )
+            .bind(st3)
+            .execute(&mut c)
+            .await;
+            assert!(f.is_err());
+            assert!(entwurf_loeschen(&mut c, st3, SPAETER).await.is_err());
+            let f = stornieren(&mut c, st3, "2026-10-16", None, SPAETER)
+                .await
+                .unwrap_err();
+            assert!(f.contains("ohne Nr. ist selbst ein Stornobeleg"), "{f}");
+
+            // mit Automatik: ohne eingetragene Nummer die nächste freie aus dem Kreis des Originals (wie bisher);
+            // eine eingetragene hat wie beim Ausstellen Vorrang (der Dialog zeigt das Feld nur ohne Automatik)
+            let mut c = test_db_auto().await;
+            let r = stelle_aus(&mut c, &rechnung()).await.unwrap();
+            assert_eq!(r.nummer.as_deref(), Some("RE-2026-001"));
+            let s = stornieren(&mut c, r.id, "2026-10-16", Some(""), SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(s.storno_nummer.as_deref(), Some("RE-2026-002"));
+            let neu = storno_protokoll(&mut c, s.storno_id.unwrap()).await;
+            assert!(neu.get("nummer_manuell").is_none());
+            let r2 = stelle_aus(&mut c, &rechnung()).await.unwrap();
+            let s = stornieren(&mut c, r2.id, "2026-10-16", Some("ST-7"), SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(s.storno_nummer.as_deref(), Some("ST-7"));
+            assert_eq!(zaehler(&mut c, "rechnung").await, (2026, 4));
         });
     }
 }
