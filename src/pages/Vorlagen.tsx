@@ -582,7 +582,7 @@ export default function Vorlagen() {
             open={schublade === 'nummer'}
             onClose={schubladeZu}
             title={`Nummernformat: ${NUMMER_NAMEN[art]}`}
-            sub="Dieselbe Einstellung wie unter Einstellungen › Nummernkreise"
+            sub="Dieselbe Einstellung wie unter Einstellungen › Belegnummern & Nummernkreise"
             icon={Hash}
             width={640}
           >
