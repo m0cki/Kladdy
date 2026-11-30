@@ -113,7 +113,7 @@ const BEFEHLE: Ziel[] = [
   befehl('vorlagen', 'Vorlagen bearbeiten', 'Quittung & Rechnung aus Bausteinen gestalten', Blocks, go('/belege/vorlagen'), ['Baukasten', 'Layout']),
   befehl('kunde', 'Kunde anlegen', 'Neuen Kunden mit Adresse und Notiz anlegen', UserPlus, () => kundeNeu(), ['Neu', 'Kontakt']),
   befehl('hell-dunkel', 'Hell/Dunkel umschalten', '⇧⌘L', Moon, () => toggleMode(), ['Modus', 'Dark Mode']),
-  befehl('einstellungen', 'Einstellungen öffnen', 'Darstellung, Firma, Daten', Settings, go(EINSTELLUNGEN_PFAD), ['Optionen']),
+  befehl('einstellungen', 'Einstellungen öffnen', 'Firma, Steuern, Nummernkreise, Darstellung, Daten', Settings, go(EINSTELLUNGEN_PFAD), ['Optionen']),
   befehl('updates', 'Nach Updates suchen …', 'Neue Version von Kladdy prüfen', RefreshCw, () => void checkForUpdate({ manual: true }), ['Update', 'Version']),
 ];
 

@@ -24,9 +24,8 @@ pub const KANDIDATEN: &[&str] = &["/opt/homebrew/bin/tectonic", "/usr/local/bin/
 /// Dateiname des Sidecars neben der App-Datei (Tauri entfernt beim Kopieren das `-<target-triple>`).
 pub const SIDECAR_NAME: &str = "tectonic";
 
-/// Meldung, wenn nirgends ein Tectonic liegt (Einstellungen › Daten, `compile_latex`).
-pub const NICHT_GEFUNDEN: &str = "Tectonic wurde nicht gefunden. Es gehört eigentlich zu Kladdy: Bitte Kladdy neu \
-     installieren oder in Einstellungen › Daten über „Pfad wählen …“ ein Tectonic angeben.";
+/// Meldung, wenn nirgends ein Tectonic liegt (`compile_latex`).
+pub const NICHT_GEFUNDEN: &str = "Tectonic wurde nicht gefunden. Es gehört zu Kladdy: Bitte Kladdy neu installieren.";
 
 /// Zeitlimit für `tectonic --version`.
 const PRUEF_ZEIT: Duration = Duration::from_secs(10);

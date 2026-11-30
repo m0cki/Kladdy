@@ -25,12 +25,22 @@ export type BereichId =
   | 'daten'
   | 'updates';
 
+export type BereichGruppe = 'buchhaltung' | 'app';
+
+/** Gruppen der Seitenleiste, flach mit Überschrift (Entscheidung vom 30.11.2026: keine zweite Ebene, kein Extra-Klick). */
+export const GRUPPEN: readonly { id: BereichGruppe; label: string }[] = [
+  { id: 'buchhaltung', label: 'Buchhaltung' },
+  { id: 'app', label: 'App' },
+];
+
 export interface Bereich {
   id: BereichId;
   label: string;
   icon: LucideIcon;
   /** noch nicht gebaut: kommt in dieser Phase */
   phase?: number;
+  /** Gruppe in der Seitenleiste (Überschrift „Buchhaltung“ oder „App“) */
+  gruppe: BereichGruppe;
   /** kurzer Hinweis für den Platzhalter */
   inhalt?: string;
 }
@@ -42,14 +52,14 @@ export const bereichPfad = (id: BereichId, feld?: string) =>
   `${EINSTELLUNGEN_PFAD}/${id}${feld ? `?feld=${encodeURIComponent(feld)}` : ''}`;
 
 export const BEREICHE: readonly Bereich[] = [
-  { id: 'darstellung', label: 'Darstellung', icon: Palette },
-  { id: 'firma', label: 'Firma', icon: Building2 },
-  { id: 'belege', label: 'Belege', icon: FileText },
-  { id: 'steuern', label: 'Steuern', icon: Landmark },
-  { id: 'nummernkreise', label: 'Belegnummern & Nummernkreise', icon: Hash },
-  { id: 'datensicherung', label: 'Datensicherung', icon: HardDriveDownload, phase: 5, inhalt: 'Sicherungsziel außerhalb des Macs (USB-Stick, iCloud Drive). Die Sicherungen auf diesem Mac stehen unter „Daten“.' },
-  { id: 'daten', label: 'Daten', icon: Database },
-  { id: 'updates', label: 'Updates', icon: RefreshCw },
+  { id: 'firma', label: 'Firma', icon: Building2, gruppe: 'buchhaltung' },
+  { id: 'belege', label: 'Belege', icon: FileText, gruppe: 'buchhaltung' },
+  { id: 'steuern', label: 'Steuern', icon: Landmark, gruppe: 'buchhaltung' },
+  { id: 'nummernkreise', label: 'Nummernkreise', icon: Hash, gruppe: 'buchhaltung' },
+  { id: 'darstellung', label: 'Darstellung', icon: Palette, gruppe: 'app' },
+  { id: 'datensicherung', label: 'Datensicherung', icon: HardDriveDownload, gruppe: 'app', phase: 5, inhalt: 'Sicherungsziel außerhalb des Macs (USB-Stick, iCloud Drive). Die Sicherungen auf diesem Mac stehen unter „Daten“.' },
+  { id: 'daten', label: 'Daten', icon: Database, gruppe: 'app' },
+  { id: 'updates', label: 'Updates', icon: RefreshCw, gruppe: 'app' },
 ];
 
 export const isBereichId = (v: string | undefined): v is BereichId => BEREICHE.some((b) => b.id === v);
@@ -119,8 +129,8 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
   },
   { id: 'euer-zuordnung', label: 'EÜR-Zuordnung pro Jahr', bereich: 'steuern', keywords: ['EÜR', 'Anlage EÜR', 'Zeile', 'Zeilennummer', 'ELSTER'] },
   { id: 'euer-jahr', label: 'EÜR-Zuordnung: Jahr anlegen', bereich: 'steuern', keywords: ['neues Jahr', 'EÜR', 'kopieren'] },
-  /* Belegnummern & Nummernkreise (§5, §6.10) */
-  { id: 'nummernkreise', label: 'Belegnummern & Nummernkreise', bereich: 'nummernkreise', keywords: ['Nummernkreise', 'Belegnummern', 'Muster', 'Nummer', 'Platzhalter', 'fortlaufend'] },
+  /* Nummernkreise (§5, §6.10) */
+  { id: 'nummernkreise', label: 'Nummernkreise', bereich: 'nummernkreise', keywords: ['Nummernkreise', 'Belegnummern', 'Muster', 'Nummer', 'Platzhalter', 'fortlaufend'] },
   {
     id: 'belegnummern-auto',
     label: 'Belegnummern automatisch vergeben',
@@ -146,9 +156,6 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
     bereich: 'daten',
     keywords: ['Belege', 'Dateien', 'Ablage', 'Prüfsumme', 'fehlen', 'Logo', 'Datenverlust'],
   },
-  { id: 'tectonic', label: 'Tectonic-Pfad', bereich: 'daten', keywords: ['LaTeX', 'PDF', 'Homebrew', 'Programm'] },
-  { id: 'tectonic-pruefen', label: 'Tectonic prüfen', bereich: 'daten', keywords: ['LaTeX', 'PDF', 'Version', 'testen'] },
-  { id: 'testbeleg', label: 'Testbeleg erzeugen', bereich: 'daten', keywords: ['PDF', 'LaTeX', 'Rechnung', 'Quittung', 'Vorschau', 'Probe'] },
   ...(import.meta.env.DEV
     ? [{ id: 'demo-daten', label: 'Demo-Daten', bereich: 'daten' as const, keywords: ['Beispieldaten', 'Testdaten', 'laden', 'entfernen'] }]
     : []),

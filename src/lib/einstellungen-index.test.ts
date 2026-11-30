@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BEREICHE, EINSTELLUNGEN, bereichPfad, isBereichId } from './einstellungen-index';
+import { BEREICHE, EINSTELLUNGEN, GRUPPEN, bereichPfad, isBereichId } from './einstellungen-index';
 import { FIRMA_FELDER } from './firma';
 import { KREIS_REIHENFOLGE } from './numbering';
 import { KENNWERTE } from './steuer-kennwerte';
@@ -36,5 +36,19 @@ describe('Suchindex der Einstellungen', () => {
   it('baut den Sprungpfad mit kodiertem Feld', () => {
     expect(bereichPfad('firma', 'firma-iban')).toBe('/einstellungen/firma?feld=firma-iban');
     expect(bereichPfad('steuern')).toBe('/einstellungen/steuern');
+  });
+});
+
+describe('Gruppen der Seitenleiste', () => {
+  it('jeder Bereich gehört zu einer Gruppe, jede Gruppe zeigt mindestens einen Bereich', () => {
+    const ids = GRUPPEN.map((g) => g.id);
+    for (const b of BEREICHE) expect(ids).toContain(b.gruppe);
+    for (const g of GRUPPEN) expect(BEREICHE.some((b) => b.gruppe === g.id && !b.phase)).toBe(true);
+  });
+
+  it('Buchhaltung kommt zuerst und ⚙ öffnet Firma', () => {
+    expect(GRUPPEN[0].id).toBe('buchhaltung');
+    expect(BEREICHE[0].id).toBe('firma');
+    expect(BEREICHE.filter((b) => b.gruppe === 'buchhaltung').map((b) => b.label)).toEqual(['Firma', 'Belege', 'Steuern', 'Nummernkreise']);
   });
 });
