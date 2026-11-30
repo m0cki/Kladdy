@@ -668,7 +668,7 @@ CREATE TABLE protokoll (                         -- GoBD-Änderungsprotokoll
 
 Regeln:
 - Buchungen mit `zahlungsdatum <= festschreibungen.bis_datum` sind schreibgeschützt (UI **und** Trigger in SQLite).
-- Automatische Nummern (Buchung, Kunde, Storno, Belege bei eingeschalteter Automatik) werden atomar vergeben:
+- Automatische Nummern (Buchung, Kunde, Belege und Stornobelege bei eingeschalteter Automatik) werden atomar vergeben:
   `UPDATE nummernkreise SET naechste = naechste + 1 WHERE id = ? RETURNING naechste - 1`. Schon vergebene Nummern
   (in der Tabelle oder im Protokoll einer gelöschten Zeile) werden dabei übersprungen, automatisch gibt es keine Nummer
   zweimal (`nummern.rs` `vergeben_mit`). Buchungs- und Kundennummern bleiben immer automatisch und eindeutig (`UNIQUE`).
@@ -688,7 +688,10 @@ Regeln:
   Rust setzt die Regel in der Ausstell-Transaktion durch (`eigene_uebernehmen`: Zähler ggf. weiter), Protokoll mit
   `nummer_manuell`, bei schon vorhandener Nummer `nummer_doppelt`, ohne Nummer `nummer_leer: true`. Belege werden **überall per ID** verknüpft und gesucht (Storno
   `storno_von_id`, Buchung `rechnung_id`, Termin, PDF, Scan), nie per Nummer; der gewöhnliche Index `rechnungen_nummer`
-  dient nur Suche und Hinweis. Storno-Belege nummeriert Rust immer automatisch. Jeder Wert ist in LaTeX (escape.ts),
+  dient nur Suche und Hinweis. **Stornobelege folgen derselben Regel** (Entscheidung vom 30.11.2026, `nummer_festlegen`
+  in `rechnungen.rs`, gemeinsam mit dem Ausstellen; Kreis des Originals, Jahr von heute): eingetragene Nummer aus dem
+  Storno-Dialog (`beleg_stornieren` mit `eigeneNummer`), sonst mit Automatik die nächste freie, sonst ohne Nummer ('');
+  Protokoll des Stornobelegs ebenso mit `nummer_manuell`/`nummer_doppelt`/`nummer_leer`. Jeder Wert ist in LaTeX (escape.ts),
   Dateinamen (Ablage per sha256), `mailto:` (encodeURIComponent) und GiroCode (einzeilig, Längengrenze) sicher.
 - **Migration 0013** hebt nur das `UNIQUE` auf: Der Neubau der Tabelle wäre hier unsicher (in der Migrations-Transaktion
   bleibt `foreign_keys` an, `RENAME` zöge die Fremdschlüssel von Positionen, Buchungen, Belegen und Storni mit, `DROP`
@@ -956,7 +959,16 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   ab … weiter“); darunter: der Zähler bleibt. Blatt und Check zeigen die Nummer schon vorher (`nummer_vorschau`, nie
   gespeichert). Die Eingabe steht im Entwurf (`entwurf_json.eigene_nummer`), vergeben wird erst beim Ausstellen –
   verbindlich in Rust (§5 Regeln), Protokoll mit `nummer_manuell` und ggf. `nummer_doppelt`. Ein aus einem Angebot
-  umgewandelter Rechnungsentwurf bekommt seine Nummer beim Ausstellen in der Maske; **Storno nummeriert immer automatisch**.
+  umgewandelter Rechnungsentwurf bekommt seine Nummer beim Ausstellen in der Maske.
+  **Stornobeleg** (Entscheidung vom 30.11.2026): dieselbe Einstellung. Mit Automatik vergibt Rust die nächste Nummer aus
+  dem Kreis des Originals (wie bisher). Ohne Automatik zeigt der Storno-Dialog (`BelegDialog.tsx`, „Stornieren …“ und
+  „Als Rechnung neu ausstellen“, auch „Rückgängig“ nach dem Erfassen) dasselbe `NummerFeld` „Nummer des Stornobelegs“:
+  Chip „Vorschlag: QU-2026-016 übernehmen“ (nächste freie im Kreis des Originals, Jahr von heute), dieselben Hinweise
+  (gibt es schon, unübliche Zeichen); leer ⇒ Hinweis „Ohne Belegnummer – der Stornobeleg wird ohne Nummer ausgestellt.“,
+  der Stornobeleg bekommt `nummer = ''` („ohne Nr.“) und ist trotzdem ausgestellt und festgeschrieben. Nichts davon sperrt
+  (hart nur Steuerzeichen/Länge wie oben). Passt die Nummer ins Muster und liegt über dem Zähler, läuft der Zähler dahinter
+  weiter. Eine eingetragene Nummer hat in Rust wie beim Ausstellen Vorrang, auch mit Automatik (der Dialog zeigt das Feld
+  dann nicht).
   Alle Anzeigen der nächsten Nummer (Neu-Menü, Maske, Erfassen, Vorlagen, Einstellungen) überspringen schon vergebene
   Nummern; ohne Automatik heißen sie „Vorschlag“ und versprechen keine Nummer.
 - Aktionen: PDF öffnen, im Finder zeigen, **per Mail senden** (`mailto:`), als bezahlt markieren (Datum + Zahlungsweg ⇒
@@ -2085,7 +2097,7 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      `rechnung_id` (eine schon erfasste Zahlung wird verknüpft), Termin ⇒ erledigt. Danach setzt Tectonic das PDF aus dem
      Schnappschuss, `beleg_pdf_ablegen` legt es genau einmal ab (scheitert das, bleibt der Beleg gültig, „PDF erzeugen“
      holt es nach). „Bezahlt“ bucht genau eine Einnahme, „doch offen“ bucht sie gegen; Angebot offen/abgelehnt,
-     „In Rechnung umwandeln“ = angenommen; Storno = Stornobeleg (Art `storno`, eigene Nummer, negative Positionen) +
+     „In Rechnung umwandeln“ = angenommen; Storno = Stornobeleg (Art `storno`, Nummer wie beim Ausstellen, §6.6, negative Positionen) +
      Gegenbuchung. **Migration 0007** (`zahlungsart`, `entwurf_json`, Indizes, ein Beleg höchstens einmal storniert,
      Trigger: ausgestellte Belege und ihre Positionen nie löschen/ändern außer Status, `bezahlt_am`, `zahlungsart` und
      einmalig PDF/Scan/Schnappschuss; `storniert` ist endgültig). Frontend: Liste `src/pages/Belege.tsx` (Alle · Offen ·
