@@ -2,6 +2,7 @@
  * und Meldung, wenn die Sicherung vor einem Datenbank-Update fehlgeschlagen ist, eine Sicherung wiederhergestellt
  * wurde oder die automatische Sicherung beim Start nicht geklappt hat (lib/sicherungen.ts). Passt die Datenbank nicht
  * zu dieser Version oder fehlen nach dem Update Daten, liegt die Sperrseite über allem (DatenbankSperre).
+ * Nach einem Update mit wichtigen Neuerungen einmal der Hinweis „Neu in Kladdy“ (NeuigkeitenDialog, nie über der Sperrseite).
  * Datei-Drop aufs Fenster: lib/belegablage.ts (Overlay „Beleg hier ablegen“).
  * Globale Kürzel: In der Mac-App gehören ⌘N, ⌘O, ⇧⌘L und ⌘\ dem nativen Menü (Events über lib/menu.ts);
  * im Browser (npm run dev) übernimmt sie der Tastatur-Handler hier. ⌘K (Suche) ist immer Sache der Oberfläche. */
@@ -17,11 +18,11 @@ import { inTauri, onMenu, type MenuId } from '../../lib/menu';
 import { bereichPfad, isEinstellungen } from '../../lib/einstellungen-index';
 import { startBericht, wenigerDatenText, wiederhergestelltText } from '../../lib/sicherungen';
 import { autoCheckOnStart } from '../../lib/updates';
+import { neuigkeitenBeimStart } from '../../lib/neuigkeiten';
 import { useUi } from '../../store/ui';
 import { Toasts } from '../ui/Toasts';
 import { Sidebar } from './Sidebar';
 import { Topbar } from './Topbar';
-import { UpdateNotesDrawer } from './UpdateNotesDrawer';
 import { ErfassenSchublade } from '../erfassen/ErfassenSchublade';
 import { KundeSchublade } from '../kunden/KundeSchublade';
 import { TerminSchublade } from '../termine/TerminSchublade';
@@ -29,6 +30,7 @@ import { BelegDropOverlay } from '../belege/BelegDropOverlay';
 import { BelegDialog } from '../belege/BelegDialog';
 import { LoeschDialog } from '../buchungen/LoeschDialog';
 import { DatenbankSperre } from './DatenbankSperre';
+import { NeuigkeitenDialog } from './NeuigkeitenDialog';
 
 export function AppShell() {
   const collapsed = useUi((s) => s.sidebarCollapsed);
@@ -49,6 +51,11 @@ export function AppShell() {
   useEffect(() => watchBelegDrop(), []);
   // Update-Prüfung beim Start: höchstens einmal am Tag, nur wenn eingeschaltet (§3.2)
   useEffect(() => autoCheckOnStart(), []);
+  // Hinweis „Neu in Kladdy“ nach einem Update (§3.2, lib/neuigkeiten.ts): erst wenn die Datenbank offen ist. Bleibt sie
+  // gesperrt (DatenbankSperre), wird nichts gezeigt und nichts gemerkt – dann beim nächsten Start.
+  useEffect(() => {
+    if (datenbankVerfuegbar()) void datenbank().then(() => neuigkeitenBeimStart(), () => undefined);
+  }, []);
   // Sicherung vor einem Datenbank-Update fehlgeschlagen? Die Datenbank bleibt dann zu (§5) – Toast bleibt stehen
   useEffect(() => {
     void sicherungsFehler()
@@ -142,13 +149,13 @@ export function AppShell() {
           </main>
         </div>
       </div>
-      <UpdateNotesDrawer />
       <ErfassenSchublade />
       <KundeSchublade />
       <TerminSchublade />
       <BelegDialog />
       <LoeschDialog />
       <BelegDropOverlay />
+      <NeuigkeitenDialog />
       <Toasts />
       <DatenbankSperre />
     </>

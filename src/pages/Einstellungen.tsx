@@ -3,7 +3,6 @@
  * `?feld=<id>` (aus der Suche) scrollt zur Einstellung und hebt sie kurz hervor. */
 import { useEffect, useRef, type ComponentType } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { Settings } from 'lucide-react';
 import { bereich, bereichPfad, isBereichId, type Bereich, type BereichId } from '../lib/einstellungen-index';
 import { START } from '../lib/navigation';
 import { useUi } from '../store/ui';
@@ -99,7 +98,7 @@ export default function Einstellungen() {
 
   return (
     <div className="page">
-      <PageHead icon={Settings} title="Einstellungen" sub={`${b.label} · gilt nur für diesen Mac · Änderungen werden sofort gespeichert`} />
+      <PageHead icon={b.icon} title={b.label} sub="Änderungen werden automatisch gespeichert" />
       <div className="set-content" ref={inhalt} key={b.id}>
         {Inhalt ? <Inhalt /> : <Platzhalter b={b} />}
       </div>

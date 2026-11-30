@@ -414,9 +414,24 @@ für die eigene App.
    bleiben auf dem Mac). Alternative: beliebiger HTTPS-Webspace mit denselben drei Dateien. Mit der GitHub-Action
    `tauri-apps/tauri-action` entstehen `.dmg`, Update-Paket und `latest.json` bei jedem Tag `v1.2.0` automatisch.
 5. In der App: beim Start (höchstens einmal täglich) und über „Nach Updates suchen …“ `check()` aufrufen; gibt es eine
-   neue Version, ein Toast „Version 1.2.0 ist da · Was ist neu? · Jetzt aktualisieren“ → `downloadAndInstall()` mit
+   neue Version, ein Toast „Version 1.2.0 ist da · Jetzt aktualisieren“ (kein „Was ist neu?“ in der App – Entscheidung vom
+   30.11.2026: Fehlerbehebungen und Kleinigkeiten interessieren meist nicht; Wichtiges kommt als eigener Hinweis) → `downloadAndInstall()` mit
    Fortschritt → `relaunch()`. **Vorher automatisch ein Backup** der Datenbank anlegen. Berechtigungen in
    `capabilities/default.json`: `"updater:default"`, `"process:allow-restart"`.
+   **Hinweis „Neu in Kladdy“ (umgesetzt 30.11.2026, `src/lib/neuigkeiten.ts`, Dialog `NeuigkeitenDialog`):** Nur Versionen
+   mit etwas Wichtigem bekommen in `src/lib/neuigkeiten.json` einen Eintrag `{ version, titel, punkte }` (nur Text;
+   `version` = die Version, die das Neue ausliefert; `punkte` darf leer sein). Eintragen beim Release in den Feldern
+   `hinweis_titel` und `hinweis_punkt_1` bis `_3` der Action „Release“ (ein Punkt erscheint als Absatz, mehrere als
+   Aufzählung, `scripts/neuigkeiten.mjs` übernimmt dabei die Einträge aus dem
+   vorherigen Tag, weil Release-Commits nicht auf `main` landen) oder von Hand per PR in der JSON-Datei (RELEASE.md).
+   Alte Einträge bleiben stehen; ungültige verwirft die App beim Laden still. Beim Start (nur Mac-App, erst wenn die Datenbank offen ist, nie über der Sperrseite):
+   laufende Version neuer als die zuletzt gesehene ⇒ alle Einträge mit gesehen < version ≤ aktuell in **einem** Dialog,
+   neueste zuerst, Knopf „Verstanden“. Danach wird die laufende Version gemerkt, auch wenn es nichts zu zeigen gab.
+   Neuinstallation (noch keine Version gemerkt) ⇒ nichts zeigen, nur merken; bestehende Installation ohne gemerkte
+   Version (erste Version mit diesem Hinweis; erkannt an `lastCheck` der Update-Einstellungen beim Programmstart) ⇒ nur
+   der Eintrag der laufenden Version; gleiche oder ältere Version ⇒ nichts, die
+   gemerkte Version wird nie kleiner. Abschalten über „Solche Hinweise nicht mehr anzeigen“ im Dialog oder den Schalter in
+   Einstellungen › Updates (§6.10); gemerkt wird trotzdem weiter. Speicher: localStorage `kladdy.neuigkeiten.v1`.
    **Sicherung vor dem Update (umgesetzt 21.11.2026):** `installUpdate()` ruft vor dem Laden
    `sicherung_anlegen('vor-update')` (Kopie der offenen Datenbank nach `sicherungen/vor-update/`). Schlägt sie fehl, wird
    **nichts installiert**: Warn-Toast mit Grund und „Erneut versuchen“, die alte Version läuft weiter (§5 Sicherungen).
@@ -433,7 +448,7 @@ für die eigene App.
    für das Bundle und ersetzte den Ordner durch die Release-App. Im Dev nur „Version X ist da (in der
    Entwicklerversion wird nicht installiert)“. Die Dev-App meldet immer ein Update, weil `main` die Version 0.1.0
    behält (§10 Stand).
-6. Versionsnummer nach SemVer in `tauri.conf.json` und `package.json` gleich halten; „Was ist neu“ in `notes`.
+6. Versionsnummer nach SemVer in `tauri.conf.json` und `package.json` gleich halten; Release-Notizen in `notes` erscheinen nur auf der Download-Seite, nicht in der App.
    Nach dem ersten Update einmal prüfen, dass die App ohne erneute Freigabe startet.
 
 **Download-Seite** (fertig im Ordner `download-seite/`, gleiche Optik wie die App): `index.html` mit Download-Knopf, Funktionen,
@@ -826,7 +841,7 @@ Steuer & Export → Auswertung). Keine Konten, keine Monatsbilanz, keine Liste o
 Bläschen oben rechts am Icon, Name als Tooltip.
 
 ### 6.2 Kopfzeile (68 px, Glas) und der eine Erfassen-Weg
-Links Seitenleisten-Knopf · Mitte **Suche/Befehlspalette** (⌘K; kompakter Knopf „Springen …“, breitet sich erst beim Benutzen aus – so steht neben der Suche der Seite kein zweites großes Suchfeld): durchsucht Ein- & Ausgänge, Belege, Termine, Kunden,
+Links Seitenleisten-Knopf · Mitte **Suche/Befehlspalette** (⌘K; Feld „Suchen oder springen …“ mit **fester Breite** von 560 px, nur bei schmalem Fenster schmaler; Rand, Lupe und ⌘K-Taste in Akzentfarbe mit feinem Lichthof, damit sie sich von der Suche der Seite abhebt – Entscheidung vom 30.11.2026): durchsucht Ein- & Ausgänge, Belege, Termine, Kunden,
 Kennzahlen und Seiten (auch die Reiter der Auswertung). Mit `>` am Anfang nur Befehle: „Ausgabe erfassen“, „Einnahme
 erfassen“, „Quittung schreiben“, „Rechnung schreiben“ (beide öffnen die Erfassen-Schublade mit vorgewähltem Beleg),
 „Termin eintragen“, „Angebot schreiben“, „Eigenbeleg erstellen“, „Vorlagen bearbeiten“, „Kunde anlegen“, Hell/Dunkel (⇧⌘L),
@@ -1136,7 +1151,10 @@ Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer
 PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Belegnummern & Nummernkreise**
 (Schalter für die automatische Vergabe, Muster mit Vorschau; Bereichs-ID bleibt `nummernkreise`) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Tectonic-Pfad; Demo-Daten
-laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Über Kladdy** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen).
+laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen).
+
+**Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
+automatisch gespeichert“ (Entscheidung vom 30.11.2026).
 
 **Belegnummern & Nummernkreise:** oben der Schalter **„Belegnummern automatisch vergeben“** (`einstellungen['belegnummern_auto']`,
 Standard aus; Suchbegriff `belegnummern-auto`). Aus: Belegnummern trägt man beim Ausstellen selbst ein, Muster und Zähler
@@ -1161,7 +1179,14 @@ iCloud Drive“** (in der App: Ordner wählen), darunter ein Statuskasten, dann 
 - „Wiederherstellen …“: Datei wählen ⇒ Vorschau (Datum, Anzahl Buchungen/Belege) ⇒ Rückfrage ⇒ vorher Sicherung des aktuellen
   Stands ⇒ ersetzen ⇒ Neustart. Fremde oder neuere Sicherungen werden mit klarer Meldung abgelehnt.
 
-**Über Kladdy** (auch im macOS-Menü „Kladdy → Über Kladdy“): Version, „Nach Updates suchen …“, und zwei Kästen:
+**Updates** (auch im macOS-Menü „Kladdy → Über Kladdy“): eine Karte „Updates“ mit Versionsanzeige oben (nur „Kladdy 1.2.4“, darunter ein Hinweis-Chip:
+„Version X kann installiert werden“ · „Auf dem neuesten Stand“ (nur nach Prüfung in dieser Sitzung) · „Seit dem Start nicht
+geprüft“ · „Version X startet mit dem nächsten Neustart“), Schalter
+„Automatisch nach Updates suchen“, Schalter **„Hinweise zu neuen Versionen anzeigen“** (Unterzeile „Nach einem Update, nur
+bei wichtigen Neuerungen“, Standard an; derselbe Schalter wie „Solche Hinweise nicht mehr anzeigen“ im Hinweis „Neu in
+Kladdy“, Regeln in §3.2, Entscheidung vom 30.11.2026: statt „Was ist neu?“ nur gezielte Hinweise bei wichtigen Versionen;
+Titel und Inhalt gibt man beim Release in den Feldern `hinweis_titel`/`hinweis_punkt_1…3` der Action ein, RELEASE.md)
+und „Nach Updates suchen …“; darunter die Karte „Hinweise“ mit zwei Kästen:
 **„Keine Steuerberatung.** Kladdy hilft dir, alles festzuhalten und auszuwerten. Berechnungen, Hinweise und Exporte sind
 ohne Gewähr – im Zweifel Steuerberatung oder Finanzamt fragen.“ · **„Deine Daten bleiben auf diesem Mac.** Kein Konto, keine
 Cloud, kein Tracking …“. Beim **allerersten Start** (nur in der App, nicht im Prototyp) ein kurzer Willkommens-Dialog mit
