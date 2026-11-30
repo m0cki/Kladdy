@@ -3,6 +3,8 @@
  * - Sicherungen (§5, lib/sicherungen.ts): Liste aller Kopien in `sicherungen/` mit Zeitpunkt, Anlass, Größe und Inhalt,
  *   „Jetzt sichern“, „Im Finder zeigen“ und je Zeile „Wiederherstellen …“ (Warn-Toast, vormerken, Neustart; eingesetzt
  *   wird beim nächsten Start, nachdem der aktuelle Stand gesichert ist).
+ * - Belegdateien prüfen (§5, lib/datenpruefung.ts): Gibt es jede abgelegte Belegdatei und jedes Logo noch, und passt
+ *   die Prüfsumme? Nur lesend; Funde werden aufgelistet, nichts wird repariert oder gelöscht.
  * - Tectonic: Rust sucht in der Reihenfolge aus §3.1 (mitgeliefert, Homebrew, eigener Pfad) und prüft mit `--version`.
  *   Ein eigener Pfad wird vor dem Speichern geprüft (vorhandene, ausführbare Datei); „Automatisch“ löscht ihn wieder.
  * - Testbeleg (§7.3, Abnahme Phase 3): Rechnung oder Quittung an „Müller & Söhne 100%“ aus der Standardvorlage über
@@ -20,6 +22,7 @@ import {
   Database,
   Eye,
   EyeOff,
+  FileSearch,
   FileText,
   FlaskConical,
   FolderOpen,
@@ -33,6 +36,7 @@ import {
 } from 'lucide-react';
 import { BlattVorschau } from '../../components/belege/Blatt';
 import { Seg } from '../../components/ui/Seg';
+import { belegdateienPruefen, dateiBerichtText, fundText, type DateiBericht } from '../../lib/datenpruefung';
 import { DEMO_MOEGLICH, demoEntfernen, demoLaden, neuStarten, useDemo } from '../../lib/demo';
 import type { Firma } from '../../lib/firma';
 import { girocodeFuer, girocodeMoeglich } from '../../lib/girocode/girocode';
@@ -252,10 +256,82 @@ function SicherungenKarte({ liste, neuLaden }: { liste: Sicherung[]; neuLaden: (
         <p className="hint">
           Kladdy sichert die Datenbank bei jedem Start (die letzten 10, für 30 Tage je Tag eine und für ein Jahr je Monat eine),
           vor jedem Update und vor jeder Umstellung der Datenbank. Die Kopien liegen auf diesem Mac neben der Datenbank; abgelegte Belegdateien und das
-          Logo sind nicht enthalten. Kopiere den Ordner ab und zu auf einen USB-Stick oder eine externe Platte.
+          Logo sind nicht enthalten. Kopiere den Ordner ab und zu auf einen USB-Stick oder eine externe Platte. Sicherungen von vor
+          einer Umstellung der Datenbank werden nie automatisch gelöscht.
         </p>
       </SetRow>
+      <Belegdateien />
     </SetCard>
+  );
+}
+
+type DateiPruefung = { status: 'laeuft' } | { status: 'ok'; bericht: DateiBericht } | { status: 'fehler'; text: string };
+
+/** Nur so viele Funde je Liste anzeigen. */
+const FUNDE_MAX = 20;
+
+function Belegdateien() {
+  const demo = useDemo((s) => s.aktiv);
+  const [pruefung, setPruefung] = useState<DateiPruefung | null>(null);
+  const nativ = inTauri();
+
+  const pruefen = async () => {
+    setPruefung({ status: 'laeuft' });
+    try {
+      setPruefung({ status: 'ok', bericht: await belegdateienPruefen() });
+    } catch (e) {
+      setPruefung({ status: 'fehler', text: `Prüfen ging nicht: ${fehlerText(e)}` });
+    }
+  };
+
+  const liste = (titel: string, funde: DateiBericht['fehlend']) =>
+    funde.length ? (
+      <span>
+        <b>{titel}</b>
+        <ul className="sperre-liste">
+          {funde.slice(0, FUNDE_MAX).map((f) => (
+            <li key={`${f.id}-${f.pfad}`} className="mono">
+              {fundText(f)}
+            </li>
+          ))}
+          {funde.length > FUNDE_MAX ? <li>… und {anzahlText(funde.length - FUNDE_MAX)} weitere</li> : null}
+        </ul>
+      </span>
+    ) : null;
+
+  const bericht = pruefung?.status === 'ok' ? pruefung.bericht : null;
+  const allesGut = bericht !== null && !bericht.fehlend.length && !bericht.veraendert.length;
+
+  return (
+    <SetRow id="belegdateien" label="Belegdateien prüfen">
+      <div className="row wrap">
+        <button type="button" className="btn subtle" disabled={!nativ || pruefung?.status === 'laeuft'} onClick={() => void pruefen()}>
+          {pruefung?.status === 'laeuft' ? <LoaderCircle className="ic spin" /> : <FileSearch />}
+          {pruefung?.status === 'laeuft' ? 'Prüfe …' : 'Prüfen'}
+        </button>
+      </div>
+      {bericht ? (
+        <div className={`set-note ${allesGut ? 'ok' : 'warn'}`} role={allesGut ? 'status' : 'alert'}>
+          {allesGut ? <CircleCheck /> : <TriangleAlert />}
+          <span>
+            {dateiBerichtText(bericht)}
+            {liste('Fehlt:', bericht.fehlend)}
+            {liste('Verändert:', bericht.veraendert)}
+            {allesGut ? null : ' Kladdy ändert und löscht dabei nichts. Fehlende Dateien aus einer eigenen Kopie des Ordners zurücklegen.'}
+          </span>
+        </div>
+      ) : pruefung?.status === 'fehler' ? (
+        <div className="set-note warn" role="alert">
+          <TriangleAlert />
+          <span>{pruefung.text}</span>
+        </div>
+      ) : (
+        <p className="hint">
+          Liest jede abgelegte Belegdatei und das Logo und vergleicht sie mit der gespeicherten Prüfsumme. Nur lesend, es wird nichts verändert.
+          {demo ? ' Geprüft wird die geöffnete Demo-Datenbank.' : ''}
+        </p>
+      )}
+    </SetRow>
   );
 }
 

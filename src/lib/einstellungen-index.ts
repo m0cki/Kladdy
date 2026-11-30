@@ -133,6 +133,12 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
     bereich: 'daten',
     keywords: ['Backup', 'Sicherung', 'Jetzt sichern', 'Wiederherstellen', 'Finder', 'Datenverlust', 'Update'],
   },
+  {
+    id: 'belegdateien',
+    label: 'Belegdateien prüfen',
+    bereich: 'daten',
+    keywords: ['Belege', 'Dateien', 'Ablage', 'Prüfsumme', 'fehlen', 'Logo', 'Datenverlust'],
+  },
   { id: 'tectonic', label: 'Tectonic-Pfad', bereich: 'daten', keywords: ['LaTeX', 'PDF', 'Homebrew', 'Programm'] },
   { id: 'tectonic-pruefen', label: 'Tectonic prüfen', bereich: 'daten', keywords: ['LaTeX', 'PDF', 'Version', 'testen'] },
   { id: 'testbeleg', label: 'Testbeleg erzeugen', bereich: 'daten', keywords: ['PDF', 'LaTeX', 'Rechnung', 'Quittung', 'Vorschau', 'Probe'] },

@@ -4,6 +4,9 @@
  * - Ist die Sicherung vor diesen Migrationen beim Start fehlgeschlagen, liefert `datenbank_url` statt der URL die
  *   Meldung: Die Datei bleibt zu (nichts wird ohne Sicherung migriert), Seiten zeigen die Meldung als Ladefehler,
  *   AppShell zusätzlich als bleibenden Toast (`sicherungsFehler`).
+ * - Datensicherheit (lib/datenpruefung.ts, §5): Scheitert das Laden, fragt `datenbank()` Rust, ob gesperrt werden muss
+ *   (nie mit einer halb umgestellten Datei weiter). Nach dem Laden wird einmal mit der Sicherung von vor dem Update
+ *   verglichen; fehlt etwas, wartet die Verbindung, bis der Nutzer „Trotzdem öffnen“ wählt (oder wiederherstellt).
  * - Platzhalter in SQL: $1, $2, … (SQLite-Syntax des Plugins).
  * - Das Plugin bindet JS-Zahlen als Float (REAL). In INTEGER-Spalten speichert SQLite ganzzahlige Werte trotzdem als
  *   INTEGER, und Geld ist bei uns immer ganzzahlig (money.ts). Für TEXT-Spalten deshalb Strings übergeben, nie Zahlen
@@ -14,6 +17,7 @@
  * Reine Funktionen (sqlWert, zeitstempel) sind mit Vitest getestet (db.test.ts). */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import Database from '@tauri-apps/plugin-sql';
+import { ladefehlerMelden, migrationPruefen, sperreAbwarten, sperreZeigen } from './datenpruefung';
 
 /** Was SQLite gebunden bekommt. */
 export type SqlWert = string | number | null;
@@ -55,16 +59,41 @@ export function nacheinander<T>(auftrag: () => Promise<T>): Promise<T> {
 }
 
 let verbindung: Promise<Database> | null = null;
+/** Vergleich mit der Sicherung von vor dem Update schon gemacht (einmal je Programmlauf). */
+let geprueft = false;
+
+/** Öffnen (das SQL-Plugin migriert dabei), bei Fehlern Rust fragen, danach einmal prüfen. */
+async function oeffnen(): Promise<Database> {
+  const url = await invoke<string>('datenbank_url');
+  let db: Database;
+  try {
+    db = await Database.load(url);
+  } catch (e) {
+    const sperre = await ladefehlerMelden(e instanceof Error ? e.message : String(e)).catch(() => null);
+    if (sperre) {
+      sperreZeigen(sperre);
+      throw new Error(sperre.text);
+    }
+    throw e;
+  }
+  if (!geprueft) {
+    const sperre = await migrationPruefen().catch((e: unknown) => {
+      console.error('Prüfung nach dem Datenbank-Update fehlgeschlagen', e);
+      return null;
+    });
+    geprueft = true;
+    if (sperre) await sperreAbwarten(sperre);
+  }
+  return db;
+}
 
 /** Die eine Datenbank-Verbindung der App (wird beim ersten Aufruf geöffnet und migriert). */
 export function datenbank(): Promise<Database> {
   if (!isTauri()) return Promise.reject(new Error('Die Datenbank gibt es nur in der App (npm run tauri dev).'));
-  verbindung ??= invoke<string>('datenbank_url')
-    .then((url) => Database.load(url))
-    .catch((e: unknown) => {
-      verbindung = null; // nächster Aufruf versucht es erneut
-      throw e;
-    });
+  verbindung ??= oeffnen().catch((e: unknown) => {
+    verbindung = null; // nächster Aufruf versucht es erneut (gesperrt: datenbank_url liefert dann die Meldung)
+    throw e;
+  });
   return verbindung;
 }
 

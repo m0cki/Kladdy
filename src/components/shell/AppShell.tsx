@@ -1,6 +1,7 @@
 /* App-Rahmen: Aurora, Seitenleiste, Kopfzeile, Inhalt, Schubladen, Toasts, beim Start Update-Prüfung
  * und Meldung, wenn die Sicherung vor einem Datenbank-Update fehlgeschlagen ist, eine Sicherung wiederhergestellt
- * wurde oder die automatische Sicherung beim Start nicht geklappt hat (lib/sicherungen.ts).
+ * wurde oder die automatische Sicherung beim Start nicht geklappt hat (lib/sicherungen.ts). Passt die Datenbank nicht
+ * zu dieser Version oder fehlen nach dem Update Daten, liegt die Sperrseite über allem (DatenbankSperre).
  * Datei-Drop aufs Fenster: lib/belegablage.ts (Overlay „Beleg hier ablegen“).
  * Globale Kürzel: In der Mac-App gehören ⌘N, ⌘O, ⇧⌘L und ⌘\ dem nativen Menü (Events über lib/menu.ts);
  * im Browser (npm run dev) übernimmt sie der Tastatur-Handler hier. ⌘K (Suche) ist immer Sache der Oberfläche. */
@@ -8,7 +9,7 @@ import { useEffect, useRef } from 'react';
 import { Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { watchBelegDrop } from '../../lib/belegablage';
-import { sicherungsFehler } from '../../lib/db';
+import { datenbank, datenbankVerfuegbar, sicherungsFehler } from '../../lib/db';
 import { demoStatusLaden } from '../../lib/demo';
 import { runCommand } from '../../lib/commands';
 import { watchFenster } from '../../lib/fenster';
@@ -27,6 +28,7 @@ import { TerminSchublade } from '../termine/TerminSchublade';
 import { BelegDropOverlay } from '../belege/BelegDropOverlay';
 import { BelegDialog } from '../belege/BelegDialog';
 import { LoeschDialog } from '../buchungen/LoeschDialog';
+import { DatenbankSperre } from './DatenbankSperre';
 
 export function AppShell() {
   const collapsed = useUi((s) => s.sidebarCollapsed);
@@ -79,6 +81,11 @@ export function AppShell() {
         b.fehler.forEach((text, i) => ui.showToast({ key: `sicherung-start-${i}`, text, icon: 'warn', sticky: true, actions: [ansehen] }));
       })
       .catch(() => undefined);
+  }, []);
+  // Datenbank gleich beim Start öffnen: Migrationen laufen, danach der Vergleich mit der Sicherung von vor dem Update
+  // (lib/datenpruefung.ts). Fehler zeigen die Seiten selbst bzw. die Sperrseite (DatenbankSperre).
+  useEffect(() => {
+    if (datenbankVerfuegbar()) void datenbank().catch(() => undefined);
   }, []);
   // Nur Entwicklerversion: Ist die Demo-Datenbank offen? (Hinweis in der Kopfzeile)
   useEffect(() => {
@@ -143,6 +150,7 @@ export function AppShell() {
       <LoeschDialog />
       <BelegDropOverlay />
       <Toasts />
+      <DatenbankSperre />
     </>
   );
 }
