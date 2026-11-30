@@ -1615,6 +1615,57 @@ Guten Tag,\par\smallskip
 `\BetragInWorten` erzeugt die App (`lib/latex/zahl-in-worten.ts`, mit Tests: 0, 1, 16, 21, 100, 101, 1.000, 1.001, 153,50 €
 ⇒ „einhundertdreiundfünfzig Euro und fünfzig Cent“).
 
+### 7.7 Typst-Umstieg, Phase 1 (Entscheidung vom 30.11.2026)
+
+**Entscheidung:** Belege werden künftig mit **Typst** gesetzt, eingebunden als Rust-Bibliothek und im Prozess der App
+ausgeführt. Kein Sidecar, kein Netz, keine Paket-Downloads. Phase 2 ersetzt den Baukasten (§7.0) durch **feste Designs**
+mit wenigen Einstellungen (Design je Art, Logo an/aus, Akzentfarbe, Einleitung, Schlusstext, Fußzeile, GiroCode an/aus).
+**Bis Phase 2 druckt die Oberfläche weiter mit LaTeX** (§7.1 bis §7.6); der LaTeX/Tectonic-Code bleibt unverändert.
+
+**Engine** (`src-tauri/src/typst_beleg.rs`): `typst-as-lib` 0.18.0 ohne Features mit `typst`, `typst-layout`,
+`typst-pdf`, `typst-svg` 0.15.1, alle **exakt** festgelegt (ein Typst-Update kann den Satz verändern; GoBD: ein Nachdruck
+soll aussehen wie das Original). Eine Engine für die ganze Laufzeit (`LazyLock`), Satz in `spawn_blocking`.
+Befehle: `beleg_pdf` (PDF/A-3b mit Tags, ohne Zeitstempel: gleicher Auftrag ⇒ gleiche Bytes; Dokumentdatum = Belegdatum)
+und `beleg_vorschau` (eine SVG je Seite). Fehler kommen als deutscher Satz zurück. Satzzeit nach dem Aufwärmen:
+deutlich unter 200 ms je Beleg (Messung: Test `satzzeit`).
+
+**Schriften:** TeX Gyre Heros 2.004 (GUST e-foundry), vier Schnitte, per `include_bytes!` fest im Programm
+(`src-tauri/schriften/`, Prüfsummen in `LIESMICH.txt`). Systemschriften werden nie gelesen, also sieht jedes PDF auf
+jedem Mac gleich aus. Lizenz: GUST Font License (= LPPL 1.3c), Texte liegen daneben. **Für die Liste „Über Kladdy“ →
+„Lizenzen“** (§3.2): „TeX Gyre Heros, © 2006, 2009 B. Jackowski und J. M. Nowacki (im Auftrag der TeX-Nutzergruppen),
+GUST Font License, unverändert“.
+
+**Datenvertrag** (`BelegDruck`, TS-Gegenstück `src/lib/typst/druck.ts`, Abbildung `belegDruck(doc, gestaltung, logo)`):
+`version` (1), `art`, `design` (`klassisch` je Art, `formular` nur Quittung), `entwurf`, `storniert`,
+`gestaltung` {`akzent` '#rrggbb' (schon abgedunkelt wie §7.5), `logo`, `girocode`, `girocode_mm` (18 bis 45),
+`einleitung`, `schlusstext`, `fusszeile`} und `dokument` mit **fertig formatierten Texten** (de-DE, echtes Minus, IBAN in
+Vierergruppen): Titel, Nummer und Beschriftung, Datum (`datum` und `datum_iso`), Leistung, Fälligkeit, Betreff, `storno`,
+Firma, Kunde (Schnappschuss, `anzeige` „Barverkauf“), Positionen (Menge, Einheit, Einzelpreis, Gesamt, `ust`), Summen
+(`zeilen` für Netto/USt, `gesamt`), Betrag in Worten, Steuerhinweis, Zahlung (`quittiert`, `verwendungszweck`),
+Zahlungsweg, Quittung (`fuer`, `buchung_nr`), Eigenbeleg (`untertitel`, `grund`, `gebucht_als`), Unterschrift
+(`ort_datum`). Dazu als Bytes: `logo` (PNG/JPEG) und `girocode` (PNG aus `girocodePng`). Geld wird nur im Frontend in
+Cent gerechnet; die Vorlagen rechnen und formatieren nichts. Rust lehnt unbekannte Felder ab, prüft Art, Design,
+Farbe, Datum, Zahlungsweg, Größen (höchstens 500 Positionen, 5.000 Zeichen je Text, Logo 5 MB) und Bildformate und
+entfernt Steuerzeichen. Ein gemeinsamer Beispielauftrag (`src-tauri/src/typst_beleg/beispiel-auftrag.json`) wird von
+Vitest (gleich `belegDruck`) und cargo test (setzt ihn) geprüft.
+
+**Kein Escaping, sondern Trennung:** Die Vorlagen (`src-tauri/typst/*.typ`, per `include_str!` fest im Programm) enthalten
+keine Belegdaten und werden nie aus Nutzerwerten zusammengesetzt. Der Auftrag kommt als JSON-Bytes in `sys.inputs.daten`
+und wird mit `json(...)` gelesen; jeder Wert wird nur als Text gesetzt (`txt` in `kladdy.typ`), nie als Markup oder Code.
+Werte wie `#panic("x")`, `]`, `$`, `\`, `@ref`, `<label>`, `*`, `_`, Backticks oder „Müller & Söhne 100%“ erscheinen
+wörtlich (Tests `feindliche_werte_werden_woertlich_gedruckt`). Sehr lange Wörter bekommen alle 24 Zeichen eine
+unsichtbare Umbruchstelle. **Regel: nie einen Nutzerwert in eine `.typ`-Quelle schreiben, nie `eval`.**
+
+**Designs:** `klassisch-a4.typ` (Rechnung, Angebot: Fensteranschrift DIN 5008, Belegdaten, Titel, Einleitung,
+Positionen mit wiederholtem Tabellenkopf, Summe, Steuerhinweis, Zahlung mit GiroCode, Schlusstext, Fußzeile auf jeder
+Seite, „Seite x von y“ ab zwei Seiten), `klassisch-a5.typ` (Quittung und Eigenbeleg, A5 quer wie bisher, Logo vor dem
+Titel), `formular.typ` (Quittung als Quittungsblock mit gestricheltem Rahmen). Akzentfarbe, Wasserzeichen ENTWURF bzw.
+STORNIERT und Logo wie bisher.
+
+Tests: `cargo test typst_beleg` (jede Art × Design, Kleinunternehmer/Regelbesteuerung, mit/ohne Logo und GiroCode,
+Entwurf/ausgestellt, 1 und 60 Positionen, Seitenzahlen, Texte, nur Heros, keine fehlenden Zeichen, feindliche Werte,
+Fehler), `src/lib/typst/druck.test.ts`. Muster-PDFs: `KLADDY_TYPST_MUSTER=<ordner> cargo test muster_pdfs -- --ignored`.
+
 ---
 
 ## 8. Formel-Editor für eigene Kennzahlen

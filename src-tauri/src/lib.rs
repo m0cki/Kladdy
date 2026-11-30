@@ -19,6 +19,7 @@ mod rechnungen;
 mod sicherungen;
 mod tectonic;
 mod termine;
+mod typst_beleg;
 
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -166,6 +167,8 @@ pub fn run() {
             firmenlogo::firmenlogo_quelle_lesen,
             firmenlogo::firmenlogo_ablegen,
             firmenlogo::firmenlogo_lesen,
+            typst_beleg::beleg_pdf,
+            typst_beleg::beleg_vorschau,
             kunden::kunde_anlegen,
             kunden::kunde_aendern,
             kunden::kunde_notiz,
