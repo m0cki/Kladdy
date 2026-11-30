@@ -6,10 +6,11 @@
 //!   (Protokoll-Aktion 'geloescht_entwurf'). Ausgestellt = `nummer` nicht NULL (`ist_ausgestellt`); ohne eingetragene
 //!   Nummer und ohne Automatik ist sie '' („ohne Nr.“, Entscheidung vom 29.11.2026) – festgeschrieben wie jeder andere.
 //! - Ausstellen: Nummer aus dem Kreis der Belegart (Jahr des Belegdatums, nie rückwärts, keine Lücken), Kunde (gewählt
-//!   per ID oder neu angelegt), Schnappschuss `snapshot_json` = { version, dokument, bausteine } wie gedruckt – die Werte
+//!   per ID oder neu angelegt), Schnappschuss `snapshot_json` wie gedruckt (Version 2: { version, dokument, design,
+//!   gestaltung, abschnitte } aus der Vorlage, ANLEITUNG §7.8; ältere Belege Version 1: { version, dokument, bausteine }) – die Werte
 //!   aus der Datenbank (Nummer, Kunde, Daten, Texte, Positionen) überschreiben dabei die des Frontends –, Status und bei
 //!   Quittung, Eigenbeleg und schon bezahlter Rechnung die Zahlung (Einnahme bzw. Ausgabe mit `rechnung_id`; eine schon
-//!   erfasste Zahlung wird stattdessen verknüpft). Das PDF setzt danach das Frontend aus dem Schnappschuss (Tectonic),
+//!   erfasste Zahlung wird stattdessen verknüpft). Das PDF setzt danach das Frontend aus dem Schnappschuss (Typst),
 //!   `beleg_pdf_ablegen` legt es genau einmal ab.
 //! - Nachträglich zu einer schon gebuchten Einnahme (`zu_buchung_ausstellen`, „Buchung bearbeiten“ → „Beleg
 //!   erstellen“): Quittung bzw. bezahlte Rechnung über genau deren Betrag, verknüpft statt neu gebucht.
@@ -137,8 +138,12 @@ pub struct EntwurfEingabe {
 pub struct AusstellenEingabe {
     /// Belegdokument wie in der Vorschau (src/lib/vorlagen/dokument.ts `BelegDokument`)
     pub dokument: Value,
-    /// Bausteine der gewählten Vorlage (werden mit eingefroren)
-    pub bausteine: Value,
+    /// Vorlage zum Einfrieren (Schnappschuss Version 2): { design, gestaltung, abschnitte } (src/lib/vorlagen/abschnitte.ts)
+    #[serde(default)]
+    pub vorlage: Option<Value>,
+    /// Bausteine einer Vorlage des alten Baukastens (Schnappschuss Version 1; nur noch für Tests und ältere Aufrufer)
+    #[serde(default)]
+    pub bausteine: Option<Value>,
     /// Einnahme-Kategorie (Quittung, Rechnung); sonst die der ersten Position bzw. die erste aktive
     #[serde(default)]
     pub kategorie_id: Option<i64>,
@@ -1537,6 +1542,43 @@ fn nummer_vermerken(
     }
 }
 
+/// Was von der Vorlage in den Schnappschuss kommt (ohne Dokument): Version 2 mit { design, gestaltung, abschnitte },
+/// sonst (alter Baukasten) Version 1 mit den Bausteinen. Genau eins von beiden muss da sein.
+fn schnappschuss_vorlage(a: &AusstellenEingabe) -> Result<Map<String, Value>, String> {
+    let mut snap = Map::new();
+    match (&a.vorlage, &a.bausteine) {
+        (Some(Value::Object(v)), None) => {
+            let design = v.get("design").and_then(Value::as_str).unwrap_or("");
+            if design.is_empty() || design.len() > 40 {
+                return Err("Das Design der Vorlage fehlt.".into());
+            }
+            let Some(Value::Object(gestaltung)) = v.get("gestaltung") else {
+                return Err("Die Gestaltung der Vorlage fehlt.".into());
+            };
+            let Some(Value::Array(abschnitte)) = v.get("abschnitte") else {
+                return Err("Die Abschnitte der Vorlage fehlen.".into());
+            };
+            if abschnitte
+                .iter()
+                .any(|x| !x.get("typ").is_some_and(Value::is_string))
+            {
+                return Err("Ein Abschnitt der Vorlage hat keinen Typ.".into());
+            }
+            snap.insert("version".into(), 2.into());
+            snap.insert("design".into(), design.into());
+            snap.insert("gestaltung".into(), Value::Object(gestaltung.clone()));
+            snap.insert("abschnitte".into(), Value::Array(abschnitte.clone()));
+        }
+        (None, Some(b @ Value::Array(_))) => {
+            snap.insert("version".into(), 1.into());
+            snap.insert("bausteine".into(), b.clone());
+        }
+        (Some(_), Some(_)) => return Err("Vorlage und Bausteine zugleich: bitte nur eins schicken.".into()),
+        _ => return Err("Die Vorlage des Belegs fehlt.".into()),
+    }
+    Ok(snap)
+}
+
 async fn ausstellen_in(
     tx: &mut SqliteConnection,
     id: i64,
@@ -1549,9 +1591,7 @@ async fn ausstellen_in(
     let Value::Object(mut dok) = a.dokument.clone() else {
         return Err("Das Belegdokument fehlt.".into());
     };
-    if !a.bausteine.is_array() {
-        return Err("Die Bausteine der Vorlage fehlen.".into());
-    }
+    let vorlage = schnappschuss_vorlage(a)?;
     let art = e.art.as_str();
     let zahlungsart = match (&e.zahlungsart, art) {
         (Some(z), _) => z.clone(),
@@ -1695,12 +1735,9 @@ async fn ausstellen_in(
         eigen.insert("gebucht".into(), gebucht);
         dok.insert("eigenbeleg".into(), Value::Object(eigen));
     }
-    let schnappschuss = serde_json::json!({
-        "version": 1,
-        "dokument": Value::Object(dok),
-        "bausteine": a.bausteine,
-    })
-    .to_string();
+    let mut schnappschuss = vorlage;
+    schnappschuss.insert("dokument".into(), Value::Object(dok));
+    let schnappschuss = Value::Object(schnappschuss).to_string();
     if schnappschuss.len() > MAX_SCHNAPPSCHUSS {
         return Err("Der Beleg ist zu groß zum Ausstellen.".into());
     }
@@ -2552,6 +2589,41 @@ mod tests {
     }
 
     /// Dokument und Bausteine, wie das Frontend sie schickt (nur das Nötigste).
+    #[test]
+    fn schnappschuss_vorlage_genau_eins() {
+        let mut a = frontend("rechnung");
+        let v2 = schnappschuss_vorlage(&a).unwrap();
+        assert_eq!(v2["version"], 2);
+        assert_eq!(v2["design"], "klassisch");
+        assert!(v2.get("bausteine").is_none());
+        assert!(v2.get("dokument").is_none());
+
+        a.bausteine = Some(serde_json::json!([{ "typ": "titel" }]));
+        assert!(schnappschuss_vorlage(&a).unwrap_err().contains("nur eins"));
+
+        a.vorlage = None;
+        let v1 = schnappschuss_vorlage(&a).unwrap();
+        assert_eq!(v1["version"], 1);
+        assert_eq!(v1["bausteine"][0]["typ"], "titel");
+
+        a.bausteine = None;
+        assert!(schnappschuss_vorlage(&a).unwrap_err().contains("fehlt"));
+        a.bausteine = Some(serde_json::json!({ "typ": "titel" }));
+        assert!(schnappschuss_vorlage(&a).is_err());
+
+        a.bausteine = None;
+        for kaputt in [
+            serde_json::json!({ "gestaltung": {}, "abschnitte": [] }),
+            serde_json::json!({ "design": "klassisch", "abschnitte": [] }),
+            serde_json::json!({ "design": "klassisch", "gestaltung": {} }),
+            serde_json::json!({ "design": "klassisch", "gestaltung": {}, "abschnitte": [{ "an": true }] }),
+            serde_json::json!(["klassisch"]),
+        ] {
+            a.vorlage = Some(kaputt.clone());
+            assert!(schnappschuss_vorlage(&a).is_err(), "{kaputt}");
+        }
+    }
+
     fn frontend(art: &str) -> AusstellenEingabe {
         AusstellenEingabe {
             dokument: serde_json::json!({
@@ -2561,7 +2633,13 @@ mod tests {
                 "ust_modus": "klein",
                 "eigenbeleg": { "grund": "kein", "grund_text": "", "gebucht": null }
             }),
-            bausteine: serde_json::json!([{ "typ": "titel" }, { "typ": "positionen" }]),
+            vorlage: Some(serde_json::json!({
+                "version": 1,
+                "design": "klassisch",
+                "gestaltung": { "akzent": null, "logo": false, "fusszeile": "" },
+                "abschnitte": [{ "typ": "betreff", "an": true, "text": "{betreff}" }, { "typ": "positionen", "an": true }]
+            })),
+            bausteine: None,
             kategorie_id: None,
             heute: HEUTE.into(),
             eigene_nummer: None,
@@ -2790,7 +2868,7 @@ mod tests {
             }
             // Schnappschuss: Werte aus der Datenbank, Rest vom Frontend
             let s = schnappschuss(&mut c, r.id).await;
-            assert_eq!(s["version"], 1);
+            assert_eq!(s["version"], 2);
             let d = &s["dokument"];
             assert_eq!(d["nummer"], "QU-2026-001");
             assert_eq!(d["kunde"]["name"], "Anna Schmidt");
@@ -2804,7 +2882,11 @@ mod tests {
             assert_eq!(d["schlusstext"], "Danke!");
             assert_eq!(d["ausgestellt_am"], HEUTE);
             assert_eq!(d["firma"]["name"], "Mustermann Haus- & Gartenservice");
-            assert_eq!(s["bausteine"][1]["typ"], "positionen");
+            assert_eq!(s["design"], "klassisch");
+            assert_eq!(s["gestaltung"]["logo"], false);
+            assert_eq!(s["abschnitte"][1]["typ"], "positionen");
+            assert_eq!(s["abschnitte"][0]["text"], "{betreff}");
+            assert!(s.get("bausteine").is_none());
             let adresse = spalte(&mut c, "rechnungen", "kunde_adresse", r.id).await;
             assert_eq!(adresse.as_deref(), Some("Gartenweg 3\n12390 Seehausen"));
 

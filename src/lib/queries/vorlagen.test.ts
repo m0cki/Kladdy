@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const db = vi.hoisted(() => ({
   verfuegbar: true,
   naechsteId: 1,
-  zeilen: [] as { id: number; name: string; art: string; basis: string; bloecke_json: string; archiviert: number; geaendert_am: string }[],
+  zeilen: [] as { id: number; name: string; art: string; basis: string; bloecke_json: string; archiviert: number; geaendert_am: string; abschnitte_json?: string | null }[],
   einstellungen: new Map<string, string>(),
   protokoll: [] as unknown[][],
 }));
@@ -12,10 +12,18 @@ vi.mock('../db', async (original) => ({
   ...(await original<typeof import('../db')>()),
   datenbankVerfuegbar: () => db.verfuegbar,
   abfrage: vi.fn(async (sql: string, werte: unknown[] = []) => {
-    const auswahl = ({ id, name, art, basis, bloecke_json, archiviert }: (typeof db.zeilen)[number]) => ({ id, name, art, basis, bloecke_json, archiviert });
-    if (sql.startsWith('SELECT id, name, art, basis, bloecke_json, archiviert FROM vorlagen WHERE art = $1'))
+    const auswahl = ({ id, name, art, basis, bloecke_json, archiviert, abschnitte_json }: (typeof db.zeilen)[number]) => ({
+      id,
+      name,
+      art,
+      basis,
+      bloecke_json,
+      archiviert,
+      abschnitte_json: abschnitte_json ?? null,
+    });
+    if (sql.startsWith('SELECT id, name, art, basis, bloecke_json, archiviert, abschnitte_json FROM vorlagen WHERE art = $1'))
       return db.zeilen.filter((z) => z.art === werte[0]).sort((a, b) => a.id - b.id).map(auswahl);
-    if (sql.startsWith('SELECT id, name, art, basis, bloecke_json, archiviert FROM vorlagen WHERE id = $1'))
+    if (sql.startsWith('SELECT id, name, art, basis, bloecke_json, archiviert, abschnitte_json FROM vorlagen WHERE id = $1'))
       return db.zeilen.filter((z) => z.id === werte[0]).map(auswahl);
     throw new Error(`Unerwartet: ${sql}`);
   }),
@@ -41,6 +49,7 @@ vi.mock('../db', async (original) => ({
     const z = db.zeilen.find((x) => x.id === werte[werte.length - 1]);
     if (!z) throw new Error(`Zeile fehlt: ${sql}`);
     if (sql.startsWith('UPDATE vorlagen SET bloecke_json')) z.bloecke_json = String(werte[0]);
+    else if (sql.startsWith('UPDATE vorlagen SET abschnitte_json')) z.abschnitte_json = String(werte[0]);
     else if (sql.startsWith('UPDATE vorlagen SET name')) z.name = String(werte[0]);
     else if (sql.startsWith('UPDATE vorlagen SET archiviert')) z.archiviert = Number(werte[0]);
     else throw new Error(`Unerwartet: ${sql}`);
@@ -52,6 +61,7 @@ vi.mock('../db', async (original) => ({
 import { abfrage } from '../db';
 import type { Baustein } from '../vorlagen/bausteine';
 import { standardVorlage } from '../vorlagen/standard';
+import { ausBausteinen, standardVorlageNeu } from '../vorlagen/abschnitte';
 import {
   ladeAktiveBausteine,
   ladeAktivenSchluessel,
@@ -60,6 +70,7 @@ import {
   ladeVorlagenFuerArt,
   speichereAktiveVorlage,
   speichereVorlage,
+  speichereVorlageAbschnitte,
   vorlageAnlegen,
   vorlageAusZeile,
   vorlageEntfernen,
@@ -94,7 +105,7 @@ describe('ohne eigene Vorlage gilt das Design', () => {
   it('Datenbank leer', async () => {
     expect(await ladeAktiveBausteine('rechnung')).toEqual(standardVorlage('rechnung'));
     expect(await ladeVorlagenFuerArt('rechnung')).toEqual([
-      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('rechnung'), aktiv: true },
+      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('rechnung'), vorlage: standardVorlageNeu('rechnung'), aktiv: true },
     ]);
   });
   it('ohne Datenbank (Browser) ganz ohne SQL', async () => {
@@ -173,10 +184,18 @@ describe('Liste und aktive Vorlage', () => {
     await vorlageAnlegen('quittung', [{ typ: 'titel' }], { basis: 'klassisch', name: 'Garten' });
     expect(await speichereAktiveVorlage('quittung', 'eigen:1')).toBe(true);
     expect(await ladeVorlagenFuerArt('quittung')).toEqual([
-      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('quittung'), aktiv: false },
-      { schluessel: 'formular', id: null, design: 'formular', name: 'Formular', bausteine: standardVorlage('quittung', 'formular'), aktiv: false },
-      { schluessel: 'eigen:2', id: 2, design: 'klassisch', name: 'Garten', bausteine: [{ typ: 'titel' }], aktiv: false },
-      { schluessel: 'eigen:1', id: 1, design: 'formular', name: 'Zelt', bausteine: formular(), aktiv: true },
+      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('quittung'), vorlage: standardVorlageNeu('quittung'), aktiv: false },
+      {
+        schluessel: 'formular',
+        id: null,
+        design: 'formular',
+        name: 'Formular',
+        bausteine: standardVorlage('quittung', 'formular'),
+        vorlage: standardVorlageNeu('quittung', 'formular'),
+        aktiv: false,
+      },
+      { schluessel: 'eigen:2', id: 2, design: 'klassisch', name: 'Garten', bausteine: [{ typ: 'titel' }], vorlage: ausBausteinen('quittung', [{ typ: 'titel' }]), aktiv: false },
+      { schluessel: 'eigen:1', id: 1, design: 'formular', name: 'Zelt', bausteine: formular(), vorlage: ausBausteinen('quittung', formular()), aktiv: true },
     ]);
     // andere Arten bleiben beim Ändern erhalten, nochmal dasselbe ⇒ nichts
     await speichereAktiveVorlage('rechnung', 'klassisch');
@@ -268,5 +287,45 @@ describe('vorlageAusZeile', () => {
       bausteine: [],
       archiviert: true,
     });
+  });
+});
+
+describe('neues Modell (abschnitte_json, Migration 0014)', () => {
+  it('ohne abschnitte_json gilt die Übersetzung der Bausteine; bloecke_json bleibt', async () => {
+    await vorlageAnlegen('rechnung', geaendert(), { basis: 'klassisch', name: 'Alt' });
+    const [v] = await ladeVorlagenFuerArt('rechnung').then((l) => l.filter((x) => x.id === 1));
+    expect(v.vorlage).toEqual(ausBausteinen('rechnung', geaendert()));
+    expect(db.zeilen[0].abschnitte_json ?? null).toBeNull();
+  });
+
+  it('speichern schreibt nur abschnitte_json (normalisiert, protokolliert); danach gilt das gespeicherte Modell', async () => {
+    await vorlageAnlegen('rechnung', geaendert(), { basis: 'klassisch', name: 'Neu' });
+    const bloecke = db.zeilen[0].bloecke_json;
+    db.protokoll.length = 0;
+    const modell = standardVorlageNeu('rechnung');
+    modell.abschnitte = modell.abschnitte.filter((a) => a.typ !== 'summe');
+    modell.gestaltung = { akzent: '#AA3300', logo: false, fusszeile: 'Danke!' };
+    const v = await speichereVorlageAbschnitte(1, modell);
+    // Pflichtabschnitt „Summe“ wieder ergänzt, Farbe klein geschrieben
+    expect(v.modell?.abschnitte.find((a) => a.typ === 'summe')?.an).toBe(true);
+    expect(v.modell?.gestaltung).toEqual({ akzent: '#aa3300', logo: false, fusszeile: 'Danke!' });
+    expect(db.zeilen[0].bloecke_json).toBe(bloecke);
+    expect(JSON.parse(db.zeilen[0].abschnitte_json ?? 'null')).toEqual(v.modell);
+    expect(protokoll()).toEqual([{ tabelle: 'vorlagen', id: 1, aktion: 'geaendert', alt: { abschnitte_json: null }, neu: { abschnitte_json: db.zeilen[0].abschnitte_json } }]);
+    const [w] = (await ladeVorlagenFuerArt('rechnung')).filter((x) => x.id === 1);
+    expect(w.vorlage).toEqual(v.modell);
+    expect(w.bausteine).toEqual(geaendert());
+    // nochmal dasselbe ⇒ weder geschrieben noch protokolliert
+    await speichereVorlageAbschnitte(1, v.modell!);
+    expect(db.protokoll).toHaveLength(1);
+  });
+
+  it('ungültig ⇒ abgelehnt, nichts geschrieben', async () => {
+    await vorlageAnlegen('rechnung', geaendert(), { basis: 'klassisch', name: 'X' });
+    const modell = standardVorlageNeu('rechnung');
+    modell.gestaltung.fusszeile = 'x'.repeat(301);
+    await expect(speichereVorlageAbschnitte(1, modell)).rejects.toThrow('Fußzeile');
+    await expect(speichereVorlageAbschnitte(9, standardVorlageNeu('rechnung'))).rejects.toThrow('gibt es nicht');
+    expect(db.zeilen[0].abschnitte_json ?? null).toBeNull();
   });
 });

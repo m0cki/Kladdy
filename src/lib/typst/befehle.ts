@@ -1,5 +1,6 @@
 /* Typst-Satz aufrufen (src-tauri/src/typst_beleg.rs): PDF-Bytes bzw. eine SVG je Seite für die Vorschau.
- * Phase 1: noch an keiner Stelle der Oberfläche angebunden (die App druckt weiter mit LaTeX). ANLEITUNG §7.7 */
+ * Genutzt beim Ausstellen und „PDF nachholen“ (belegpdf.ts), für Entwürfe (Cache) und die Live-Vorschau
+ * (components/belege/TypstVorschau.tsx). ANLEITUNG §7.7, §7.8 */
 import { invoke } from '@tauri-apps/api/core';
 import type { BelegDruck } from './druck';
 
@@ -10,8 +11,9 @@ export const druckNutzlast = (d: BelegDruck) => ({
   girocode: d.girocode ? Array.from(d.girocode) : null,
 });
 
-export async function belegPdfTypst(d: BelegDruck): Promise<Uint8Array> {
-  const buf = await invoke<ArrayBuffer>('beleg_pdf', { druck: druckNutzlast(d) });
+/** PDF setzen; mit `ablage` (Dateiname) liegt es danach auch im Cache (für `pdf_oeffnen`, nur Entwürfe). */
+export async function belegPdfTypst(d: BelegDruck, ablage: string | null = null): Promise<Uint8Array> {
+  const buf = await invoke<ArrayBuffer>('beleg_pdf', { druck: druckNutzlast(d), ablage });
   return new Uint8Array(buf);
 }
 

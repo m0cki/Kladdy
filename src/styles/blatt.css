@@ -10,6 +10,15 @@
 .sheet-stage > .sheet { position: absolute; left: 0; top: 0; transform-origin: 0 0; box-shadow: 0 1px 2px rgb(0 0 0 / .25), 0 12px 40px -10px rgb(0 0 0 / .55); }
 :root[data-mode="light"] .sheet-stage > .sheet { box-shadow: 0 1px 2px rgb(15 20 40 / .14), 0 14px 36px -12px rgb(15 20 40 / .35); }
 
+/* Typst-Vorschau (components/belege/TypstVorschau.tsx): SVG je Seite als Bild, Papier immer weiß wie .sheet */
+.tv-stage { margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.tv-seite { --papier: #fff; display: block; width: 100%; height: auto; background: var(--papier); user-select: none; box-shadow: 0 1px 2px rgb(0 0 0 / .25), 0 12px 40px -10px rgb(0 0 0 / .55); transition: opacity .15s var(--ease); }
+:root[data-mode="light"] .tv-seite { box-shadow: 0 1px 2px rgb(15 20 40 / .14), 0 14px 36px -12px rgb(15 20 40 / .35); }
+.tv-desk.is-laeuft .tv-seite { opacity: .92; }
+.tv-leer { margin: 0 auto; aspect-ratio: 210 / 297; display: grid; place-items: center; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--muted); font-size: .8rem; }
+.tv-fehler { margin: 12px auto 0; max-width: 60ch; display: flex; gap: 8px; align-items: flex-start; font-size: .76rem; line-height: 1.45; color: var(--warn); }
+.tv-fehler svg { flex: none; width: 15px; height: 15px; margin-top: 1px; }
+
 /* ---------- Blatt ---------- */
 .sheet {
   --akz: color-mix(in oklab, var(--accent-papier, var(--accent)) 86%, #000);

@@ -17,13 +17,17 @@
  *   'klassisch').
  * - `bloecke_json` = Bausteine wie in lib/vorlagen/bausteine.ts. Beim Lesen fallen unbekannte und für die Art nicht
  *   erlaubte Bausteine weg (`nurErlaubte`).
- * - Ausgestellte Belege frieren ihre Bausteine im `snapshot_json` ein (Beleg-Maske): Spätere Änderungen hier oder ein
- *   App-Update der Standards verändern sie nicht.
+ * - `abschnitte_json` (Migration 0014) = neues Modell für den Typst-Satz (lib/vorlagen/abschnitte.ts, §7.8), NULL =
+ *   noch keins: Dann gilt beim Lesen die Übersetzung von `bloecke_json` (`ausBausteinen`). `bloecke_json` wird dabei
+ *   nie überschrieben oder gelöscht; `speichereVorlageAbschnitte` schreibt nur die neue Spalte.
+ * - Ausgestellte Belege frieren ihre Vorlage im `snapshot_json` ein (Version 2: Design, Gestaltung, Abschnitte; ältere
+ *   Belege Version 1 mit Bausteinen): Spätere Änderungen hier oder ein App-Update der Standards verändern sie nicht.
  * Keine GoBD-Daten, aber wie die Einstellungen protokolliert (tabelle 'vorlagen', bei Änderungen nur die geänderten
  * Felder) und aus dem Frontend über die Schreib-Warteschlange (`nacheinander`) geschrieben. Lesen geht direkt (auch
  * innerhalb eines `nacheinander`-Auftrags, z. B. beim Finalisieren, ohne auf sich selbst zu warten).
  * Ohne Datenbank (Browser, npm run dev) gibt es nur die Designs, aktiv ist 'klassisch'. Tests: vorlagen.test.ts */
 import { abfrage, ausfuehren, datenbankVerfuegbar, nacheinander, zeitstempel } from '../db';
+import { vorlageAusJson, vorlageNormalisieren, vorlagePruefen, type BelegVorlage } from '../vorlagen/abschnitte';
 import { bausteineAusJson, type Baustein } from '../vorlagen/bausteine';
 import { eigenerName, nurErlaubte } from '../vorlagen/baukasten';
 import { istBelegart, type Belegart } from '../vorlagen/dokument';
@@ -56,16 +60,19 @@ export interface VorlageZeile {
   bloecke_json: string;
   /** 1 = entfernt; fehlt nur in Zeilen ohne die Spalte ⇒ 0 */
   archiviert?: number | null;
+  /** neues Modell (Migration 0014); NULL bzw. fehlt = aus bloecke_json übersetzen */
+  abschnitte_json?: string | null;
 }
 
 /** Einstellung: aktive Vorlage je Art, { rechnung: 'klassisch', quittung: 'eigen:12', … } */
 export const DESIGN_EINSTELLUNG = 'vorlagen_design';
 
-const SPALTEN = 'id, name, art, basis, bloecke_json, archiviert';
+const SPALTEN = 'id, name, art, basis, bloecke_json, archiviert, abschnitte_json';
 const ZEILEN_SQL = `SELECT ${SPALTEN} FROM vorlagen WHERE art = $1 ORDER BY id`;
 const ZEILE_SQL = `SELECT ${SPALTEN} FROM vorlagen WHERE id = $1`;
 const ANLEGEN_SQL = 'INSERT INTO vorlagen (name, art, bloecke_json, ist_standard, geaendert_am, basis, archiviert) VALUES ($1, $2, $3, 0, $4, $5, 0)';
 const BLOECKE_SQL = 'UPDATE vorlagen SET bloecke_json = $1, geaendert_am = $2 WHERE id = $3';
+const ABSCHNITTE_SQL = 'UPDATE vorlagen SET abschnitte_json = $1, geaendert_am = $2 WHERE id = $3';
 const NAME_SQL = 'UPDATE vorlagen SET name = $1, geaendert_am = $2 WHERE id = $3';
 const ARCHIV_SQL = 'UPDATE vorlagen SET archiviert = $1, geaendert_am = $2 WHERE id = $3';
 
@@ -78,6 +85,8 @@ export function vorlageAusZeile(z: VorlageZeile): EigeneVorlage | null {
     art: z.art,
     basis: z.basis || STANDARD_DESIGN,
     bausteine: nurErlaubte(bausteineAusJson(z.bloecke_json), z.art),
+    // neues Modell nur, wenn gespeichert (sonst übersetzt eigeneTypstVorlage die Bausteine)
+    ...(z.abschnitte_json ? { modell: vorlageAusJson(z.art, z.abschnitte_json) } : {}),
     archiviert: !!z.archiviert,
   };
 }
@@ -88,16 +97,16 @@ const zeilenDerArt = async (art: Belegart): Promise<EigeneVorlage[]> =>
     return v ? [v] : [];
   });
 
-async function zeileLesen(id: number): Promise<EigeneVorlage & { json: string }> {
+async function zeileLesen(id: number): Promise<EigeneVorlage & { json: string; abschnitteJson: string | null }> {
   const z = (await abfrage<VorlageZeile>(ZEILE_SQL, [id]))[0];
   const v = z ? vorlageAusZeile(z) : null;
   if (!z || !v) throw new Error('Diese Vorlage gibt es nicht (mehr).');
-  return { ...v, json: z.bloecke_json };
+  return { ...v, json: z.bloecke_json, abschnitteJson: z.abschnitte_json ?? null };
 }
 
 function ohneJson(z: EigeneVorlage & { json: string }): EigeneVorlage {
-  const { id, name, art, basis, bausteine, archiviert } = z;
-  return { id, name, art, basis, bausteine, archiviert };
+  const { id, name, art, basis, bausteine, modell, archiviert } = z;
+  return { id, name, art, basis, bausteine, modell, archiviert };
 }
 
 /* ---------- Aktive Vorlage je Art (Einstellung 'vorlagen_design') ---------- */
@@ -188,6 +197,27 @@ export function speichereVorlage(id: number, bausteine: readonly Baustein[]): Pr
       await protokollieren({ tabelle: 'vorlagen', datensatzId: id, aktion: 'geaendert', ...diff });
     }
     return { ...ohneJson(alt), bausteine: bausteineAusJson(json) };
+  });
+}
+
+/**
+ * Neues Modell einer eigenen Vorlage speichern (Spalte `abschnitte_json`, §7.8): normalisiert und geprüft
+ * (vorlagePruefen), protokolliert; `bloecke_json` bleibt unverändert. Ohne Änderung wird weder geschrieben noch
+ * protokolliert. Für den Abschnitte-Editor (Phase 2b).
+ */
+export function speichereVorlageAbschnitte(id: number, vorlage: BelegVorlage): Promise<EigeneVorlage> {
+  return nacheinander(async () => {
+    const alt = await zeileLesen(id);
+    const neu = vorlageNormalisieren(alt.art, vorlage);
+    const fehler = vorlagePruefen(alt.art, neu);
+    if (fehler) throw new Error(fehler);
+    const json = JSON.stringify(neu);
+    const diff = aenderungen({ abschnitte_json: alt.abschnitteJson }, { abschnitte_json: json });
+    if (diff) {
+      await ausfuehren(ABSCHNITTE_SQL, [json, zeitstempel(), id]);
+      await protokollieren({ tabelle: 'vorlagen', datensatzId: id, aktion: 'geaendert', ...diff });
+    }
+    return { ...ohneJson(alt), modell: neu };
   });
 }
 

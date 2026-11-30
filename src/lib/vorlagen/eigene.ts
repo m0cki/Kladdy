@@ -6,6 +6,7 @@
  * Auswahl „Vorlage“ in Beleg-Maske und Erfassen-Schublade. Ein Entwurf merkt sich weiter `vorlage_id` (eigene Vorlage,
  * sonst NULL) und `entwurf_json.vorlage_design` (Design bzw. Basis der eigenen Vorlage).
  * Reine Funktionen: Liste bauen, aktive Vorlage auflösen, Auswahl finden, Namen prüfen. Tests: eigene.test.ts */
+import { ausBausteinen, standardVorlageNeu, type BelegVorlage } from './abschnitte';
 import { STANDARD_NAME } from './baukasten';
 import type { Baustein } from './bausteine';
 import type { Belegart } from './dokument';
@@ -19,6 +20,8 @@ export interface EigeneVorlage {
   /** Design, von dem sie stammt (Spalte `basis`; „Zurücksetzen“ nimmt dessen Bausteine) */
   basis: string;
   bausteine: Baustein[];
+  /** neues Modell aus `abschnitte_json` (Migration 0014); fehlt es, gilt die Übersetzung der Bausteine (§7.8) */
+  modell?: BelegVorlage | null;
   /** entfernt (Spalte `archiviert`, Migration 0011): nicht mehr wählbar, Verweise von Belegen bleiben gültig */
   archiviert: boolean;
 }
@@ -32,7 +35,10 @@ export interface VorlagenWahl {
   /** Schlüssel des Designs bzw. Basis der eigenen Vorlage (entwurf_json.vorlage_design) */
   design: string;
   name: string;
+  /** Bausteine (alter Baukasten; Vorlagen-Seite und HTML-Blatt) */
   bausteine: Baustein[];
+  /** Vorlage für den Typst-Satz: Design aus dem Code bzw. `abschnitte_json`, sonst aus den Bausteinen übersetzt */
+  vorlage: BelegVorlage;
   /** die Vorlage, die neue Belege der Art nehmen (Einstellung 'vorlagen_design'); genau eine je Art */
   aktiv: boolean;
   /** entfernte eigene Vorlage: nur dabei, damit Entwürfe, die sie nutzen, sie weiter zeigen */
@@ -70,6 +76,9 @@ export const istWaehlbar = (art: Belegart, schluessel: unknown, eigene: readonly
 export const aktiverSchluessel = (art: Belegart, roh: unknown, eigene: readonly Pick<EigeneVorlage, 'id' | 'archiviert'>[]): string =>
   istWaehlbar(art, roh, eigene) ? roh : designSchluessel(art, roh);
 
+/** Typst-Vorlage einer eigenen Vorlage: gespeichertes neues Modell, sonst die Bausteine übersetzt (bloecke_json bleibt). */
+export const eigeneTypstVorlage = (v: Pick<EigeneVorlage, 'art' | 'bausteine' | 'modell'>): BelegVorlage => v.modell ?? ausBausteinen(v.art, v.bausteine);
+
 /** Reihenfolge: mitgelieferte Designs wie im Code, dann eigene Vorlagen nach Name (de), entfernte zuletzt. */
 export function wahlListe(art: Belegart, eigene: readonly EigeneVorlage[], aktiv: string): VorlagenWahl[] {
   const designs: VorlagenWahl[] = designsFuer(art).map((d) => ({
@@ -78,6 +87,7 @@ export function wahlListe(art: Belegart, eigene: readonly EigeneVorlage[], aktiv
     design: d.schluessel,
     name: designName(art, d.schluessel),
     bausteine: standardVorlage(art, d.schluessel),
+    vorlage: standardVorlageNeu(art, d.schluessel),
     aktiv: d.schluessel === aktiv,
   }));
   const sortiert = eigene
@@ -90,6 +100,7 @@ export function wahlListe(art: Belegart, eigene: readonly EigeneVorlage[], aktiv
     design: designSchluessel(art, v.basis),
     name: v.name,
     bausteine: v.bausteine,
+    vorlage: eigeneTypstVorlage(v),
     aktiv: !v.archiviert && eigenSchluessel(v.id) === aktiv,
     ...(v.archiviert ? { archiviert: true } : {}),
   }));

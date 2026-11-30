@@ -66,6 +66,8 @@ import {
   type EigeneVorlage,
 } from '../lib/queries/vorlagen';
 import type { BelegZeile } from '../lib/rechnungen';
+import { entwurfOeffnenAls } from '../lib/belegpdf';
+import { ausBausteinen } from '../lib/vorlagen/abschnitte';
 import { BAUSTEINE, aufloesen, type Aufgeloest, type Baustein, type BausteinTyp, type Einstellung } from '../lib/vorlagen/bausteine';
 import { META_NAME, labelKey, metaReihenfolge, metaStandardLabel, metaVerschieben, type MetaAngabe } from '../lib/vorlagen/meta';
 import { klartext } from '../lib/vorlagen/formatierung';
@@ -808,7 +810,7 @@ const rueckgaengigWeg = () => {
 
 /* ================= Baukasten einer Art ================= */
 
-type PdfLauf = { status: 'laeuft' } | { status: 'fehler'; meldung: string; zeilen: string[]; log: string } | null;
+type PdfLauf = { status: 'laeuft'; tectonic: boolean } | { status: 'fehler'; meldung: string; zeilen: string[]; log: string } | null;
 /** Geladener echter Beleg (Dokument ohne Nummer) */
 type Echt = { id: number; doc: BelegDokument };
 
@@ -1141,9 +1143,21 @@ function Baukasten({
   };
 
   const pdfErzeugen = async () => {
-    setPdf({ status: 'laeuft' });
-    const tex = belegTex(doc, bausteine, accent, await belegLogo(doc));
+    setPdf({ status: 'laeuft', tectonic: blanko });
     const name = blanko ? `Kladdy-Blanko-${ARTEN[art].label}.pdf` : `Kladdy-Vorlage-${ARTEN[art].label}.pdf`;
+    if (!blanko) {
+      // Typst-Satz wie beim Ausstellen (§7.8): die Bausteine dieser Seite ins neue Modell übersetzt
+      try {
+        await entwurfOeffnenAls(doc, ausBausteinen(art, bausteine), accent, name);
+        setPdf(null);
+        useUi.getState().toast('PDF erzeugt und in der Vorschau-App geöffnet');
+      } catch (e) {
+        setPdf({ status: 'fehler', meldung: fehlerText(e), zeilen: [], log: '' });
+      }
+      return;
+    }
+    // Blanko-Formulare setzt bis Phase 3 noch Tectonic (LaTeX)
+    const tex = belegTex(doc, bausteine, accent, await belegLogo(doc));
     try {
       await kompiliere({ main: tex.main.tex, daten: tex.daten, assets: tex.assets }, name);
     } catch (e) {
@@ -1788,7 +1802,7 @@ function PdfHinweis({ pdf, schliessen }: { pdf: Exclude<PdfLauf, null>; schliess
   if (pdf.status === 'laeuft') {
     return (
       <p className="hint vl-pdf-hinweis" role="status">
-        Setze das PDF … Beim ersten Mal lädt Tectonic einmalig die TeX-Pakete aus dem Netz, das kann einige Minuten dauern.
+        Setze das PDF …{pdf.tectonic ? ' Beim ersten Mal lädt Tectonic einmalig die TeX-Pakete aus dem Netz, das kann einige Minuten dauern.' : ''}
       </p>
     );
   }

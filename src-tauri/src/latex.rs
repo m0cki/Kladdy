@@ -450,7 +450,7 @@ pub fn ausfuehren(
 
 /* ---------- Commands ---------- */
 
-fn pdf_ordner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn pdf_ordner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     Ok(app
         .path()
         .app_cache_dir()
@@ -459,7 +459,7 @@ fn pdf_ordner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 /// PDF atomar in den Cache legen (erst Temp-Datei, dann umbenennen).
-fn ablegen(ordner: &Path, name: &str, pdf: &[u8]) -> Result<(), String> {
+pub(crate) fn ablegen(ordner: &Path, name: &str, pdf: &[u8]) -> Result<(), String> {
     ablage_name_pruefen(name)?;
     std::fs::create_dir_all(ordner).map_err(|e| format!("PDF-Ordner anlegen: {e}"))?;
     let tmp = ordner.join(format!(".{name}.tmp"));

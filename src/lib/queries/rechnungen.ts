@@ -7,6 +7,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { abfrage, eine } from '../db';
 import type { BuchungDaten, Zahlungsart } from '../buchungen';
+import type { BelegVorlage } from '../vorlagen/abschnitte';
 import type { BelegDaten, BelegStatus, BelegZeile, EntwurfZeile, KundeAnschrift, ListenArt, PositionZeile } from '../rechnungen';
 
 const ZEILE_SQL = `
@@ -163,8 +164,8 @@ export interface BelegErgebnis {
 export interface AusstellenDaten {
   /** Belegdokument wie in der Vorschau (die Werte aus der Datenbank setzt Rust selbst ein) */
   dokument: unknown;
-  /** Bausteine der Vorlage (werden eingefroren) */
-  bausteine: unknown;
+  /** Vorlage wie gedruckt (Design, Gestaltung, Abschnitte; wird als Schnappschuss Version 2 eingefroren, §7.8) */
+  vorlage: BelegVorlage;
   kategorie_id: number | null;
   heute: string;
   /** eigene Nummer statt der automatischen (null/leer = automatisch); Rust prüft sie (nie doppelt) und stellt den

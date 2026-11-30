@@ -41,6 +41,7 @@ import {
   type PositionFormular,
 } from './rechnungen';
 import type { KennwerteJahr } from './steuer-kennwerte';
+import { druckBausteine, standardVorlageNeu, type BelegVorlage } from './vorlagen/abschnitte';
 import { istBausteinTyp, sichtbare, type Baustein } from './vorlagen/bausteine';
 import { bausteineFuer, belegSumme, type BelegDokument, type Belegart } from './vorlagen/dokument';
 import { KLEINBETRAG_STANDARD_CENT, pflichtCheck } from './vorlagen/pflicht';
@@ -338,6 +339,7 @@ export function vorlageFuer(e: Pick<Ertrag, 'art' | 'vorlage'>, vorlagen: Ertrag
       design: STANDARD_DESIGN,
       name: e.art === 'rechnung' ? 'Standard-Rechnung' : 'Standard-Quittung',
       bausteine: standardVorlage(e.art),
+      vorlage: standardVorlageNeu(e.art),
       aktiv: true,
     }
   );
@@ -436,15 +438,15 @@ export interface ErtragHinweis {
   text: string;
 }
 
-/** Bankverbindung auf der Rechnung: bei „noch offen“ fehlende IBAN bzw. fehlender/abgeschalteter Baustein „Zahlung“ der
- *  Vorlage; bei „bereits bezahlt“ druckt der Baustein statt der Bankverbindung den Quittiert-Satz. */
+/** Bankverbindung auf der Rechnung: bei „noch offen“ fehlende IBAN bzw. ausgeschalteter Abschnitt „Zahlung“ der Vorlage
+ *  (`gedruckt` = druckBausteine); bei „bereits bezahlt“ druckt der Abschnitt statt der Bankverbindung den Quittiert-Satz. */
 export function bankHinweise(e: Pick<Ertrag, 'weg' | 'art' | 'bezahlt'>, firma: Pick<Firma, 'iban'>, gedruckt: readonly Baustein[], vorlageName: string): ErtragHinweis[] {
   if (e.weg !== 'beleg' || e.art !== 'rechnung') return [];
   if (e.bezahlt) return [{ art: 'info', text: 'Bereits bezahlt: Statt der Bankverbindung steht auf der Rechnung „Den Betrag von … habe ich am … dankend erhalten.“' }];
   const liste: ErtragHinweis[] = [];
   const zahlung = sichtbare(gedruckt).find(({ b }) => b.typ === 'zahlung')?.b;
   if (!zahlung)
-    liste.push({ art: 'warn', text: `Die Vorlage „${vorlageName}“ hat keinen Baustein „Zahlung & GiroCode“ – Zahlungshinweis und Bankverbindung fehlen auf der Rechnung.` });
+    liste.push({ art: 'warn', text: `Die Vorlage „${vorlageName}“ druckt den Abschnitt „Zahlung & GiroCode“ nicht – Zahlungshinweis und Bankverbindung fehlen auf der Rechnung.` });
   else if (!zahlung.an('bank')) liste.push({ art: 'warn', text: `In der Vorlage „${vorlageName}“ ist die Bankverbindung im Baustein „Zahlung & GiroCode“ ausgeschaltet.` });
   if (!firma.iban.trim()) liste.push({ art: 'warn', text: 'In den Firmendaten fehlt die IBAN – der Kunde weiß nicht, wohin er überweisen soll (Einstellungen › Firma).' });
   return liste;
@@ -455,7 +457,9 @@ export interface BelegVorbereitet {
   /** an beleg_ausstellen (null, wenn sich das Formular nicht speichern lässt – dann steht der Grund in `fehlt`) */
   daten: BelegDaten | null;
   dokument: BelegDokument;
-  /** Bausteine wie gedruckt (werden beim Ausstellen eingefroren) */
+  /** Vorlage für den Typst-Satz (wird beim Ausstellen als Schnappschuss Version 2 eingefroren, §7.8) */
+  vorlage: BelegVorlage;
+  /** was das Design mit diesen Abschnitten druckt, als Bausteine (Pflichtangaben-Check, Bankhinweise) */
   gedruckt: Baustein[];
   /** nächste Nummer des Kreises: bei automatischer Vergabe die Vorschau, sonst der Vorschlag zum Übernehmen */
   naechste: string | null;
@@ -476,7 +480,7 @@ export function belegVorbereiten(f: Formular, e: Ertrag, ctx: ErtragKontext, bez
   const formular = !ctx.belegnummernAuto && roh.eigeneNummer === null ? { ...roh, eigeneNummer: '' } : roh;
   const dokument = formularZuDokument(formular, { kunden: ctx.kunden, firma: ctx.firma, ustModus: ctx.ustModus, logo: ctx.logo });
   const vorlage = vorlageFuer(e, ctx.vorlagen);
-  const gedruckt = bausteineFuer(dokument, vorlage.bausteine).filter((b) => istBausteinTyp(b.typ));
+  const gedruckt = bausteineFuer(dokument, druckBausteine(dokument.art, vorlage.vorlage)).filter((b) => istBausteinTyp(b.typ));
   const naechste = naechsteBelegNummer(ctx.kreise, e.art, f.zahlungsdatum, ctx.heute, ctx.vergebene?.rechnungen);
   const jahr = Number((istDatum(f.zahlungsdatum) ? f.zahlungsdatum : ctx.heute).slice(0, 4));
   const eigene =
@@ -504,6 +508,7 @@ export function belegVorbereiten(f: Formular, e: Ertrag, ctx: ErtragKontext, bez
     formular,
     daten: d.ok ? d.daten : null,
     dokument,
+    vorlage: vorlage.vorlage,
     gedruckt,
     naechste,
     eigene,

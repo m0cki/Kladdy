@@ -6,7 +6,7 @@
  *   Rechnung „bereits bezahlt | noch offen“ samt Hinweisen zur Bankverbindung, Anschrift (sofern nicht in der
  *   Kundenkartei), Positionen (PositionenEditor wie in der Maske; die Summe ist der Betrag oben), Hinweis zu § 35a und
  *   Schritt 2 „Unterschriebenes Exemplar anhängen“ (eine Datei, wird nach dem Ausstellen an den Beleg gehängt).
- *   Umschalter für die Live-Vorschau (BlattVorschau, ErfassenSchublade). Die Datumsfelder des Belegs (Leistungsdatum,
+ *   Umschalter für die Live-Vorschau (TypstVorschau mit dem Typst-Satz, ErfassenSchublade). Die Datumsfelder des Belegs (Leistungsdatum,
  *   Zeitraum, Zahlungsziel) stehen links unter dem Datum: BelegDatumFelder.
  * - Offene Rechnung zuordnen: Liste der offenen Rechnungen; die Wahl übernimmt Betrag, Text und Kunde.
  * - Ohne eigenen Beleg: die Dateifläche darunter (zeichnet die Schublade selbst).

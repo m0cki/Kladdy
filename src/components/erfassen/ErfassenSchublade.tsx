@@ -131,7 +131,7 @@ import { KategorieIcon, ZAHLUNGSWEG_ICON } from '../buchungen/Symbole';
 import { BelegDropzone, VorgemerkteBelege, VorhandeneBelege, useBelegeZuBuchung } from '../belege/BelegDateien';
 import { belegDialog } from '../belege/BelegDialog';
 import { loeschDialog } from '../buchungen/LoeschDialog';
-import { BlattVorschau } from '../belege/Blatt';
+import { TypstVorschau } from '../belege/TypstVorschau';
 import { BelegDatumFelder, BelegZumErtrag } from './BelegZumErtrag';
 import { useBelegErkennung, type ErkennungAnsicht } from './BelegErkennung';
 
@@ -608,7 +608,7 @@ export function ErfassenSchublade() {
         try {
           const res = await belegZuBuchung(zeile.id, geaendert ? r.daten : null, v.daten, {
             dokument: { ...v.dokument, akzent: akzentPapier(ui.settings) },
-            bausteine: v.gedruckt,
+            vorlage: v.vorlage,
             kategorie_id: r.daten.kategorie_id,
             heute: h,
             eigene_nummer: v.formular.eigeneNummer,
@@ -681,7 +681,7 @@ export function ErfassenSchublade() {
         try {
           const res = await belegAusstellen(entwurfId, v.daten, {
             dokument: { ...v.dokument, akzent: akzentPapier(ui.settings) },
-            bausteine: v.gedruckt,
+            vorlage: v.vorlage,
             kategorie_id: r.daten.kategorie_id,
             heute: h,
             eigene_nummer: v.formular.eigeneNummer,
@@ -860,6 +860,7 @@ export function ErfassenSchublade() {
     fehlerWeg('betrag');
   };
   // Live-Vorschau: der Beleg, wie er jetzt ausgestellt würde (Fehler beim Rechnen ⇒ keine Vorschau)
+  const papierAkzent = useUi((s) => akzentPapier(s.settings));
   const vorbereitet: BelegVorbereitet | null = useMemo(() => {
     if (weg !== 'beleg' || !ertragStamm || !form) return null;
     try {
@@ -1020,7 +1021,7 @@ export function ErfassenSchublade() {
                     <span>Vorschau</span>
                     <small>so wird der Beleg gedruckt</small>
                   </div>
-                  <BlattVorschau doc={vorbereitet.dokument} bausteine={vorbereitet.gedruckt} maxScale={0.75} />
+                  <TypstVorschau doc={vorbereitet.dokument} vorlage={vorbereitet.vorlage} akzent={papierAkzent} maxScale={0.75} />
                   {vorbereitet.fehlt.length ? (
                     <p className="hint warn">
                       <TriangleAlert />

@@ -38,6 +38,7 @@ import { HINWEIS_OHNE_NUMMER, HINWEIS_UNUEBLICH, type Nummernkreis } from './num
 import { neuesFormular, type BelegFormular, type BelegZeile, type KundeAnschrift } from './rechnungen';
 import { BEISPIEL_FIRMA } from './vorlagen/beispiel';
 import { standardVorlage } from './vorlagen/standard';
+import { standardVorlageNeu } from './vorlagen/abschnitte';
 
 const HEUTE = '2026-10-22';
 
@@ -59,10 +60,10 @@ const ctx: ErtragKontext = {
   kennwerte: new Map([[2026, { kleinbetragsrechnung_cent: 25_000 }]]),
   vorlagen: {
     quittung: [
-      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('quittung'), aktiv: true },
-      { schluessel: 'formular', id: null, design: 'formular', name: 'Formular', bausteine: standardVorlage('quittung', 'formular'), aktiv: false },
+      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('quittung'), vorlage: standardVorlageNeu('quittung'), aktiv: true },
+      { schluessel: 'formular', id: null, design: 'formular', name: 'Formular', bausteine: standardVorlage('quittung', 'formular'), vorlage: standardVorlageNeu('quittung', 'formular'), aktiv: false },
     ],
-    rechnung: [{ schluessel: 'eigen:7', id: 7, design: 'klassisch', name: 'Meine Rechnung', bausteine: standardVorlage('rechnung'), aktiv: true }],
+    rechnung: [{ schluessel: 'eigen:7', id: 7, design: 'klassisch', name: 'Meine Rechnung', bausteine: standardVorlage('rechnung'), vorlage: standardVorlageNeu('rechnung'), aktiv: true }],
   },
   zahlungszielTage: 14,
   heute: HEUTE,
@@ -328,9 +329,9 @@ describe('Beleg aus der Schublade', () => {
     expect(bankHinweise(offen, { iban: 'DE02120300000000202051' }, voll, 'Meine Rechnung')).toEqual([]);
     expect(bankHinweise(offen, { iban: ' ' }, voll, 'Meine Rechnung')).toEqual([{ art: 'warn', text: expect.stringMatching(/fehlt die IBAN/) }]);
     const ohne = voll.filter((b) => b.typ !== 'zahlung');
-    expect(bankHinweise(offen, { iban: 'DE02' }, ohne, 'Meine Rechnung')[0].text).toMatch(/„Meine Rechnung“ hat keinen Baustein/);
+    expect(bankHinweise(offen, { iban: 'DE02' }, ohne, 'Meine Rechnung')[0].text).toMatch(/„Meine Rechnung“ druckt den Abschnitt/);
     const aus = voll.map((b) => (b.typ === 'zahlung' ? { ...b, aus: true } : b));
-    expect(bankHinweise(offen, { iban: 'DE02' }, aus, 'X')[0].text).toMatch(/keinen Baustein/);
+    expect(bankHinweise(offen, { iban: 'DE02' }, aus, 'X')[0].text).toMatch(/druckt den Abschnitt/);
     const ohneBank = voll.map((b) => (b.typ === 'zahlung' ? { ...b, bank: false } : b));
     expect(bankHinweise(offen, { iban: '' }, ohneBank, 'X').map((h) => h.text)).toEqual([expect.stringMatching(/Bankverbindung .* ausgeschaltet/), expect.stringMatching(/IBAN/)]);
     expect(bankHinweise(ertrag({ art: 'rechnung' }), { iban: '' }, ohne, 'X')).toEqual([{ art: 'info', text: expect.stringMatching(/dankend erhalten/) }]);

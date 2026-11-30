@@ -1,8 +1,10 @@
-/* Ausgestellte Belege als Dokument und PDF (§6.6 „Finalisieren … erzeugt das PDF, speichert es als Beleg“, §7).
- * - schnappschussLesen: snapshot_json ({ version, dokument, bausteine }, geschrieben von rechnungen.rs beim Ausstellen)
- *   ⇒ Belegdokument und eingefrorene Bausteine. Fehlt der Schnappschuss (Demo-Daten), baut dokumentAusZeile den Beleg
- *   aus den Spalten nach (Kunde aus dem Schnappschuss der Spalten, Standardvorlage der Art).
- * - pdfErzeugenUndAblegen: Tectonic setzt das PDF aus dem Schnappschuss, Rust legt es genau einmal unverändert ab
+/* Ausgestellte Belege als Dokument und PDF (§6.6 „Finalisieren … erzeugt das PDF, speichert es als Beleg“, §7, §7.8).
+ * - schnappschussLesen: snapshot_json (geschrieben von rechnungen.rs beim Ausstellen) ⇒ Belegdokument und
+ *   eingefrorene Vorlage. Version 2 = { version, dokument, design, gestaltung, abschnitte } (seit dem Typst-Satz),
+ *   Version 1 = { version, dokument, bausteine } (ältere Belege): Deren Bausteine werden beim Lesen mit
+ *   `ausBausteinen` übersetzt, der Schnappschuss selbst bleibt unverändert. Fehlt der Schnappschuss (Demo-Daten), baut
+ *   dokumentAusZeile den Beleg aus den Spalten nach (Kunde aus dem Schnappschuss der Spalten, Standardvorlage der Art).
+ * - pdfErzeugenUndAblegen: Typst setzt das PDF aus dem Schnappschuss, Rust legt es genau einmal unverändert ab
  *   (beleg_pdf_ablegen). Ein Fehler hier macht den Beleg nicht ungültig: Er ist ausgestellt, das PDF lässt sich
  *   jederzeit aus demselben Schnappschuss nachholen.
  * - Entwürfe werden nur zum Ansehen/Drucken in den Cache gesetzt (mit Wasserzeichen ENTWURF), nie abgelegt.
@@ -10,18 +12,20 @@
 import { istZahlungsart, type Zahlungsart } from './buchungen';
 import { firmaAusJson, type Firma } from './firma';
 import { logoAusWert } from './firmenlogo';
-import { KompilierFehler, belegLogo, belegTex, fehlerZeilen, kompiliere, pdfOeffnen } from './latex/kompilieren';
+import { KompilierFehler, belegLogo, fehlerZeilen, pdfOeffnen } from './latex/kompilieren';
 import { formatBetrag } from './money';
 import type { UstModus } from './queries/einstellungen';
 import { belegOeffnen } from './queries/belege';
 import { belegPdfAblegen, type BelegVoll } from './queries/rechnungen';
 import { anschriftLesen, type PositionZeile } from './rechnungen';
+import { belegPdfTypst } from './typst/befehle';
+import { belegDruck } from './typst/druck';
+import { ausBausteinen, druckBausteine, standardVorlageNeu, vorlageAusJson, type BelegVorlage } from './vorlagen/abschnitte';
 import { bausteineAusJson, type Baustein } from './vorlagen/bausteine';
 import {
   ARTEN,
   EIGENBELEG_GRUENDE,
   STANDARD_TEXTE,
-  bausteineFuer,
   belegSumme,
   istBelegart,
   type BelegDokument,
@@ -34,8 +38,12 @@ import { standardVorlage } from './vorlagen/standard';
 
 export interface Schnappschuss {
   dokument: BelegDokument;
+  /** eingefrorene Vorlage (Version 2 direkt, Version 1 aus den Bausteinen übersetzt); danach setzt Typst den Beleg */
+  vorlage: BelegVorlage;
+  /** Bausteine wie gedruckt (Version 1: die eingefrorenen; Version 2: druckBausteine) für Pflicht- und Bankhinweise */
   bausteine: Baustein[];
-  /** Akzentfarbe beim Ausstellen ('#rrggbb'), null = aktuelle */
+  /** Akzentfarbe der App beim Ausstellen ('#rrggbb', dokument.akzent); gilt, wenn die Vorlage keine eigene hat.
+   *  null = die aktuelle */
   akzent: string | null;
 }
 
@@ -116,8 +124,14 @@ export function schnappschussLesen(json: string | null | undefined): Schnappschu
   const dokument = dokumentAusJson(roh.dokument);
   if (!dokument) return null;
   const akzent = istObjekt(roh.dokument) && typeof roh.dokument.akzent === 'string' ? roh.dokument.akzent : null;
-  const bausteine = bausteineAusJson(roh.bausteine);
-  return { dokument, bausteine: bausteine.length ? bausteine : standardVorlage(dokument.art), akzent };
+  const art = dokument.art;
+  if (roh.version === 2) {
+    const vorlage = vorlageAusJson(art, roh) ?? standardVorlageNeu(art);
+    return { dokument, vorlage, bausteine: druckBausteine(art, vorlage), akzent };
+  }
+  const gelesen = bausteineAusJson(roh.bausteine);
+  const bausteine = gelesen.length ? gelesen : standardVorlage(art);
+  return { dokument, vorlage: ausBausteinen(art, bausteine), bausteine, akzent };
 }
 
 /** Beleg ohne Schnappschuss (Demo-Daten, ältere Stände) aus den Spalten nachbauen. Texte wie damals: ohne eigenen
@@ -172,7 +186,8 @@ export function dokumentAusZeile(b: BelegVoll, positionen: readonly PositionZeil
     // Original ohne Nummer ('') ist trotzdem das Original: Titel „Stornorechnung“, kein Zahlungsaufruf
     storno_von: storno && b.storno_von_nummer != null ? { nummer: b.storno_von_nummer, datum: b.storno_von_datum ?? '' } : null,
   };
-  return { dokument, bausteine: standardVorlage(art), akzent: null };
+  const vorlage = standardVorlageNeu(art);
+  return { dokument, vorlage, bausteine: druckBausteine(art, vorlage), akzent: null };
 }
 
 /** Dokument und Bausteine eines ausgestellten Belegs: Schnappschuss, sonst nachgebaut. Stornierte Originale tragen im
@@ -192,18 +207,20 @@ export function satzFehlerText(e: unknown, main?: Parameters<typeof fehlerZeilen
   return e instanceof Error ? e.message : String(e);
 }
 
-/** PDF aus dem Schnappschuss setzen und als Beleg ablegen (genau einmal). Gibt die ID in `belege` zurück. */
+/** Logo-Bytes nur, wenn die Vorlage das Logo zeigt (sonst stört ein fehlendes Logo nicht). */
+const logoFuer = (doc: BelegDokument, vorlage: BelegVorlage): Promise<Uint8Array | null> =>
+  vorlage.gestaltung.logo ? belegLogo(doc) : Promise.resolve(null);
+
+/** Druckauftrag für Typst: Beleg mit Vorlage, Akzentfarbe (Vorlage, sonst `akzent`), Logo-Bytes. */
+export async function druckAuftrag(doc: BelegDokument, vorlage: BelegVorlage, akzent: string) {
+  return belegDruck(doc, vorlage, { akzent, logo: await logoFuer(doc, vorlage) });
+}
+
+/** PDF aus dem Schnappschuss setzen (Typst) und als Beleg ablegen (genau einmal). Gibt die ID in `belege` zurück. */
 export async function pdfErzeugenUndAblegen(id: number, s: Schnappschuss, akzent: string): Promise<number> {
-  const bausteine = bausteineFuer(s.dokument, s.bausteine);
   // Das abgelegte PDF zeigt den Beleg, wie er ausgestellt wurde – nie mit Wasserzeichen
   const dokument = { ...s.dokument, storniert: false };
-  const tex = belegTex(dokument, bausteine, s.akzent ?? akzent, await belegLogo(dokument));
-  let pdf: Uint8Array;
-  try {
-    pdf = await kompiliere({ main: tex.main.tex, daten: tex.daten, assets: tex.assets });
-  } catch (e) {
-    throw new Error(satzFehlerText(e, tex.main));
-  }
+  const pdf = await belegPdfTypst(await druckAuftrag(dokument, s.vorlage, s.akzent ?? akzent));
   return belegPdfAblegen(id, pdf);
 }
 
@@ -214,15 +231,13 @@ export async function belegPdfOeffnen(b: Pick<BelegVoll, 'id' | 'pdf_beleg_id'>,
   return pdfId;
 }
 
-/** Entwurf ansehen/drucken: in den Cache setzen (Wasserzeichen ENTWURF) und in der Vorschau-App öffnen. */
-export async function entwurfOeffnen(doc: BelegDokument, bausteine: readonly Baustein[], akzent: string): Promise<void> {
-  const tex = belegTex(doc, bausteineFuer(doc, bausteine), akzent, await belegLogo(doc));
-  const name = `Kladdy-Entwurf-${ARTEN[doc.art].label}.pdf`;
-  try {
-    await kompiliere({ main: tex.main.tex, daten: tex.daten, assets: tex.assets }, name);
-  } catch (e) {
-    throw new Error(satzFehlerText(e, tex.main));
-  }
+/** Entwurf ansehen/drucken: mit Typst in den Cache setzen (Wasserzeichen ENTWURF) und in der Vorschau-App öffnen. */
+export const entwurfOeffnen = (doc: BelegDokument, vorlage: BelegVorlage, akzent: string): Promise<void> =>
+  entwurfOeffnenAls(doc, vorlage, akzent, `Kladdy-Entwurf-${ARTEN[doc.art].label}.pdf`);
+
+/** Wie entwurfOeffnen, mit eigenem Dateinamen im Cache (Vorlagen-Seite). Nie in der Belegablage. */
+export async function entwurfOeffnenAls(doc: BelegDokument, vorlage: BelegVorlage, akzent: string, name: string): Promise<void> {
+  await belegPdfTypst(await druckAuftrag(doc, vorlage, akzent), name);
   await pdfOeffnen(name);
 }
 

@@ -622,12 +622,30 @@ pub fn svg_seiten(d: &BelegDruck) -> Result<Vec<String>, String> {
 
 /* ---------- Befehle ---------- */
 
-/// Frontend: `invoke('beleg_pdf', { druck })` ⇒ PDF als ArrayBuffer, Fehler als Satz.
+/// Frontend: `invoke('beleg_pdf', { druck, ablage })` ⇒ PDF als ArrayBuffer, Fehler als Satz. Mit `ablage` (Dateiname)
+/// liegt das PDF danach auch im Cache (Entwürfe ansehen/drucken, `pdf_oeffnen`), nie in der Belegablage.
 #[tauri::command]
-pub async fn beleg_pdf(druck: BelegDruck) -> Result<tauri::ipc::Response, String> {
-    let pdf = tauri::async_runtime::spawn_blocking(move || pdf_erzeugen(&druck))
-        .await
-        .map_err(|e| format!("PDF-Satz abgebrochen: {e}"))??;
+pub async fn beleg_pdf(
+    app: tauri::AppHandle,
+    druck: BelegDruck,
+    ablage: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    let ziel = match ablage {
+        Some(name) => {
+            crate::latex::ablage_name_pruefen(&name)?;
+            Some((crate::latex::pdf_ordner(&app)?, name))
+        }
+        None => None,
+    };
+    let pdf = tauri::async_runtime::spawn_blocking(move || {
+        let pdf = pdf_erzeugen(&druck)?;
+        if let Some((ordner, name)) = ziel {
+            crate::latex::ablegen(&ordner, &name, &pdf)?;
+        }
+        Ok::<_, String>(pdf)
+    })
+    .await
+    .map_err(|e| format!("PDF-Satz abgebrochen: {e}"))??;
     Ok(tauri::ipc::Response::new(pdf))
 }
 
