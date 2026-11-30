@@ -23,6 +23,11 @@
  *   Vorlage an („Meine Quittung“, bei Bedarf mit Nummer; war das Design aktiv, wird sie es auch), der Baukasten bleibt
  *   dabei offen. Danach automatisch (entprellt, beim Verlassen sofort). „Zurücksetzen“ (nur eigene) holt die Bausteine
  *   des Designs, von dem sie stammt (mit Rückgängig).
+ * - „Damit ausstellen“ im Seitenkopf (je Art: „Quittung ausstellen“, „Rechnung ausstellen“, „Angebot schreiben“,
+ *   „Eigenbeleg ausstellen“): derselbe Weg wie Belege › Neu – Quittung/Rechnung über die Erfassen-Schublade
+ *   (Vorbelegung `vorlage`), Angebot/Eigenbeleg in der Beleg-Maske (?vorlage=eigen:12 bzw. ?vorlage=formular) – mit der
+ *   gezeigten Vorlage; ausstehende Änderungen werden vorher geschrieben. Ohne Datenbank gesperrt („Nur in der Mac-App“).
+ *   Blanko bleibt zum Ausfüllen von Hand (Hinweise unter dem Blatt, BLANKO_HINWEIS).
  * - Firmendaten und Nummernformat ohne Umweg: Knopf „Firmendaten“ (bzw. Klick auf den Firmennamen im Kopf) öffnet eine
  *   Schublade mit dem Formular aus Einstellungen › Firma (FirmaFormular.tsx), „Nummernformat ändern …“ eine mit dem
  *   Nummernkreis der Art (NummernkreisEinzeln); gespeichert wird dort wie in den Einstellungen.
@@ -31,7 +36,7 @@
  * Logik in lib/vorlagen/baukasten.ts, Stile in styles/vorlagen.css. */
 import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { useSearchParams } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, Asterisk, Blocks, Building2, Check, CircleCheck, Clock, Eye, EyeOff, FileText, GripVertical, Hash, Heading, Info, Landmark, List, LoaderCircle, Lock, Mail, Minus, MoveVertical, Package, PanelTop, Pencil, Plus, Printer, QrCode, ReceiptEuro, RotateCcw, Send, Sigma, Signature, SquareDashed, Stamp, Trash2, TriangleAlert, Type, Users, X, type LucideIcon } from 'lucide-react';
 import { BlattVorschau, type BlattBearbeitung } from '../components/belege/Blatt';
 import { FormatEditor, type FormatEditorHandle } from '../components/belege/FormatEditor';
@@ -64,8 +69,10 @@ import type { BelegZeile } from '../lib/rechnungen';
 import { BAUSTEINE, aufloesen, type Aufgeloest, type Baustein, type BausteinTyp, type Einstellung } from '../lib/vorlagen/bausteine';
 import { META_NAME, labelKey, metaReihenfolge, metaStandardLabel, metaVerschieben, type MetaAngabe } from '../lib/vorlagen/meta';
 import { klartext } from '../lib/vorlagen/formatierung';
-import { kreisVorschau, NUMMER_NAMEN } from '../lib/numbering';
-import { ladeNummernkreise } from '../lib/queries/nummernkreise';
+import { erfassen } from '../lib/erfassen';
+import { istAusgestellt, kreisVorschau, nummerText, NUMMER_NAMEN } from '../lib/numbering';
+import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
+import { ART_SYMBOL } from './Belege';
 import { FirmaBearbeiten } from './einstellungen/FirmaFormular';
 import { NummernkreisEinzeln } from './einstellungen/Nummernkreise';
 import {
@@ -151,12 +158,20 @@ const TX_KLASSE: Readonly<Record<TexTeilArt, string>> = { kommentar: 'tx-c', bef
 /** Hinweis unter dem Blanko-Formular: von Hand ausgefüllt heißt nicht gebucht */
 const BLANKO_HINWEIS: Readonly<Record<Belegart, string>> = {
   quittung:
-    'Ohne Nummer gedruckt, nichts wird gespeichert. Beim Buchen zeigt Kladdy die Buchungsnummer – sie kommt ins Feld „Buchungs-Nr.“, so gehören Zettel und Buchung zusammen.',
+    'Ohne Nummer gedruckt, nichts wird gespeichert. Beim Buchen zeigt Kladdy die Buchungsnummer – sie kommt ins Feld „Buchungs-Nr.“. Hat der Zettel eine eigene Nummer, trag sie beim Buchen als Beleg-Nr. ein oder beim späteren Ausstellen (Buchung bearbeiten › Beleg erstellen) als Belegnummer.',
   eigenbeleg:
-    'Ohne Nummer gedruckt, nichts wird gespeichert. Trag eine eigene Nummer ins Feld „Nr.“ ein und gib sie beim Buchen der Ausgabe als Beleg-Nr. an.',
+    'Ohne Nummer gedruckt, nichts wird gespeichert. Trag eine eigene Nummer ins Feld „Nr.“ ein und gib sie beim Buchen der Ausgabe als Beleg-Nr. an – oder stell den Eigenbeleg gleich mit „Eigenbeleg ausstellen“ aus.',
   rechnung:
-    'Ohne Nummer gedruckt, nichts wird gespeichert. Gib der Rechnung eine eigene fortlaufende Nummer und trag sie beim Buchen der Einnahme als Beleg-Nr. ein.',
-  angebot: 'Ohne Nummer gedruckt, nichts wird gespeichert – zum Ausfüllen von Hand, z. B. beim Kunden vor Ort.',
+    'Ohne Nummer gedruckt, nichts wird gespeichert. Für eine Rechnung mit Nummer: „Rechnung ausstellen“ oben – mit dieser Vorlage; die Nummer trägst du beim Ausstellen ein (mit Vorschlag aus dem Nummernkreis).',
+  angebot:
+    'Ohne Nummer gedruckt, nichts wird gespeichert – zum Ausfüllen von Hand, z. B. beim Kunden vor Ort. Mit Nummer und Kunde: „Angebot schreiben“ oben, mit dieser Vorlage.',
+};
+/** Knopf „Damit ausstellen“ je Art (Seitenkopf): öffnet denselben Weg wie Belege › Neu, mit der gezeigten Vorlage */
+const AUSSTELLEN_LABEL: Readonly<Record<Belegart, string>> = {
+  quittung: 'Quittung ausstellen',
+  rechnung: 'Rechnung ausstellen',
+  angebot: 'Angebot schreiben',
+  eigenbeleg: 'Eigenbeleg ausstellen',
 };
 /** „Neue Quittungen verwenden …“ */
 const MEHRZAHL: Readonly<Record<Belegart, string>> = { rechnung: 'Rechnungen', quittung: 'Quittungen', angebot: 'Angebote', eigenbeleg: 'Eigenbelege' };
@@ -199,6 +214,7 @@ type NamensEingabe = { modus: 'neu' | 'umbenennen'; wert: string; gezeigt: boole
 
 export default function Vorlagen() {
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const roh = params.get('art');
   const art: Belegart = istBelegart(roh) ? roh : zuletzt;
   // gewünschte Vorlage: aus der Adresse, sonst die zuletzt gezeigte der Art; '' = die aktive
@@ -220,7 +236,11 @@ export default function Vorlagen() {
   const [schublade, setSchublade] = useState<'firma' | 'nummer' | null>(null);
   /** nächste Nummer je Art (nur gelesen, vergeben wird erst beim Ausstellen); neu gelesen nach jeder Änderung des Formats */
   const [naechste, setNaechste] = useState<Partial<Record<Belegart, string>>>({});
+  // „Belegnummern automatisch vergeben“: sonst ist die nächste Nummer nur ein Vorschlag
+  const [nummernAuto, setNummernAuto] = useState(false);
   const [nkStand, setNkStand] = useState(0);
+  /** vom Baukasten: ausstehende Änderungen schreiben und die Vorlage nennen, die neue Belege damit nehmen */
+  const fertigmachen = useRef<(() => Promise<{ id: number | null; design: string }>) | null>(null);
 
   useEffect(() => {
     zuletzt = art;
@@ -265,14 +285,16 @@ export default function Vorlagen() {
     void nkStand;
     if (!datenbankVerfuegbar()) return;
     let weg = false;
-    ladeNummernkreise().then(
-      (kreise) => {
+    Promise.all([ladeNummernkreise(), vergebeneInTabelle('rechnungen').catch(() => new Set<string>()), ladeBelegnummernAuto().catch(() => false)]).then(
+      ([kreise, vergebene, auto]) => {
         if (weg) return;
+        setNummernAuto(auto);
         const jahr = new Date().getFullYear();
         const m: Partial<Record<Belegart, string>> = {};
         for (const k of kreise) {
           if (!istBelegart(k.id)) continue;
-          const v = kreisVorschau(k, k.muster, jahr);
+          // die wirklich vergebene: schon vergebene Nummern werden übersprungen
+          const v = kreisVorschau(k, k.muster, jahr, vergebene);
           if ('nummer' in v) m[k.id] = v.nummer;
         }
         setNaechste(m);
@@ -454,6 +476,22 @@ export default function Vorlagen() {
     );
   };
 
+  /** „Damit ausstellen“: wie Belege › Neu (Quittung/Rechnung über die Erfassen-Schublade, Angebot/Eigenbeleg in der
+   *  Maske), mit der gezeigten Vorlage vorgewählt. Ausstehende Änderungen am Baukasten werden vorher geschrieben. */
+  const ausstellen = async () => {
+    if (!wahl || !datenbankVerfuegbar()) return;
+    let v: { id: number | null; design: string } = { id: wahl.id, design: wahl.design };
+    setLaeuft(true);
+    try {
+      v = (await fertigmachen.current?.()) ?? v;
+    } finally {
+      setLaeuft(false);
+    }
+    if (art === 'quittung' || art === 'rechnung') erfassen({ typ: 'einnahme', beleg: art, vorlage: v });
+    else navigate(`/belege/neu?${new URLSearchParams({ art, vorlage: v.id != null ? eigenSchluessel(v.id) : v.design }).toString()}`);
+  };
+  const AusstellIcon = ART_SYMBOL[art];
+
   // Schlüssel des Baukastens: neu bei jedem Wechsel; nach dem automatischen Anlegen einer Kopie derselbe wie vorher
   const baukastenKey = uebernommen && uebernommen.zu === gezeigt ? uebernommen.key : `${art}-${gezeigt ?? ''}-${wechsel}`;
 
@@ -464,7 +502,21 @@ export default function Vorlagen() {
         title="Vorlagen"
         sub="So sehen deine Belege aus. Baustein wählen und einstellen – oder direkt ins Blatt klicken und Texte ändern."
         back={{ to: '/belege', label: 'Belege' }}
-        actions={<Seg className="tabs" options={ART_OPTIONEN} value={art} onChange={artWaehlen} ariaLabel="Belegart der Vorlage" />}
+        actions={
+          <>
+            <Seg className="tabs" options={ART_OPTIONEN} value={art} onChange={artWaehlen} ariaLabel="Belegart der Vorlage" />
+            <button
+              type="button"
+              className="btn-primary sm"
+              disabled={!datenbankVerfuegbar() || !wahl || laeuft}
+              title={datenbankVerfuegbar() ? `${AUSSTELLEN_LABEL[art]} mit der Vorlage „${wahl?.name ?? '…'}“` : 'Nur in der Mac-App'}
+              onClick={() => void ausstellen()}
+            >
+              <AusstellIcon />
+              {AUSSTELLEN_LABEL[art]}
+            </button>
+          </>
+        }
       />
       {!basis || !bereit || !letzte ? (
         <Skelett />
@@ -506,6 +558,8 @@ export default function Vorlagen() {
               angelegt={(v, aktiviert) => kopieAngelegt(v, baukastenKey, aktiviert)}
               gespeichert={eigeneSetzen}
               naechsteNummer={naechste[art] ?? null}
+              nummernAuto={nummernAuto}
+              fertigmachen={fertigmachen}
               firmaOeffnen={() => setSchublade('firma')}
               nummerOeffnen={() => setSchublade('nummer')}
             />
@@ -774,6 +828,10 @@ interface BaukastenProps {
   gespeichert: (v: EigeneVorlage) => void;
   /** nächste Nummer der Art (null = unbekannt, z. B. ohne Datenbank) */
   naechsteNummer: string | null;
+  /** „Belegnummern automatisch vergeben“ – sonst ist `naechsteNummer` nur der Vorschlag */
+  nummernAuto: boolean;
+  /** für „Damit ausstellen“: ausstehende Änderungen schreiben, dann die Vorlage nennen (eigene id bzw. Design) */
+  fertigmachen: RefObject<(() => Promise<{ id: number | null; design: string }>) | null>;
   /** Schublade „Firmendaten“ öffnen */
   firmaOeffnen: () => void;
   /** Schublade „Nummernformat“ der Art öffnen */
@@ -790,6 +848,8 @@ function Baukasten({
   angelegt,
   gespeichert: seiteGespeichert,
   naechsteNummer,
+  nummernAuto,
+  fertigmachen,
   firmaOeffnen,
   nummerOeffnen,
 }: BaukastenProps) {
@@ -831,6 +891,27 @@ function Baukasten({
   const { jetzt, vormerken, sofort } = useAutosave(ziel, (v) => {
     setGespeichert((n) => n + 1);
     seiteGespeichert(v);
+  });
+
+  // „Damit ausstellen“: ausstehende Änderung sofort schreiben, auf alle Schreibaufträge warten; nach der ersten Änderung
+  // an einem Design ist es die eben angelegte eigene Vorlage
+  useEffect(() => {
+    fertigmachen.current = async () => {
+      jetzt();
+      await schreibt;
+      let id = wahl.id;
+      if (ziel.current) {
+        try {
+          id = await ziel.current;
+        } catch {
+          /* Kopie nicht angelegt: dann das Design */
+        }
+      }
+      return { id, design: wahl.design };
+    };
+    return () => {
+      fertigmachen.current = null;
+    };
   });
 
   useEffect(() => {
@@ -1223,6 +1304,7 @@ function Baukasten({
                         key={`${sel}-${b.typ}`}
                         art={art}
                         naechsteNummer={naechsteNummer}
+                        nummernAuto={nummernAuto}
                         firmaOeffnen={firmaOeffnen}
                         nummerOeffnen={nummerOeffnen}
                         b={b}
@@ -1246,7 +1328,7 @@ function Baukasten({
           <p className="vl-legende vl-legende-unten">
             Angaben in ‹ › füllt Kladdy beim Ausstellen aus · <Asterisk className="ic vl-leg-ic" /> enthält eine Pflichtangabe – nur ein Hinweis, entfernen geht trotzdem.
           </p>
-          <NummerHinweis art={art} naechste={naechsteNummer} oeffnen={nummerOeffnen} />
+          <NummerHinweis art={art} naechste={naechsteNummer} auto={nummernAuto} oeffnen={nummerOeffnen} />
           <div className="vl-add">
             <button type="button" className="btn subtle" aria-haspopup="dialog" onClick={() => setPalette(true)}>
               <Plus />
@@ -1305,7 +1387,7 @@ function Baukasten({
           {blanko ? null : mitBeleg ? (
             <span className="vl-doc" title="Gezeigt als Entwurf ohne Nummer in den aktuellen Bausteinen – der Beleg selbst bleibt unverändert">
               {laedt ? <LoaderCircle className="ic spin" /> : <FileText />}
-              {[letzter.nummer ?? 'Entwurf', letzter.kunde_name, letzter.nummer && 'als Entwurf'].filter(Boolean).join(' · ')}
+              {[nummerText(letzter.nummer, 'Entwurf'), letzter.kunde_name, istAusgestellt(letzter) && 'als Entwurf'].filter(Boolean).join(' · ')}
             </span>
           ) : null}
           {ansicht === 'vorschau' && !laedt ? (
@@ -1376,6 +1458,7 @@ function nurPlatzhalter(teile: Textteil[]): Textteil[] {
 interface KarteProps {
   art: Belegart;
   naechsteNummer: string | null;
+  nummernAuto: boolean;
   firmaOeffnen: () => void;
   nummerOeffnen: () => void;
   b: Baustein | undefined;
@@ -1389,7 +1472,7 @@ interface KarteProps {
   entfernen: () => void;
 }
 
-function BausteinKarte({ art, naechsteNummer, firmaOeffnen, nummerOeffnen, b, index, anzahl, pflicht, setze, schieben, umschalten: ausEin, entfernen: weg }: KarteProps) {
+function BausteinKarte({ art, naechsteNummer, nummernAuto, firmaOeffnen, nummerOeffnen, b, index, anzahl, pflicht, setze, schieben, umschalten: ausEin, entfernen: weg }: KarteProps) {
   const felder = useRef<Record<string, FormatEditorHandle | null>>({});
   if (!b) return null;
   const def = BAUSTEINE[b.typ];
@@ -1443,7 +1526,7 @@ function BausteinKarte({ art, naechsteNummer, firmaOeffnen, nummerOeffnen, b, in
         </p>
       ) : null}
       {b.typ === 'anschrift_meta' ? (
-        <MetaEinstellungen r={r} art={art} setze={setze} naechste={naechsteNummer} nummerOeffnen={nummerOeffnen} />
+        <MetaEinstellungen r={r} art={art} setze={setze} naechste={naechsteNummer} auto={nummernAuto} nummerOeffnen={nummerOeffnen} />
       ) : def.felder.length ? (
         <div className="form">
           {def.felder.map((f) => {
@@ -1532,14 +1615,23 @@ function BausteinKarte({ art, naechsteNummer, firmaOeffnen, nummerOeffnen, b, in
   );
 }
 
-/** Nächste Nummer der Art und der Weg zum Nummernformat (Schublade mit dem Nummernkreis aus den Einstellungen). */
-function NummerHinweis({ art, naechste, oeffnen }: { art: Belegart; naechste: string | null; oeffnen: () => void }) {
+/** Nächste Nummer der Art (bzw. Vorschlag, wenn Belegnummern eingetragen werden) und der Weg zum Nummernformat
+ *  (Schublade mit dem Nummernkreis aus den Einstellungen). */
+function NummerHinweis({ art, naechste, auto, oeffnen }: { art: Belegart; naechste: string | null; auto: boolean; oeffnen: () => void }) {
   if (!naechste) return null;
   return (
     <p className="hint vl-firma vl-nummer">
       <Hash />
       <span>
-        Nächste {NUMMER_NAMEN[art]}: <span className="mono">{naechste}</span> – vergeben beim Ausstellen.{' '}
+        {auto ? (
+          <>
+            Nächste {NUMMER_NAMEN[art]}: <span className="mono">{naechste}</span> – vergeben beim Ausstellen.
+          </>
+        ) : (
+          <>
+            Die {NUMMER_NAMEN[art]} trägst du beim Ausstellen ein – Vorschlag: <span className="mono">{naechste}</span>.
+          </>
+        )}{' '}
         <button type="button" className="link vl-firma-link" onClick={oeffnen}>
           Nummernformat ändern …
         </button>
@@ -1555,12 +1647,15 @@ function MetaEinstellungen({
   art,
   setze,
   naechste,
+  auto,
   nummerOeffnen,
 }: {
   r: Aufgeloest;
   art: Belegart;
   setze: (key: string, wert: Einstellung) => void;
   naechste: string | null;
+  /** „Belegnummern automatisch vergeben“ – sonst ist `naechste` nur der Vorschlag */
+  auto: boolean;
   nummerOeffnen: () => void;
 }) {
   const reihenfolge = metaReihenfolge(r.text('reihenfolge'));
@@ -1629,7 +1724,7 @@ function MetaEinstellungen({
         <p className="hint vl-firma">
           <Hash />
           <span>
-            Nächste {NUMMER_NAMEN[art]}: <span className="mono">{naechste}</span> ·{' '}
+            {auto ? `Nächste ${NUMMER_NAMEN[art]}` : 'Vorschlag'}: <span className="mono">{naechste}</span> ·{' '}
             <button type="button" className="link vl-firma-link" onClick={nummerOeffnen}>
               Nummernformat ändern …
             </button>

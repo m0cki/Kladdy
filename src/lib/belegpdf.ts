@@ -78,7 +78,8 @@ export function dokumentAusJson(v: unknown): BelegDokument | null {
   const gebucht = istObjekt(e) && istObjekt(e.gebucht) ? { nummer: str(e.gebucht.nummer), kategorie: str(e.gebucht.kategorie) } : null;
   return {
     art: v.art,
-    nummer: strOderNull(v.nummer),
+    // '' = ohne Nummer ausgestellt (nicht null, sonst gälte der Beleg als Entwurf: Wasserzeichen ENTWURF)
+    nummer: typeof v.nummer === 'string' ? v.nummer : null,
     storniert: v.storniert === true,
     datum: str(v.datum),
     leistung_von: strOderNull(v.leistung_von),
@@ -168,7 +169,8 @@ export function dokumentAusZeile(b: BelegVoll, positionen: readonly PositionZeil
     buchung_nr: art === 'quittung' ? (b.buchung_nummer ?? null) : null,
     firma,
     ust_modus: ustModus,
-    storno_von: storno && b.storno_von_nummer ? { nummer: b.storno_von_nummer, datum: b.storno_von_datum ?? '' } : null,
+    // Original ohne Nummer ('') ist trotzdem das Original: Titel „Stornorechnung“, kein Zahlungsaufruf
+    storno_von: storno && b.storno_von_nummer != null ? { nummer: b.storno_von_nummer, datum: b.storno_von_datum ?? '' } : null,
   };
   return { dokument, bausteine: standardVorlage(art), akzent: null };
 }

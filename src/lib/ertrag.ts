@@ -11,7 +11,15 @@
 import { kundeAufloesen, type Formular, type Zahlungsart } from './buchungen';
 import { formatBetrag, parseBetrag } from './money';
 import type { Firma } from './firma';
-import { naechsteNummer, type Nummernkreis } from './numbering';
+import {
+  eigeneNummerPruefen,
+  istAusgestellt,
+  naechsteFreieNummer,
+  type EigeneNummerPruefung,
+  type Nummernkreis,
+  type NummernMenge,
+  type VorhandeneBelege,
+} from './numbering';
 import type { UstModus } from './queries/einstellungen';
 import type { VorlagenWahl } from './queries/vorlagen';
 import {
@@ -69,6 +77,9 @@ export interface Ertrag {
   /** „Nur buchen“: eine Papierquittung liegt im Ordner (ohne eingetragene Nummer wird die Buchung als „Papier“ belegt);
    *  null = noch nicht gewählt ⇒ folgt dem Zahlungsweg (bar ⇒ ja), siehe papierGewaehlt */
   papier: boolean | null;
+  /** „Beleg erstellen“: eingetragene Belegnummer (wie eingegeben), BelegFormular.eigeneNummer; null = automatisch, nur
+   *  mit der Einstellung „Belegnummern automatisch vergeben“ – sonst zählt null wie ein leeres Feld */
+  eigeneNummer: string | null;
 }
 
 /** Papierquittung bei „Nur buchen“: gewählt oder – solange nicht gewählt – bei Barzahlung ja (dann gibt es meist einen Zettel). */
@@ -83,11 +94,20 @@ const EINHEIT = 'Stk.';
 /** Eine Position (Menge 1) mit Text und Preis, z. B. aus der Vorbelegung (Beschreibung und Betrag). */
 export const ertragPosition = (text = '', cent = 0): PositionFormular => ({ ...leerePosition(EINHEIT, text.trim()), preis: cent > 0 ? preisEingabe(cent) : '' });
 
-/** Start: vom Aufrufer vorgewählter Beleg ⇒ „Beleg erstellen“; mit mitgebrachter Datei (Drop) ⇒ „Nur buchen“; sonst
- *  die Einstellung „Neue Einnahme“ (`standardWeg`). Die erste Position bekommt Text und Betrag der Vorbelegung.
+/** Start: vom Aufrufer vorgewählter Beleg ⇒ „Beleg erstellen“ (mit `vorlage` auch die Vorlage); mit mitgebrachter Datei
+ *  (Drop) ⇒ „Nur buchen“; sonst die Einstellung „Neue Einnahme“ (`standardWeg`). Die erste Position bekommt Text und
+ *  Betrag der Vorbelegung.
  *  Zu einem Termin ist eine Rechnung standardmäßig „noch offen“ (nach dem Termin zahlt der Kunde meist später). */
 export function ertragStart(
-  v: { beleg?: ErtragsArt; belege?: readonly unknown[]; termin?: number; entwurf?: number; text?: string; betrag?: number },
+  v: {
+    beleg?: ErtragsArt;
+    belege?: readonly unknown[];
+    termin?: number;
+    entwurf?: number;
+    text?: string;
+    betrag?: number;
+    vorlage?: { id: number | null; design?: string };
+  },
   belegArt: ErtragsArt,
   standardWeg: 'beleg' | 'ohne' = 'beleg',
 ): Ertrag {
@@ -95,7 +115,8 @@ export function ertragStart(
     weg: v.beleg ? 'beleg' : v.belege?.length ? 'ohne' : v.termin != null || v.entwurf != null ? 'beleg' : standardWeg,
     art: v.beleg ?? belegArt,
     bezahlt: v.termin == null && v.entwurf == null,
-    vorlage: null,
+    // vorgewählte Vorlage (Vorlagen › „Damit ausstellen“); null = die aktive der Art
+    vorlage: v.vorlage ?? null,
     adresse: '',
     positionen: [ertragPosition(v.text, v.betrag)],
     leistungVon: '',
@@ -103,6 +124,7 @@ export function ertragStart(
     zielTage: '',
     offenId: null,
     papier: null,
+    eigeneNummer: null,
   };
 }
 
@@ -126,6 +148,7 @@ export const ertragSchluessel = (e: Ertrag): string =>
     e.leistungBis,
     e.zielTage.trim(),
     e.offenId,
+    e.eigeneNummer,
   ]);
 
 /* ---------- Positionen ⇄ Betrag ---------- */
@@ -174,14 +197,21 @@ export const ertragFaellig = (e: Pick<Ertrag, 'zielTage'>, datum: string, standa
 /** Eine Rechnung, die erst beim Zahlungseingang zur Einnahme wird. */
 export const rechnungOffen = (e: Pick<Ertrag, 'weg' | 'art' | 'bezahlt'>): boolean => e.weg === 'beleg' && e.art === 'rechnung' && !e.bezahlt;
 
-/** Nummer, die der Beleg beim Ausstellen bzw. die Buchung beim Speichern bekommt (Jahr des Datums, nie rückwärts – wie
- *  Rust). Nur eine Vorschau: vergeben wird erst in Rust. */
-export function naechsteBelegNummer(kreise: readonly Nummernkreis[], art: Belegart | 'buchung', datum: string, heute: string): string | null {
+/** Nummer, die der Beleg beim Ausstellen bzw. die Buchung beim Speichern bekommt (Jahr des Datums, nie rückwärts, schon
+ *  vergebene übersprungen – wie Rust). Nur eine Vorschau: vergeben wird erst in Rust. `vergebene`: Nummern der Tabelle
+ *  (rechnungen bzw. buchungen). */
+export function naechsteBelegNummer(
+  kreise: readonly Nummernkreis[],
+  art: Belegart | 'buchung',
+  datum: string,
+  heute: string,
+  vergebene?: NummernMenge,
+): string | null {
   const kreis = kreise.find((k) => k.id === art);
   if (!kreis) return null;
   const jahr = Number((istDatum(datum) ? datum : heute).slice(0, 4));
   try {
-    return naechsteNummer(kreis, Math.max(jahr, kreis.jahr)).nummer;
+    return naechsteFreieNummer(kreis, Math.max(jahr, kreis.jahr), vergebene).nummer;
   } catch {
     return null;
   }
@@ -225,7 +255,7 @@ export function summenAbweichung(e: Pick<Ertrag, 'positionen'>, betragCent: numb
 export function offeneRechnungen(zeilen: readonly BelegZeile[]): BelegZeile[] {
   const schluessel = (z: BelegZeile) => z.faellig_am ?? z.datum ?? '';
   return zeilen
-    .filter((z) => z.art === 'rechnung' && z.status === 'offen' && z.nummer)
+    .filter((z) => z.art === 'rechnung' && z.status === 'offen' && istAusgestellt(z))
     .sort((a, b) => schluessel(a).localeCompare(schluessel(b)) || a.id - b.id);
 }
 
@@ -281,6 +311,11 @@ export interface ErtragKontext {
   /** Zahlungsziel neuer Rechnungen in Tagen (Einstellungen › Belege) */
   zahlungszielTage: number;
   heute: string;
+  /** schon vergebene Nummern (Belege mit Art und Datum, Buchungen) – für Vorschlag bzw. Vorschau der nächsten Nummer
+   *  und die Hinweise zur eingetragenen Nummer */
+  vergebene?: { rechnungen: VorhandeneBelege; buchungen: ReadonlySet<string> };
+  /** Einstellung „Belegnummern automatisch vergeben“ (Standard aus: die Nummer wird eingetragen, §6.6) */
+  belegnummernAuto: boolean;
 }
 
 /** Bekannter Kunde mit Anschrift in der Kartei? Dann druckt der Beleg diese, sonst die eingegebene. */
@@ -368,6 +403,7 @@ export function belegFormular(
     mehrere: e.art === 'quittung' && positionen.length > 1,
     vorlageId: vorlage.id,
     vorlageDesign: vorlage.design,
+    eigeneNummer: e.eigeneNummer,
   };
   const entwurf = bezug?.entwurf;
   if (!entwurf) return form;
@@ -390,6 +426,7 @@ export function belegFormular(
     vorlageDesign: form.vorlageDesign,
     terminId: w.terminId ?? form.terminId,
     buchungId: null,
+    eigeneNummer: form.eigeneNummer,
   };
 }
 
@@ -420,7 +457,10 @@ export interface BelegVorbereitet {
   dokument: BelegDokument;
   /** Bausteine wie gedruckt (werden beim Ausstellen eingefroren) */
   gedruckt: Baustein[];
+  /** nächste Nummer des Kreises: bei automatischer Vergabe die Vorschau, sonst der Vorschlag zum Übernehmen */
   naechste: string | null;
+  /** Rückmeldung zur eingetragenen Nummer (null = automatisch) */
+  eigene: EigeneNummerPruefung | null;
   /** fehlende Pflichtangaben (§2.3) bzw. Eingabefehler – leer = ausstellbar */
   fehlt: string[];
   /** Hinweise zur Bankverbindung (nur Rechnung) */
@@ -431,14 +471,32 @@ export interface BelegVorbereitet {
 
 /** Alles für beleg_ausstellen – samt Pflichtangaben-Check wie in der Maske (mit `bezug`: zum Termin bzw. den Entwurf). */
 export function belegVorbereiten(f: Formular, e: Ertrag, ctx: ErtragKontext, bezug: ErtragBezug | null = null): BelegVorbereitet {
-  const formular = belegFormular(f, e, ctx, bezug);
+  const roh = belegFormular(f, e, ctx, bezug);
+  // ohne automatische Vergabe gibt es kein „automatisch“: die Nummer wird eingetragen (leer = fehlt)
+  const formular = !ctx.belegnummernAuto && roh.eigeneNummer === null ? { ...roh, eigeneNummer: '' } : roh;
   const dokument = formularZuDokument(formular, { kunden: ctx.kunden, firma: ctx.firma, ustModus: ctx.ustModus, logo: ctx.logo });
   const vorlage = vorlageFuer(e, ctx.vorlagen);
   const gedruckt = bausteineFuer(dokument, vorlage.bausteine).filter((b) => istBausteinTyp(b.typ));
-  const naechste = naechsteBelegNummer(ctx.kreise, e.art, f.zahlungsdatum, ctx.heute);
+  const naechste = naechsteBelegNummer(ctx.kreise, e.art, f.zahlungsdatum, ctx.heute, ctx.vergebene?.rechnungen);
   const jahr = Number((istDatum(f.zahlungsdatum) ? f.zahlungsdatum : ctx.heute).slice(0, 4));
+  const eigene =
+    formular.eigeneNummer === null
+      ? null
+      : eigeneNummerPruefen(
+          formular.eigeneNummer,
+          ctx.kreise.find((k) => k.id === e.art) ?? null,
+          jahr,
+          ctx.vergebene?.rechnungen,
+          ctx.belegnummernAuto,
+        );
   const kennwerte = ctx.kennwerte.get(jahr) ?? [...ctx.kennwerte.values()].pop() ?? {};
-  const pflicht = pflichtCheck(dokument, gedruckt, { kleinbetrag_cent: kennwerte.kleinbetragsrechnung_cent ?? KLEINBETRAG_STANDARD_CENT, naechste_nummer: naechste });
+  const pflicht = pflichtCheck(dokument, gedruckt, {
+    kleinbetrag_cent: kennwerte.kleinbetragsrechnung_cent ?? KLEINBETRAG_STANDARD_CENT,
+    naechste_nummer: naechste,
+    eigene_nummer: formular.eigeneNummer,
+    eigene_nummer_fehler: eigene?.art === 'fehler' ? eigene.text : null,
+    automatisch: ctx.belegnummernAuto,
+  });
   const fehlt = pflicht.filter((p) => !p.ok).map((p) => p.label);
   const d = formularZuDaten(formular, ctx.kunden);
   if (!d.ok) fehlt.push(...Object.values(d.fehler));
@@ -448,6 +506,7 @@ export function belegVorbereiten(f: Formular, e: Ertrag, ctx: ErtragKontext, bez
     dokument,
     gedruckt,
     naechste,
+    eigene,
     fehlt: [...new Set(fehlt)],
     bank: bankHinweise(e, ctx.firma, gedruckt, vorlage.name),
     buchungstext: buchungstextAus(formular.betreff, dokument.positionen, e.art),
@@ -508,5 +567,5 @@ export function maskenUebergabe(state: unknown): BelegFormular | null {
     (p: unknown) =>
       !!p && typeof p === 'object' && ['beschreibung', 'menge', 'einheit', 'preis'].every((k) => typeof (p as Record<string, unknown>)[k] === 'string'),
   );
-  return ok ? (f as BelegFormular) : null;
+  return ok ? { ...(f as BelegFormular), eigeneNummer: typeof x.eigeneNummer === 'string' ? x.eigeneNummer : null } : null;
 }

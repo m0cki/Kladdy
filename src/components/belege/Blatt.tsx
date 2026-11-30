@@ -48,6 +48,7 @@ import {
   quittiertText,
   quittungFuer,
   unterschriftDatum,
+  verwendungszweck,
   zahlungswegText,
   ZAHLUNGSWEGE,
   type BelegDokument,
@@ -112,7 +113,8 @@ interface Ctx {
 
 /** Platzhalter ersetzen wie `ersetzen` (Ränder getrimmt), mit Formatierung, fehlende Nummer grau; null = nichts zu drucken. */
 function ph(text: string, x: Ctx): ReactNode | null {
-  const z = ersetzteZeilen(text, x.werte, x.luecken);
+  // fehlende Nummer nur im Entwurf grau „Entwurf“; ohne Nummer ausgestellt (nummer '') bleibt {nr} leer
+  const z = ersetzteZeilen(text, x.werte, x.luecken, x.doc.nummer == null);
   if (!z) return null;
   return z.map((zeile, i) => (
     <Fragment key={i}>
@@ -565,7 +567,7 @@ const BLOCK: Readonly<Record<BausteinTyp, (b: Aufgeloest, x: Ctx) => ReactNode |
             )}
           </dd>
           <dt>Verwendungszweck</dt>
-          <dd>{doc.blanko ? <Luecke /> : doc.nummer || <span className="blk-leer">Rechnungsnummer</span>}</dd>
+          <dd>{doc.blanko ? <Luecke /> : verwendungszweck(doc) || <span className="blk-leer">Rechnungsnummer</span>}</dd>
         </dl>
       </div>
     ) : null;
@@ -634,7 +636,7 @@ const BLOCK: Readonly<Record<BausteinTyp, (b: Aufgeloest, x: Ctx) => ReactNode |
         <div className="blk-form">
           <div className="blk-form-kopf">
             {a.datum && <FormZeile label="Datum">{datumText(doc.datum)}</FormZeile>}
-            <FormZeile label="Nr.">{doc.nummer || <span className="blk-leer">Entwurf</span>}</FormZeile>
+            <FormZeile label="Nr.">{doc.nummer || doc.nummer_vorschau || (doc.nummer === '' ? '' : <span className="blk-leer">Entwurf</span>)}</FormZeile>
           </div>
           {a.kunde && <FormZeile label={feld(b, x, 'von')}>{kunde}</FormZeile>}
           {a.zweck && <FormZeile label={feld(b, x, 'fuer')}>{fuer}</FormZeile>}

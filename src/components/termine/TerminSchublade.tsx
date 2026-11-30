@@ -31,6 +31,7 @@ import { datumKurz, kundeAufloesen, kundenLabel, nameSchluessel, zahlungswegName
 import { datenbankVerfuegbar } from '../../lib/db';
 import { fehlerText } from '../../lib/fehler';
 import { formatBetrag, parseBetrag } from '../../lib/money';
+import { nummerText } from '../../lib/numbering';
 import { ladeTermine, ladeTerminStamm, terminSpeichern, type TerminStamm } from '../../lib/queries/termine';
 import type { BelegDaten, BelegFormular } from '../../lib/rechnungen';
 import { absagen, belegAusstellen, einnahmeOeffnen, entwurfFormular, loeschen } from '../../lib/termin-aktionen';
@@ -624,7 +625,7 @@ function BelegBereich({
         <Link className="tm-fix" to={`/belege/${fix.id}`}>
           <Icon />
           <span>
-            <b>{fix.nummer}</b> · {ART_LABEL[art]} ausgestellt · {formatBetrag(fix.summe_cent)}
+            <b>{nummerText(fix.nummer)}</b> · {ART_LABEL[art]} ausgestellt · {formatBetrag(fix.summe_cent)}
             <small>Ausgestellte Belege bleiben unverändert (GoBD) – Änderungen am Termin betreffen sie nicht.</small>
           </span>
           <ChevronRight />

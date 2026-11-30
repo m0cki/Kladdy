@@ -5,6 +5,8 @@
  * Zusätzlich zu §7.4 (für die Bausteine): \KundeAnzeige (Name, Quittung ohne Namen „Barverkauf“),
  * \KundeAdresseEinzeilig, \FirmaPLZ, \FirmaStadt, \LeistungsdatumLabel, \Zahlungsziel, \AnzahlPositionen,
  * \QuittungFuer, \Quittiert, \EigenbelegGrund, \GebuchtAls, \UnterschriftDatum, \Storniert (1 oder leer),
+ * \Entwurf (1 = Entwurf, nummer null – leer auch bei einem ohne Nummer ausgestellten Beleg, dessen \Nummer leer ist),
+ * \Verwendungszweck (Nummer, ohne Nummer ausgestellt Kunde und Belegdatum, im Entwurf leer),
  * \ZahlungswegKurz (bar, bank, paypal oder leer – für die Ankreuzfelder der Quittung „Formular“),
  * \GiroCode (`girocode.png` bei offener Rechnung mit gültigen EPC-Daten, sonst leer; die Datei liefert belegAssets).
  * \DatumLang, \LeistungsdatumLang, \FaelligLang: dieselben Daten ausgeschrieben („21. November 2026“) für die Belegdaten.
@@ -26,6 +28,7 @@ import {
   ersetzen,
   gebuchtText,
   gedruckterZahlungsweg,
+  istEntwurf,
   leistungLabel,
   leistungText,
   mengeText,
@@ -35,6 +38,7 @@ import {
   quittungFuer,
   unterschriftDatum,
   zahlungswegText,
+  zweckOhneNummer,
   type BelegDokument,
 } from '../vorlagen/dokument';
 import { betragInWorten } from './zahl-in-worten';
@@ -54,7 +58,7 @@ export const MAKRO_NAMEN = [
   'Schlusstext', 'Gruss',
   'KundeAnzeige', 'KundeAdresseEinzeilig', 'FirmaPLZ', 'FirmaStadt', 'LeistungsdatumLabel', 'Zahlungsziel', 'AnzahlPositionen',
   'QuittungFuer', 'Quittiert', 'EigenbelegGrund', 'GebuchtAls', 'BuchungsNr', 'UnterschriftDatum', 'Storniert', 'GiroCode',
-  'ZahlungswegKurz', 'DatumLang', 'LeistungsdatumLang', 'FaelligLang',
+  'ZahlungswegKurz', 'DatumLang', 'LeistungsdatumLang', 'FaelligLang', 'Entwurf', 'Verwendungszweck',
 ] as const;
 
 export type MakroName = (typeof MAKRO_NAMEN)[number];
@@ -113,7 +117,7 @@ export function makroWerte(doc: BelegDokument): Record<MakroName, string> {
       ? em(ersetzen('Bitte überweisen Sie den Betrag bis zum {faellig} unter Angabe der Rechnungsnummer.', werte))
       : '',
     Schlusstext: em(doc.schlusstext),
-    Gruss: em(ersetzen('Mit freundlichen Grüßen\n{inhaber}', werte)),
+    Gruss: em(ersetzen('Mit freundlichen Grüßen\n{inhaber}', werte, doc.nummer == null)),
     KundeAnzeige: e1(emp.anzeige),
     KundeAdresseEinzeilig: e1(emp.zeilen.join(', ')),
     FirmaPLZ: e1(F.plz),
@@ -128,6 +132,9 @@ export function makroWerte(doc: BelegDokument): Record<MakroName, string> {
     BuchungsNr: e1(doc.buchung_nr ?? ''),
     UnterschriftDatum: e1(unterschriftDatum(doc)),
     Storniert: doc.storniert ? '1' : '',
+    // fester Schalter (kein Nutzerwert): Wasserzeichen ENTWURF und graues „Entwurf“ statt der Nummer
+    Entwurf: istEntwurf(doc) ? '1' : '',
+    Verwendungszweck: e1(doc.nummer || (doc.nummer === '' ? zweckOhneNummer(doc) : '')),
     // fester Dateiname (kein Nutzerwert); belegAssets liefert die Datei, sobald main.tex sie einbindet
     GiroCode: girocodeDatei(doc),
     // fester Schlüssel (kein Nutzerwert): welches Kästchen angekreuzt wird

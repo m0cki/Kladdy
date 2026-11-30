@@ -167,6 +167,9 @@ export interface AusstellenDaten {
   bausteine: unknown;
   kategorie_id: number | null;
   heute: string;
+  /** eigene Nummer statt der automatischen (null/leer = automatisch); Rust prüft sie (nie doppelt) und stellt den
+   *  Zähler weiter, wenn sie zum Muster passt und nicht darunter liegt */
+  eigene_nummer?: string | null;
 }
 
 export const belegEntwurfSpeichern = (id: number | null, daten: BelegDaten): Promise<BelegErgebnis> =>
@@ -198,7 +201,10 @@ export const belegUmwandeln = (
   daten: { heute: string; einleitung: string | null; schlusstext: string | null; faellig_am: string | null },
 ): Promise<BelegErgebnis> => invoke<BelegErgebnis>('beleg_umwandeln', { id, daten });
 
-export const belegStornieren = (id: number, heute: string): Promise<BelegErgebnis> => invoke<BelegErgebnis>('beleg_stornieren', { id, heute });
+/** Stornieren; `eigeneNummer` = im Storno-Dialog eingetragene Nummer des Stornobelegs (nur ohne Automatik, '' = ohne
+ *  Nummer), null = automatisch bzw. ohne Nummer (rechnungen.rs nummer_festlegen). */
+export const belegStornieren = (id: number, heute: string, eigeneNummer: string | null = null): Promise<BelegErgebnis> =>
+  invoke<BelegErgebnis>('beleg_stornieren', { id, heute, eigeneNummer });
 
 /** PDF eines ausgestellten Belegs ablegen (genau einmal); gibt die ID in `belege` zurück. */
 export const belegPdfAblegen = (id: number, pdf: Uint8Array): Promise<number> => invoke<number>('beleg_pdf_ablegen', { id, pdf: Array.from(pdf) });

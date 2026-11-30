@@ -1,8 +1,14 @@
 /* Beleg-Maske (§6.6): EINE Maske für Rechnung, Quittung, Angebot und Eigenbeleg – links das Formular in Karten je Art,
  * rechts die Live-Papiervorschau (skaliert auf die Spaltenbreite), darunter die klebende Aktionsleiste.
- * - Neu (/belege/neu?art=…&betrag=…&datum=…&text=…&kunde=…&name=…&zahlungsart=…&bezahlt=1&kategorie=…&buchung=…),
+ * - Neu (/belege/neu?art=…&betrag=…&datum=…&text=…&kunde=…&name=…&zahlungsart=…&bezahlt=1&kategorie=…&buchung=…
+ *   &vorlage=… – Schlüssel der Vorlage, z. B. eigen:12, aus Vorlagen › „Damit ausstellen“),
  *   Entwurf (frei änderbar, „Als Entwurf speichern“ ⌘S) oder ausgestellt (gesperrt; Status-Menü am Badge, PDF, Mail,
  *   unterschriebenes Exemplar).
+ * - Belegnummer im Entwurf (NummerFeld): standardmäßig selbst eintragen, mit „Vorschlag: RE-2026-007 übernehmen“
+ *   (schon vergebene übersprungen); mit der Einstellung „Belegnummern automatisch vergeben“ „Automatisch · RE-2026-007“
+ *   oder „Eigene Nummer“. Gemerkt in entwurf_json.eigene_nummer, live geprüft (numbering.ts eigeneNummerPruefen: schon
+ *   vorhanden und unübliche Zeichen nur als Hinweis), gesetzt beim Ausstellen in Rust (passt sie zum Muster und liegt
+ *   nicht darunter, läuft der Zähler dahinter weiter).
  * - Ausstellen = Finalisieren (bei Quittung „Finalisieren & buchen“, Eigenbeleg „Buchen“): Rust vergibt die Nummer,
  *   legt ggf. den Kunden an, friert Dokument und Bausteine ein und bucht die Zahlung – eine Transaktion; danach setzt
  *   Tectonic das PDF aus dem Schnappschuss und Rust legt es ab. Vorher Pflichtangaben-Check (§2.3) und Kundenklärung.
@@ -27,7 +33,7 @@ import { kundeOeffnen } from '../lib/kunden-schublade';
 import { betragInWorten } from '../lib/latex/zahl-in-worten';
 import { inTauri } from '../lib/menu';
 import { formatBetrag, parseBetrag } from '../lib/money';
-import { naechsteNummer, type Nummernkreis } from '../lib/numbering';
+import { OHNE_NR, eigeneNummerPruefen, istAusgestellt, naechsteFreieNummer, nummerText, type EigeneNummerPruefung, type Nummernkreis, type VorhandeneBelege } from '../lib/numbering';
 import { belegOeffnen, belegZeigen } from '../lib/queries/belege';
 import { ladeKategorienWahl } from '../lib/queries/buchungen';
 import {
@@ -39,7 +45,7 @@ import {
 } from '../lib/queries/einstellungen';
 import { ladeFirmenlogo } from '../lib/queries/firmenlogo';
 import { linkOeffnen } from '../lib/queries/kunden';
-import { ladeNummernkreise } from '../lib/queries/nummernkreise';
+import { ladeBelegnummernAuto, ladeNummernkreise, vorhandeneBelege } from '../lib/queries/nummernkreise';
 import {
   belegAusstellen,
   belegEntwurfSpeichern,
@@ -72,6 +78,7 @@ import {
   type BelegZeile,
   type FormularFehler,
   type KundeAnschrift,
+  belegName,
 } from '../lib/rechnungen';
 import type { KennwerteJahr } from '../lib/steuer-kennwerte';
 import { istBausteinTyp, type Baustein } from '../lib/vorlagen/bausteine';
@@ -86,6 +93,7 @@ import {
   type BelegDokument,
   type Belegart,
   type EigenbelegGrund,
+  verwendungszweck,
 } from '../lib/vorlagen/dokument';
 import { KLEINBETRAG_STANDARD_CENT, pflichtCheck, type Pflichtangabe } from '../lib/vorlagen/pflicht';
 import { waehlbar, wahlFinden, wahlName } from '../lib/vorlagen/eigene';
@@ -97,6 +105,7 @@ import { akzentPapier } from '../lib/settings';
 import { BlattVorschau } from '../components/belege/Blatt';
 import { StatusKnopf, statusAktionAusfuehren } from '../components/belege/BelegStatus';
 import { belegDialog } from '../components/belege/BelegDialog';
+import { NummerFeld } from '../components/belege/NummerFeld';
 import { PositionenEditor, type PositionsVorschlag } from '../components/belege/PositionenEditor';
 import { KategorieIcon, ZAHLUNGSWEG_ICON } from '../components/buchungen/Symbole';
 import { Monogramm } from '../components/kunden/Monogramm';
@@ -120,10 +129,14 @@ interface Stamm {
   vorschlaege: PositionsVorschlag[];
   geschaefte: string[];
   vorlagen: Record<Belegart, VorlagenWahl[]>;
+  /** schon vorhandene Belegnummern (mit Art und Datum) – Vorschlag bzw. Vorschau der nächsten Nummer, Hinweis „gibt es schon“ */
+  vergebene: VorhandeneBelege;
+  /** Einstellung „Belegnummern automatisch vergeben“ (Standard aus: Nummer eintragen) */
+  belegnummernAuto: boolean;
 }
 
 async function ladeStamm(): Promise<Stamm> {
-  const [[kunden, firma, ustModus, kategorien, kreise, kennwerte, einstellungen, vorschlaege, geschaefte, logo], vorlagen] = await Promise.all([
+  const [[kunden, firma, ustModus, kategorien, kreise, kennwerte, einstellungen, vorschlaege, geschaefte, logo], vorlagen, vergebene, belegnummernAuto] = await Promise.all([
     Promise.all([
       ladeKundenAnschrift(),
       ladeFirma(),
@@ -137,6 +150,9 @@ async function ladeStamm(): Promise<Stamm> {
       ladeFirmenlogo(),
     ]),
     Promise.all(BELEGARTEN.map((a) => ladeVorlagenFuerArt(a))),
+    // nur für Vorschlag und Hinweise; gesetzt wird beim Ausstellen in Rust
+    vorhandeneBelege().catch(() => new Map<string, { art: string; datum: string | null }>()),
+    ladeBelegnummernAuto(),
   ]);
   return {
     kunden,
@@ -150,6 +166,8 @@ async function ladeStamm(): Promise<Stamm> {
     vorschlaege,
     geschaefte: geschaefte.map((g) => g.name),
     vorlagen: Object.fromEntries(BELEGARTEN.map((a, i) => [a, vorlagen[i]])) as Record<Belegart, VorlagenWahl[]>,
+    vergebene,
+    belegnummernAuto,
   };
 }
 
@@ -219,14 +237,16 @@ function Maske({ belegId, params, schluessel, uebergabe }: { belegId: number | n
           },
           { heute: h, zielTage: { rechnung: stamm.einstellungen.zahlungsziel_tage, angebot: stamm.einstellungen.angebot_tage } },
         );
-        const aktiv = stamm.vorlagen[f.art].find((v) => v.aktiv);
+        // ?vorlage=<schluessel> (Vorlagen › „Damit ausstellen“): diese Vorlage, sonst die aktive der Art
+        const gewuenscht = params.get('vorlage');
+        const aktiv = (gewuenscht ? stamm.vorlagen[f.art].find((v) => v.schluessel === gewuenscht) : undefined) ?? stamm.vorlagen[f.art].find((v) => v.aktiv);
         const form = mitUebergabe({ ...f, vorlageId: aktiv?.id ?? null, vorlageDesign: aktiv?.design ?? f.vorlageDesign });
         setGeladen({ status: 'ok', stamm, beleg: null, ausgestellt: null, form: arbeit?.schluessel === schluessel ? arbeit.form : form });
         return;
       }
       const b = await ladeBeleg(belegId);
       if (!b) return setGeladen({ status: 'fehlt' });
-      if (b.beleg.nummer) {
+      if (istAusgestellt(b.beleg)) {
         const s = ausgestellterBeleg(b.beleg, b.positionen, stamm.firma, stamm.ustModus);
         const form = formularAusDokument(s.dokument, { vorlageId: b.beleg.vorlage_id, terminId: b.beleg.termin_id });
         setGeladen({ status: 'ok', stamm, beleg: b.beleg, ausgestellt: s, form });
@@ -334,17 +354,33 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
   const kreis = stamm.kreise.find((k) => k.id === art);
   let naechste: string | null = null;
   try {
-    naechste = kreis ? naechsteNummer(kreis, Math.max(jahr, kreis.jahr)).nummer : null;
+    // schon vergebene Nummern überspringt die Vergabe (nummern.rs) – die Vorschau auch
+    naechste = kreis ? naechsteFreieNummer(kreis, Math.max(jahr, kreis.jahr), stamm.vergebene).nummer : null;
   } catch {
     naechste = null;
   }
+  const auto = stamm.belegnummernAuto;
+  // ohne automatische Vergabe gibt es kein „automatisch“ (null): die Nummer wird eingetragen, leer = fehlt
+  const eigeneNummer = editierbar ? (form.eigeneNummer ?? (auto ? null : '')) : null;
+  const eigenePruefung: EigeneNummerPruefung | null = useMemo(
+    () => (eigeneNummer === null ? null : eigeneNummerPruefen(eigeneNummer, kreis ?? null, jahr, stamm.vergebene, auto)),
+    [eigeneNummer, kreis, jahr, stamm.vergebene, auto],
+  );
   const kunde = formularKunde(form, stamm.kunden);
   const pflicht: Pflichtangabe[] = useMemo(() => {
     if (!editierbar) return [];
-    const liste = pflichtCheck(doc, gedruckt, { kleinbetrag_cent: kleinbetrag, naechste_nummer: naechste });
+    const liste = pflichtCheck(doc, gedruckt, {
+      kleinbetrag_cent: kleinbetrag,
+      naechste_nummer: naechste,
+      eigene_nummer: eigeneNummer,
+      eigene_nummer_fehler: eigenePruefung?.art === 'fehler' ? eigenePruefung.text : null,
+      automatisch: auto,
+    });
     if (kunde.art === 'wahl') liste.unshift({ label: 'Kunde eindeutig', ok: false, hint: `Mehrere Kunden heißen „${kunde.name}“ – bitte wählen, wer gemeint ist` });
     return liste;
-  }, [doc, gedruckt, kleinbetrag, naechste, kunde, editierbar]);
+  }, [doc, gedruckt, kleinbetrag, naechste, eigeneNummer, eigenePruefung, kunde, editierbar, auto]);
+  /** Nummer, die der Beleg beim Ausstellen bekommt: die eingetragene, sonst (nur mit Automatik) die nächste automatische */
+  const wirdNummer = eigeneNummer?.trim() || (auto ? naechste : null);
   /** Was zum Ausstellen noch fehlt – sichtbar neben den Knöpfen (dieselbe Prüfung wie beim Ausstellen) */
   const nochOffen = useMemo(() => {
     if (ausgestellt) return [];
@@ -410,7 +446,8 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
       arbeit = null;
       setStart(formularSchluessel(form));
       ui().datenGeaendert();
-      ui().showToast({ text: beleg ? 'Entwurf gespeichert' : 'Entwurf gespeichert · die Nummer wird erst beim Ausstellen vergeben', icon: 'check' });
+      const ohneNummer = auto ? 'die Nummer wird erst beim Ausstellen vergeben' : 'die Nummer gilt erst ab dem Ausstellen';
+      ui().showToast({ text: beleg ? 'Entwurf gespeichert' : `Entwurf gespeichert · ${ohneNummer}`, icon: 'check' });
       if (!beleg) navigate(`/belege/${r.id}`, { replace: true });
     } catch (e) {
       ui().showToast({ text: `Speichern ging nicht: ${fehlerText(e)}`, icon: 'warn', sticky: true });
@@ -424,6 +461,12 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
     if (kunde.art === 'wahl') {
       ui().showToast({ text: `Mehrere Kunden heißen „${kunde.name}“ – bitte wählen, wer gemeint ist`, icon: 'warn' });
       wackeln('.bl-kwahl');
+      return;
+    }
+    if (eigenePruefung?.art === 'fehler') {
+      ui().showToast({ text: eigenePruefung.text, icon: 'warn' });
+      document.getElementById('bl-nummer-eigen')?.focus();
+      wackeln('.nr-feld');
       return;
     }
     const fehlt = pflicht.filter((p) => !p.ok).map((p) => p.label);
@@ -444,12 +487,13 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
         bausteine: gedruckt,
         kategorie_id: null,
         heute: heuteIso(),
+        eigene_nummer: eigeneNummer,
       });
       arbeit = null;
       setStart(formularSchluessel(form));
       ui().datenGeaendert();
       const was = art === 'eigenbeleg' ? 'Ausgabe' : 'Einnahme';
-      const teile = [`${r.nummer} ausgestellt`];
+      const teile = [`${belegName({ art, nummer: r.nummer })} ausgestellt`];
       if (r.buchung_nummer) teile.push(`${was} ${r.buchung_nummer} ${d.zusatz.buchung_id != null ? 'verknüpft' : 'gebucht'}`);
       if (r.kunde_neu && r.kunde_nummer) teile.push(`Kunde ${r.kunde_nummer} angelegt`);
       ui().showToast({ text: teile.join(' · '), icon: 'check', actions: [{ label: 'PDF öffnen', run: () => void pdfOeffnenFuer(r.id) }] });
@@ -534,7 +578,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
       try {
         await belegScanAnhaengen(beleg.id, pfad);
         useUi.getState().datenGeaendert();
-        useUi.getState().showToast({ text: `Unterschriebenes Exemplar an ${beleg.nummer ?? 'den Beleg'} angehängt (im Protokoll)`, icon: 'check' });
+        useUi.getState().showToast({ text: `Unterschriebenes Exemplar an ${beleg.nummer || 'den Beleg'} angehängt (im Protokoll)`, icon: 'check' });
       } catch (e) {
         useUi.getState().showToast({ text: `Anhängen ging nicht: ${fehlerText(e)}`, icon: 'warn', sticky: true });
       }
@@ -560,7 +604,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
 
   /* ---------- Kopf ---------- */
   const Icon = beleg ? ART_SYMBOL[beleg.art] : ART_SYMBOL[art];
-  const titel = beleg?.nummer ?? (beleg ? ARTEN[art].label : NEU_TITEL[art]);
+  const titel = beleg ? belegName(beleg, ARTEN[art].label) : NEU_TITEL[art];
   const untertitel = (() => {
     const t: string[] = [];
     const name = doc.kunde?.name || (art === 'quittung' && !editierbar ? 'Barverkauf' : '');
@@ -572,7 +616,22 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
     return t.filter(Boolean).join(' · ');
   })();
 
-  const m: MaskeKontext = { form, set, setForm, stamm, doc, editierbar, kunde, fehler, summe, kleinbetrag, zeitraum, setZeitraum, beleg };
+  const m: MaskeKontext = {
+    form,
+    set,
+    setForm,
+    stamm,
+    doc,
+    editierbar,
+    kunde,
+    fehler,
+    summe,
+    kleinbetrag,
+    zeitraum,
+    setZeitraum,
+    beleg,
+    nummer: { naechste, pruefung: eigenePruefung, automatisch: auto },
+  };
   const karten: Record<Belegart, ReactNode> = {
     rechnung: (
       <>
@@ -634,10 +693,10 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
               // eine ausgestellte Quittung ist immer bezahlt – kein eigenes Badge
               <StatusKnopf z={zeile} heute={h} hier onAktion={(a) => statusAktionAusfuehren(a, zeile, navigate)} />
             ) : null}
-            {editierbar && naechste ? (
-              <span className="bl-willnr" title="Vergeben wird die Nummer erst beim Ausstellen">
+            {editierbar && wirdNummer ? (
+              <span className="bl-willnr" title={eigeneNummer?.trim() ? 'Eingetragene Nummer – gesetzt wird sie erst beim Ausstellen' : 'Vergeben wird die Nummer erst beim Ausstellen'}>
                 <Lock />
-                wird <b className="mono">{naechste}</b>
+                wird <b className="mono">{wirdNummer}</b>
               </span>
             ) : null}
           </h1>
@@ -763,7 +822,9 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
                   <button
                     type="button"
                     className="btn-primary sm"
-                    title={naechste ? `Nummer ${naechste} vergeben und festschreiben` : 'Nummer vergeben und festschreiben'}
+                    title={
+                      wirdNummer ? `Mit Nummer ${wirdNummer} festschreiben` : auto ? 'Nummer vergeben und festschreiben' : 'Ohne Belegnummer festschreiben (oder oben eintragen)'
+                    }
                     disabled={laeuft}
                     onClick={() => void ausstellen()}
                   >
@@ -815,7 +876,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
                 </Link>
               ) : null}
             </div>
-            <BlattGross kompakt={editierbar} doc={doc} bausteine={gedruckt} titel={`${beleg?.nummer ?? 'Entwurf'} in Lesegröße`} />
+            <BlattGross kompakt={editierbar} doc={doc} bausteine={gedruckt} titel={`${beleg ? belegName(beleg) : 'Entwurf'} in Lesegröße`} />
             {editierbar ? (
               <button type="button" className="btn ghost" title="Nur das Blatt drucken – in der Vorschau „Drucken“ oder „Als PDF sichern“ (⌘P)" onClick={() => void drucken()}>
                 <Printer />
@@ -862,6 +923,23 @@ interface MaskeKontext {
   zeitraum: boolean;
   setZeitraum: (z: boolean) => void;
   beleg: BelegVoll | null;
+  /** nächste Nummer (Vorschau bzw. Vorschlag), Rückmeldung zur eingetragenen Nummer, Einstellung (NummerFeld) */
+  nummer: { naechste: string | null; pruefung: EigeneNummerPruefung | null; automatisch: boolean };
+}
+
+/** Belegnummer vor dem Ausstellen: eintragen (Standard) bzw. automatisch oder eigene (nur im Entwurf). */
+function NummerZeile({ m }: { m: MaskeKontext }) {
+  if (!m.editierbar) return null;
+  return (
+    <NummerFeld
+      id="bl-nummer"
+      wert={m.form.eigeneNummer}
+      onChange={(v) => m.set('eigeneNummer', v)}
+      naechste={m.nummer.naechste}
+      pruefung={m.nummer.pruefung}
+      automatisch={m.nummer.automatisch}
+    />
+  );
 }
 
 function Karte({ k, titel, icon: Icon, i, rechts, children }: { k: string; titel: ReactNode; icon: LucideIcon; i: number; rechts?: ReactNode; children: ReactNode }) {
@@ -1103,6 +1181,7 @@ function DatenKarte({ m, i }: { m: MaskeKontext; i: number }) {
           </label>
           <input id="bl-betreff" className="input" value={form.betreff} placeholder="z. B. Gartenpflege Oktober" onChange={(e) => set('betreff', e.target.value)} />
         </div>
+        <NummerZeile m={m} />
       </div>
     </Karte>
   );
@@ -1174,7 +1253,7 @@ function ZahlungsartWahl({ m, id }: { m: MaskeKontext; id: string }) {
 }
 
 function ZahlungKarte({ m, i, bausteine }: { m: MaskeKontext; i: number; bausteine: readonly Baustein[] }) {
-  const { form, set, setForm, editierbar, stamm, doc, beleg } = m;
+  const { form, set, setForm, editierbar, stamm, doc } = m;
   const F = stamm.firma;
   if (form.bezahltAm) {
     return (
@@ -1237,7 +1316,7 @@ function ZahlungKarte({ m, i, bausteine }: { m: MaskeKontext; i: number; baustei
           <div className="bl-note ok">
             <QrCode />
             <span>
-              GiroCode bereit – Verwendungszweck <b className="mono">{doc.nummer ?? beleg?.nummer ?? 'Rechnungsnummer'}</b>, Betrag {formatBetrag(m.summe)}.
+              GiroCode bereit – Verwendungszweck <b className="mono">{verwendungszweck(doc) || 'Rechnungsnummer'}</b>, Betrag {formatBetrag(m.summe)}.
             </span>
           </div>
         ) : gcFehler ? (
@@ -1448,6 +1527,7 @@ function QuittungAngabenKarte({ m, i }: { m: MaskeKontext; i: number }) {
             <span className="field-label">Zahlungsweg</span>
             <ZahlungsartWahl m={m} id="bl-za-q" />
           </div>
+          <NummerZeile m={m} />
         </div>
         {editierbar && form.zahlungsart === 'bar' ? (
           <p className="hint">
@@ -1518,6 +1598,7 @@ function EigenZahlungKarte({ m, i }: { m: MaskeKontext; i: number }) {
               ))}
             </div>
           </div>
+          <NummerZeile m={m} />
         </div>
         {form.buchungId != null && editierbar ? (
           <div className="bl-note ok">
@@ -1599,15 +1680,15 @@ function SperrHinweis({ beleg }: { beleg: BelegVoll }) {
     <div className="bl-lock reveal" style={reveal(1)}>
       <Lock />
       <div>
-        <b>{beleg.art === 'storno' ? `Stornobeleg zu ${beleg.storno_von_nummer ?? '—'}` : storniert ? 'Storniert' : 'Ausgestellt und festgeschrieben (GoBD)'}</b>
+        <b>{beleg.art === 'storno' ? `Stornobeleg zu ${beleg.storno_von_nummer === '' ? 'einem Beleg ohne Nr.' : (beleg.storno_von_nummer ?? '—')}` : storniert ? 'Storniert' : 'Ausgestellt und festgeschrieben (GoBD)'}</b>
         <span>
           {beleg.art === 'storno'
             ? 'Hebt das Original auf. Endgültig und unverändert archiviert.'
             : storniert
-              ? `Storniert${beleg.storno_nummer ? ` durch ${beleg.storno_nummer}` : ''} – bleibt unverändert archiviert.`
+              ? `Storniert${beleg.storno_nummer != null ? ` durch ${beleg.storno_nummer || `Stornobeleg ${OHNE_NR}`}` : ''} – bleibt unverändert archiviert.`
               : 'Ändern geht nur über „Stornieren …“ und neu ausstellen.'}
         </span>
-        {beleg.angebot_nummer ? <span>Aus Angebot {beleg.angebot_nummer}.</span> : null}
+        {beleg.angebot_nummer != null ? <span>Aus Angebot {nummerText(beleg.angebot_nummer)}.</span> : null}
       </div>
       {beleg.art === 'storno' && beleg.storno_von_id != null ? (
         <Link className="link" to={`/belege/${beleg.storno_von_id}`}>
@@ -1626,7 +1707,7 @@ function ScanKarte({ beleg, onDatei }: { beleg: BelegVoll; onDatei: (pfad: strin
   const waehlen = async () => {
     if (!inTauri()) return;
     const r: string | string[] | null = await dateiDialog({
-      title: `Unterschriebenes Exemplar zu ${beleg.nummer ?? 'diesem Beleg'}`,
+      title: `Unterschriebenes Exemplar zu ${beleg.nummer || 'diesem Beleg'}`,
       multiple: false,
       directory: false,
       filters: [{ name: 'PDF oder Bild', extensions: ['pdf', 'png', 'jpg', 'jpeg', 'heic', 'heif', 'webp', 'tif', 'tiff'] }],

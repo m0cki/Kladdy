@@ -82,6 +82,10 @@
 .bl-table tr.is-ueber td:first-child { box-shadow: inset 3px 0 0 var(--neg); }
 .bl-tfoot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 18px; border-top: 1px solid var(--border); font-size: .8rem; color: var(--text-2); }
 .bl-clip { display: inline-flex; vertical-align: -3px; margin-left: 6px; color: var(--accent-text); }
+/* Belegdateien (Art „Scan“): Nummer wie die Belegnummern, aber kein Link (Klick auf die Zeile öffnet die Buchung) */
+.bl-nr .bl-scannr { font-family: var(--font); font-weight: 650; font-size: .86rem; color: var(--text); letter-spacing: 0; }
+.bl-nr .bl-scannr.leer { font-weight: 500; color: var(--muted); }
+.bl-betreff .bl-datei { display: block; margin-top: 1px; font-size: .74rem; color: var(--muted); overflow-wrap: anywhere; }
 .bl-clip .ic { width: 14px; height: 14px; }
 .bl-erfassen-hint { display: flex; align-items: center; gap: 6px; }
 .bl-erfassen-hint .ic { width: 14px; height: 14px; }

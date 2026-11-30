@@ -2,11 +2,14 @@
  * Zeitraum Monat · Jahr · Gesamt nach Belegdatum, Suche, Sortierung), Status-Menü je Art, Formular der Beleg-Maske
  * ⇄ Belegdokument (Vorschau, Pflichtangaben) ⇄ Eingabe für die Rust-Commands (src-tauri/src/rechnungen.rs).
  * Geld nur in Cent. Kunden per ID („Name · K-0012“, Nachfrage bei gleichem Namen wie in der Erfassen-Schublade).
- * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js. Tests: rechnungen.test.ts */
+ * Die Liste zeigt dazu abgelegte Belegdateien als Art „Scan“ (lib/scans.ts, ListenZeile = BelegZeile | ScanZeile).
+ * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js. Tests: rechnungen.test.ts, scans.test.ts */
 import { kundeAufloesen, kundenLabel, type KundeKurz, type Zahlungsart } from './buchungen';
 import type { Firma } from './firma';
 import { formatBetrag, parseBetrag } from './money';
 import type { UstModus } from './queries/einstellungen';
+import type { ScanZeile } from './scans';
+import { istAusgestellt, nummerText, ohneNummer } from './numbering';
 import { normalize } from './suche';
 import {
   EIGENBELEG_GRUENDE,
@@ -34,7 +37,7 @@ export type BelegStatus = 'entwurf' | 'offen' | 'bezahlt' | 'storniert' | 'angen
 export interface BelegZeile {
   id: number;
   art: ListenArt;
-  /** null = Entwurf */
+  /** null = Entwurf, '' = ohne Nummer ausgestellt (istAusgestellt, nummerText in numbering.ts) */
   nummer: string | null;
   status: BelegStatus;
   kunde_id: number | null;
@@ -60,6 +63,11 @@ export interface BelegZeile {
   buchung_nummer?: string | null;
 }
 
+/** Zeile der Belegliste: Beleg aus `rechnungen` oder Belegdatei aus `belege` (art 'scan', lib/scans.ts). */
+export type ListenZeile = BelegZeile | ScanZeile;
+
+export const istScan = (z: ListenZeile): z is ScanZeile => z.art === 'scan';
+
 export const ART_NAME: Readonly<Record<ListenArt, string>> = {
   rechnung: 'Rechnung',
   quittung: 'Quittung',
@@ -67,6 +75,10 @@ export const ART_NAME: Readonly<Record<ListenArt, string>> = {
   eigenbeleg: 'Eigenbeleg',
   storno: 'Storno',
 };
+
+/** Beleg in Titeln und Meldungen: seine Nummer; ohne Nummer ausgestellt „Rechnung ohne Nr.“; Entwurf (null) ⇒ `entwurf`. */
+export const belegName = (z: { art: ListenArt; nummer: string | null | undefined }, entwurf = 'Entwurf'): string =>
+  z.nummer ? z.nummer : ohneNummer(z.nummer) ? `${ART_NAME[z.art]} ${nummerText(z.nummer)}` : entwurf;
 
 /** Für einen Termin vorbereiteter Beleg: Entwurf mit Termin (Nummer erst beim Ausstellen, §6.5). */
 export const istVorbereitet = (z: Pick<BelegZeile, 'status' | 'termin_id'>): boolean => z.status === 'entwurf' && z.termin_id != null;
@@ -116,16 +128,22 @@ export const STATUS_BADGE: Readonly<Record<StatusSchluessel, { klasse: string; t
 };
 
 /** Zahl der überfälligen Rechnungen (Seitenleiste, roter Zähler). */
-export const anzahlUeberfaellig = (zeilen: readonly BelegZeile[], heute: string): number =>
-  zeilen.filter((z) => statusSchluessel(z, heute) === 'ueberfaellig').length;
+export const anzahlUeberfaellig = (zeilen: readonly ListenZeile[], heute: string): number => zeilen.filter((z) => istUeberfaellig(z, heute)).length;
+
+/** Überfällige Rechnung? (Scans nie) */
+export const istUeberfaellig = (z: ListenZeile, heute: string): boolean => !istScan(z) && statusSchluessel(z, heute) === 'ueberfaellig';
 
 /* ================= Filter, Zeitraum, Suche, Sortierung ================= */
 
 export type Reiter = 'alle' | 'offen' | 'bezahlt' | 'angebote' | 'entwuerfe';
 export const REITER: readonly { value: Reiter; label: string; titel: string }[] = [
-  { value: 'alle', label: 'Alle', titel: 'Alle ausgestellten Belege (mit Nummer) im gewählten Zeitraum – Offen, Bezahlt und Angebote sind Teile davon' },
+  {
+    value: 'alle',
+    label: 'Alle',
+    titel: 'Alle ausgestellten Belege (mit Nummer) und abgelegten Belegdateien im gewählten Zeitraum – Offen, Bezahlt und Angebote sind Teile davon',
+  },
   { value: 'offen', label: 'Offen', titel: 'Offene Rechnungen im gewählten Zeitraum' },
-  { value: 'bezahlt', label: 'Bezahlt', titel: 'Bezahlte Rechnungen, Quittungen und gebuchte Eigenbelege im gewählten Zeitraum' },
+  { value: 'bezahlt', label: 'Bezahlt', titel: 'Bezahlte Rechnungen, Quittungen, gebuchte Eigenbelege und Belegdateien gebuchter Zahlungen im gewählten Zeitraum' },
   { value: 'angebote', label: 'Angebote', titel: 'Angebote im gewählten Zeitraum (noch keine Einnahme)' },
   { value: 'entwuerfe', label: 'Entwürfe', titel: 'Entwürfe und für Termine vorbereitete Belege (noch ohne Nummer) im gewählten Zeitraum' },
 ];
@@ -138,13 +156,15 @@ export function reiterAusAdresse(r: string | null): Reiter | null {
 
 /** Belegregister: Alle = ausgestellte Belege (mit Nummer); Offen = offene Rechnungen; Bezahlt = bezahlte Rechnungen,
  * Quittungen und gebuchte Eigenbelege; Angebote = ausgestellte Angebote – zusammen „Alle“ (bis auf Stornos).
- * Entwürfe (noch ohne Nummer, auch für Termine vorbereitete) gehören nicht ins Register und stehen getrennt. */
-export function passtReiter(z: BelegZeile, r: Reiter): boolean {
-  if (r === 'offen') return z.art === 'rechnung' && z.status === 'offen' && !!z.nummer;
+ * Entwürfe (noch ohne Nummer, auch für Termine vorbereitete) gehören nicht ins Register und stehen getrennt.
+ * Scans (Belegdateien): immer unter „Alle“, mit gebuchter (nicht stornierter) Buchung auch unter „Bezahlt“, nie „Offen“. */
+export function passtReiter(z: ListenZeile, r: Reiter): boolean {
+  if (istScan(z)) return r === 'alle' || (r === 'bezahlt' && z.status === 'gebucht');
+  if (r === 'offen') return z.art === 'rechnung' && z.status === 'offen' && istAusgestellt(z);
   if (r === 'bezahlt') return z.status === 'bezahlt' && z.art !== 'angebot' && z.art !== 'storno';
-  if (r === 'angebote') return z.art === 'angebot' && !!z.nummer;
-  if (r === 'entwuerfe') return !z.nummer;
-  return !!z.nummer;
+  if (r === 'angebote') return z.art === 'angebot' && istAusgestellt(z);
+  if (r === 'entwuerfe') return !istAusgestellt(z);
+  return istAusgestellt(z);
 }
 
 
@@ -167,9 +187,14 @@ const betragSuchtext = (cent: number): string => {
   return `${de} ${de.replace(/\./g, '')} ${de.replace(/\./g, '').replace(',', '.')}`;
 };
 
-/** Suchtext einer Zeile: Nummer (oder „Entwurf“), Kunde, Betreff, Betrag, Art. */
-export const heuhaufen = (z: BelegZeile): string =>
-  normalize([z.nummer ?? 'Entwurf', z.kunde_name ?? '', z.betreff ?? '', betragSuchtext(z.summe_cent), ART_NAME[z.art]].join(' '));
+/** Suchtext einer Zeile: Nummer (oder „Entwurf“ bzw. „ohne Nr.“), Kunde, Betreff, Betrag, Art; bei Scans Beleg- und Buchungsnummer,
+ *  Kunde bzw. Geschäft, Beschreibung, Dateiname, Betrag. */
+export const heuhaufen = (z: ListenZeile): string =>
+  istScan(z)
+    ? normalize(
+        [z.nummer ?? '', z.buchung_nummer ?? '', z.kunde_name ?? '', z.betreff, z.dateiname, z.buchung_id != null ? betragSuchtext(Math.abs(z.summe_cent)) : '', 'Scan'].join(' '),
+      )
+    : normalize([nummerText(z.nummer, 'Entwurf'), z.kunde_name ?? '', z.betreff ?? '', betragSuchtext(z.summe_cent), ART_NAME[z.art]].join(' '));
 
 export type SortFeld = 'nr' | 'kunde' | 'datum' | 'faellig' | 'betrag';
 export interface Sortierung {
@@ -181,25 +206,36 @@ export interface Sortierung {
 /** Start-Richtung je Spalte (Kunde und Fälligkeit aufsteigend, sonst neueste/größte zuerst). */
 export const SORT_START: Readonly<Record<SortFeld, 1 | -1>> = { nr: -1, kunde: 1, datum: -1, faellig: 1, betrag: -1 };
 
-/** Sortierwert „Fällig / Zahlung“: bei vorbereiteten Belegen der Termin. */
-export const faelligSchluessel = (z: BelegZeile): string =>
-  (istVorbereitet(z) && z.termin_datum ? `${z.termin_datum} ${z.termin_von ?? ''}` : (z.faellig_am ?? z.datum)) ?? '';
+/** Sortierwert „Fällig / Zahlung“: bei vorbereiteten Belegen der Termin, bei Scans das Zahlungsdatum. */
+export const faelligSchluessel = (z: ListenZeile): string =>
+  istScan(z)
+    ? (z.zahlungsdatum ?? z.datum ?? '')
+    : ((istVorbereitet(z) && z.termin_datum ? `${z.termin_datum} ${z.termin_von ?? ''}` : (z.faellig_am ?? z.datum)) ?? '');
+
+/** Im Belegregister (ausgestellt mit Nummer bzw. abgelegte Datei) – Entwürfe sortieren dahinter. */
+const imRegister = (z: ListenZeile): boolean => istScan(z) || istAusgestellt(z);
 
 const text = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-/** Belegregister: ausgestellte Belege nach Nummer bzw. Datum, Entwürfe (ohne Nummer) dahinter; andere Spalten nach ihrem Wert. */
-export function vergleiche(a: BelegZeile, b: BelegZeile, s: Sortierung): number {
+/** Belegregister: ausgestellte Belege nach Nummer bzw. Datum, ohne Nummer ausgestellte (nummer '') ans Ende des Registers
+ *  (nach Datum), Entwürfe dahinter; andere Spalten nach ihrem Wert. */
+export function vergleiche(a: ListenZeile, b: ListenZeile, s: Sortierung): number {
   const r = s.richtung;
   if (s.feld === 'betrag') return r * (a.summe_cent - b.summe_cent) || b.id - a.id;
-  if (s.feld === 'kunde') return r * (a.kunde_name ?? '').localeCompare(b.kunde_name ?? '', 'de') || b.id - a.id;
+  if (s.feld === 'kunde') {
+    // ohne Kunde (Scans ohne Buchung, Barverkauf) immer hinten
+    if (!a.kunde_name !== !b.kunde_name) return a.kunde_name ? -1 : 1;
+    return r * (a.kunde_name ?? '').localeCompare(b.kunde_name ?? '', 'de') || b.id - a.id;
+  }
   if (s.feld === 'faellig') return r * text(faelligSchluessel(a), faelligSchluessel(b)) || text(a.nummer ?? '', b.nummer ?? '');
-  if (!a.nummer !== !b.nummer) return a.nummer ? -1 : 1;
+  if (imRegister(a) !== imRegister(b)) return imRegister(a) ? -1 : 1;
+  if (s.feld === 'nr' && ohneNummer(a.nummer) !== ohneNummer(b.nummer)) return ohneNummer(a.nummer) ? 1 : -1;
   if (s.feld === 'datum' || (a.datum !== b.datum && a.art !== b.art)) return r * text(a.datum ?? '', b.datum ?? '') || r * (a.id - b.id);
-  return r * text(a.nummer ?? a.datum ?? '', b.nummer ?? b.datum ?? '') || r * (a.id - b.id);
+  return r * text(a.nummer || a.datum || '', b.nummer || b.datum || '') || r * (a.id - b.id);
 }
 
 export interface ListenErgebnis {
-  zeilen: BelegZeile[];
+  zeilen: ListenZeile[];
   /** Zähler an den Reitern: alle im selben Zeitraum (Ausgestellt = Offen + Bezahlt + Angebote/Stornos) */
   reiter: Record<Reiter, number>;
   ueberfaellig: number;
@@ -210,11 +246,11 @@ export interface ListenErgebnis {
 }
 
 export function filtere(
-  alle: readonly BelegZeile[],
+  alle: readonly ListenZeile[],
   o: { reiter: Reiter; q: string; zeitraum: Pick<Zeitraum, 'von' | 'bis'> | null; sortierung: Sortierung; heute: string },
 ): ListenErgebnis {
   const woerter = normalize(o.q.trim()).split(/\s+/).filter(Boolean);
-  const imZeitraum = (z: BelegZeile) => !o.zeitraum || (!!z.datum && z.datum >= o.zeitraum.von && z.datum <= o.zeitraum.bis);
+  const imZeitraum = (z: ListenZeile) => !o.zeitraum || (!!z.datum && z.datum >= o.zeitraum.von && z.datum <= o.zeitraum.bis);
   const imZr = alle.filter(imZeitraum);
   const reiter: Record<Reiter, number> = {
     alle: imZr.filter((z) => passtReiter(z, 'alle')).length,
@@ -237,7 +273,7 @@ export function filtere(
     .sort((a, b) => vergleiche(a, b, o.sortierung));
   // Überfälliges zuerst, damit der Hinweis „überfällig“ zu einer sichtbaren Zeile führt (nur bei der Standard-Sortierung)
   if (!suche && (o.sortierung.feld === 'nr' || (o.sortierung.feld === 'datum' && o.sortierung.richtung < 0)) && (o.reiter === 'alle' || o.reiter === 'offen')) {
-    const ueber = (z: BelegZeile) => statusSchluessel(z, o.heute) === 'ueberfaellig';
+    const ueber = (z: ListenZeile) => istUeberfaellig(z, o.heute);
     zeilen.sort((a, b) => Number(ueber(b)) - Number(ueber(a)));
   }
   return { zeilen, reiter, ueberfaellig: anzahlUeberfaellig(alle, o.heute), ohneZeitraum, offenFrueher };
@@ -419,6 +455,9 @@ export interface BelegFormular {
   terminId: number | null;
   /** schon erfasste Zahlung, die beim Ausstellen verknüpft wird */
   buchungId: number | null;
+  /** Eigene Nummer statt der automatischen (wie eingegeben; null = automatisch). Im Entwurf als
+   *  entwurf_json.eigene_nummer, nie in rechnungen.nummer: vergeben und geprüft wird erst beim Ausstellen (nummern.rs). */
+  eigeneNummer: string | null;
 }
 
 export const EINHEITEN = ['Stk.', 'Std.', 'pausch.', 'm', 'm²', 'lfm', 'km', 'Tag', 'Satz'] as const;
@@ -539,9 +578,12 @@ export function formularZuDokument(f: BelegFormular, ctx: DokumentKontext): Bele
   const art = f.art;
   const rechnungsartig = art === 'rechnung' || art === 'angebot';
   const quittiert = art === 'rechnung' && f.bezahltAm && f.bezahltAm <= f.datum ? { am: f.bezahltAm, zahlungsweg: f.zahlungsart } : null;
+  const eigene = f.eigeneNummer?.trim();
   return {
     art,
     nummer: null,
+    // eigene Nummer nur als Vorschau – vergeben wird sie erst beim Ausstellen
+    ...(eigene ? { nummer_vorschau: eigene } : {}),
     storniert: false,
     datum: f.datum,
     leistung_von: art === 'angebot' ? null : f.leistungVon || f.datum || null,
@@ -619,6 +661,8 @@ export function formularZuDaten(f: BelegFormular, kunden: readonly KundeAnschrif
   if (f.art === 'quittung' && f.mehrere) zusatz.mehrere = true;
   // Design der Vorlage merken; 'klassisch' ist der Standard und bleibt weg (alte Entwürfe haben keinen Schlüssel)
   if (f.vorlageDesign !== STANDARD_DESIGN) zusatz.vorlage_design = f.vorlageDesign;
+  // Wunsch „Eigene Nummer“ (auch noch leer, damit der Schalter bleibt); die Nummer selbst gibt es erst beim Ausstellen
+  if (f.eigeneNummer !== null) zusatz.eigene_nummer = f.eigeneNummer.slice(0, 100);
   // Kategorie nur beim Eigenbeleg (Ausgabe); die Einnahme-Kategorie setzt Rust beim Ausstellen
   const katEigen = f.art === 'eigenbeleg' ? (f.positionen[0]?.kategorieId ?? null) : null;
   const positionen = positionenAus(f).map((p) => ({
@@ -706,6 +750,7 @@ export function neuesFormular(v: NeuVorgabe, o: { heute: string; zielTage: Parti
     vorlageDesign: STANDARD_DESIGN,
     terminId: v.terminId ?? null,
     buchungId: v.buchungId ?? null,
+    eigeneNummer: null,
   };
 }
 
@@ -786,6 +831,7 @@ export function formularAusEntwurf(z: EntwurfZeile, positionen: readonly Positio
     vorlageDesign: designSchluessel(art, zusatz.vorlage_design),
     terminId: z.termin_id,
     buchungId: typeof zusatz.buchung_id === 'number' ? zusatz.buchung_id : null,
+    eigeneNummer: typeof zusatz.eigene_nummer === 'string' ? zusatz.eigene_nummer : null,
   };
 }
 
@@ -885,5 +931,6 @@ export function formularAusDokument(
     vorlageDesign: designSchluessel(d.art, extra.vorlageDesign),
     terminId: extra.terminId,
     buchungId: null,
+    eigeneNummer: null,
   };
 }

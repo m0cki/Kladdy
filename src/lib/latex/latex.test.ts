@@ -95,6 +95,19 @@ describe('daten.tex', () => {
     expect(makro(datenTex({ ...quittung(), storniert: true, nummer: 'QU-2026-0001' }), 'Storniert')).toBe('1');
   });
 
+  it('ohne Nummer ausgestellt: kein Entwurf, Verwendungszweck aus Kunde und Datum', () => {
+    expect(makroWerte(rechnung()).Entwurf).toBe('1');
+    expect(makroWerte({ ...rechnung(), nummer: 'RE-2026-014' }).Entwurf).toBe('');
+    const ohne = makroWerte({ ...rechnung(), nummer: '' });
+    expect(ohne.Entwurf).toBe('');
+    expect(ohne.Nummer).toBe('');
+    expect(ohne.Verwendungszweck).toContain('18.10.2026');
+    expect(makroWerte({ ...rechnung(), nummer: 'RE-2026-014' }).Verwendungszweck).toBe('RE-2026-014');
+    // Wasserzeichen nur mit \Entwurf
+    const t = mainTex('rechnung', standardVorlage('rechnung'), '#6366f1').tex;
+    expect(t).toContain(String.raw`\ifdefempty{\Entwurf}{}{\KWasserzeichen{ENTWURF}`);
+  });
+
   it('§ 19-Hinweis nur für Kleinunternehmer, Zahlungshinweis nur bei offener Rechnung', () => {
     expect(makroWerte(rechnung()).Steuerhinweis).toContain('§ 19 UStG');
     expect(makroWerte({ ...rechnung(), ust_modus: 'regel' }).Steuerhinweis).toBe('');
@@ -656,13 +669,15 @@ describe('Belegdaten individuell (Beschriftung, Reihenfolge, Datumsformat)', () 
   const rumpf = (t: string) => t.slice(t.indexOf(String.raw`\begin{document}`));
   const meta = (b: Partial<Baustein> = {}, art: Belegart = 'rechnung', blanko = false) =>
     rumpf(mainTex(art, [{ typ: 'anschrift_meta', ...b }], '#6366f1', { blanko }).tex);
-  const NR = String.raw`{\ifdefempty{\Nummer}{\textcolor{leer}{\itshape Entwurf}}{\textbf{\Nummer}}}`;
+  // ohne Nummer ausgestellt (\Nummer leer, \Entwurf leer): die Zeile fällt weg; im Entwurf graues „Entwurf“
+  const NR = (label: string) =>
+    String.raw`\ifdefempty{\Nummer}{\ifdefempty{\Entwurf}{}{\KMeta{${label}}{\textcolor{leer}{\itshape Entwurf}}}}{\KMeta{${label}}{\textbf{\Nummer}}}`;
 
   it('ohne neue Felder: Ausgabe wie bisher', () => {
     const t = meta();
     expect(t).toContain(
       [
-        String.raw`\KMeta{Rechnungs-Nr.}` + NR,
+        NR('Rechnungs-Nr.'),
         String.raw`\KMeta{Datum}{\Datum}`,
         String.raw`\ifdefempty{\Leistungsdatum}{}{\KMeta{\LeistungsdatumLabel}{\Leistungsdatum}}`,
         String.raw`\ifdefempty{\Kundennummer}{}{\KMeta{Kunden-Nr.}{\Kundennummer}}`,
@@ -678,7 +693,7 @@ describe('Belegdaten individuell (Beschriftung, Reihenfolge, Datumsformat)', () 
       [
         String.raw`\ifdefempty{\Faellig}{}{\KMeta{Fällig am}{\FaelligLang}}`,
         String.raw`\KMeta{Datum}{\DatumLang}`,
-        String.raw`\KMeta{Rechnung \& Nr. \textbf{100\%}}` + NR,
+        NR(String.raw`Rechnung \& Nr. \textbf{100\%}`),
         String.raw`\ifdefempty{\Leistungsdatum}{}{\KMeta{Erbracht am}{\LeistungsdatumLang}}`,
       ].join('\n'),
     );

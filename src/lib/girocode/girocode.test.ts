@@ -131,6 +131,17 @@ describe('GiroCode für einen Beleg', () => {
     expect(mitNr.ok && mitNr.payload.endsWith('\nRE-2026-014')).toBe(true);
   });
 
+  it('ohne Nummer ausgestellt: Kunde und Belegdatum statt Nummer, in den EPC-Grenzen', () => {
+    const r = epcFuer({ ...rechnung(), nummer: '' });
+    const zweck = r.ok ? r.payload.split('\n')[10] : '';
+    expect(zweck).toBe(`${rechnung().kunde?.name} 18.10.2026`);
+    const lang = epcFuer({ ...rechnung(), nummer: '', kunde: { ...rechnung().kunde!, name: 'X'.repeat(300) } });
+    expect(lang.ok).toBe(true);
+    const z = lang.ok ? lang.payload.split('\n')[10] : '';
+    expect(z.length).toBeLessThanOrEqual(140);
+    expect(z.endsWith(' 18.10.2026')).toBe(true);
+  });
+
   it('ohne Firmennamen der Inhaber', () => {
     const r = epcFuer({ ...rechnung(), firma: { ...BEISPIEL_FIRMA, name: '' } });
     expect(r.ok && r.payload.split('\n')[5]).toBe(BEISPIEL_FIRMA.inhaber);

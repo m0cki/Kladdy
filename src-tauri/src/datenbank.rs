@@ -120,6 +120,11 @@ pub const MIGRATIONEN: &[MigrationsDatei] = &[
         beschreibung: "belege_entknuepfen",
         sql: include_str!("../migrations/0012_belege_entknuepfen.sql"),
     },
+    MigrationsDatei {
+        version: 13,
+        beschreibung: "belegnummern_frei",
+        sql: include_str!("../migrations/0013_belegnummern_frei.sql"),
+    },
 ];
 
 /// Verbindungs-URL zu einer Datei im App-Verzeichnis, wie sie das Plugin und `Database.load` erwarten.
@@ -502,6 +507,18 @@ pub(crate) mod testhilfe {
             .await
             .unwrap();
         migrator.run_direct(&mut c).await.unwrap();
+        c
+    }
+
+    /// Wie `test_db`, aber mit „Belegnummern automatisch vergeben“ (Einstellungen › Nummernkreise) – für Tests, die
+    /// Belege ohne eigene Nummer ausstellen. Standard ist aus: dann muss jede Belegnummer eingetragen werden.
+    pub async fn test_db_auto() -> SqliteConnection {
+        let mut c = test_db().await;
+        sqlx::query("INSERT INTO einstellungen (schluessel, wert) VALUES (?, 'true')")
+            .bind(crate::nummern::EINSTELLUNG_AUTO)
+            .execute(&mut c)
+            .await
+            .unwrap();
         c
     }
 
@@ -1563,6 +1580,10 @@ mod tests {
             12,
             "1502a36314af754f565e86deaf2f566bdbb031af09639114a2f2b11f22cc02b5",
         ),
+        (
+            13,
+            "8c5486846d83b02bae0a50058587352795099fe80b0b2d18661047d9bdca26d8",
+        ),
     ];
 
     #[test]
@@ -1879,6 +1900,420 @@ mod tests {
             });
             let _ = std::fs::remove_dir_all(&ordner);
         }
+    }
+
+    /// Weitere Belege auf Stand 12 für die Prüfung von 0013, so geschrieben wie von der App (erst Positionen, dann
+    /// die Nummer): Rechnung mit PDF und Scan samt Stornobeleg, Angebot ⇒ Rechnungsentwurf, Quittung mit Einnahme und
+    /// Storno samt Gegenbuchung, Eigenbeleg mit Ausgabe, vorbereiteter Entwurf zu einem Termin, Protokoll.
+    async fn belege_fuer_0013(c: &mut SqliteConnection) {
+        for s in [
+            "INSERT INTO rechnungen (id, art, status, kunde_id, datum, faellig_am, betreff, summe_cent, erstellt_am, geaendert_am)
+               VALUES (3, 'rechnung', 'entwurf', 2, '2026-04-01', '2026-04-15', 'Gartenpflege April', 20000, 'b', 'b')",
+            "INSERT INTO rechnungspositionen (id, rechnung_id, pos, beschreibung, menge, einheit, einzelpreis_cent, kategorie_id) VALUES
+               (10, 3, 1, 'Rasen mähen', 2, 'Std.', 4500, 1),
+               (11, 3, 2, 'Hecke schneiden', 1, NULL, 11000, 1)",
+            "UPDATE rechnungen SET nummer = 'RE-2026-001', status = 'offen', kunde_name = 'Müller & Söhne 100%',
+               kunde_nummer = 'K-0002', snapshot_json = '{\"dokument\":{\"nummer\":\"RE-2026-001\"}}' WHERE id = 3",
+            "INSERT INTO belege (id, rechnung_id, pfad, mime, sha256, groesse, art, aufbewahren_bis, erstellt_am) VALUES
+               (3, 3, '2026/cc33.pdf', 'application/pdf', 'cc33', 4096, 'rechnung_pdf', '2036-12-31', 'b'),
+               (4, 3, '2026/dd44.pdf', 'application/pdf', 'dd44', 8192, 'beleg', '2036-12-31', 'b')",
+            "UPDATE rechnungen SET pdf_beleg_id = 3, scan_beleg_id = 4 WHERE id = 3",
+            "INSERT INTO rechnungen (id, art, status, kunde_id, datum, summe_cent, storno_von_id, erstellt_am, geaendert_am)
+               VALUES (4, 'storno', 'entwurf', 2, '2026-04-20', -20000, 3, 'c', 'c')",
+            "INSERT INTO rechnungspositionen (id, rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (12, 4, 1, 'Storno', 1, -20000)",
+            "UPDATE rechnungen SET nummer = 'RE-2026-002', status = 'storniert' WHERE id = 4",
+            "UPDATE rechnungen SET status = 'storniert' WHERE id = 3",
+            "INSERT INTO rechnungen (id, art, status, kunde_id, datum, summe_cent, erstellt_am, geaendert_am)
+               VALUES (5, 'angebot', 'entwurf', 1, '2026-05-01', 9000, 'd', 'd')",
+            "INSERT INTO rechnungspositionen (id, rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (13, 5, 1, 'Baum fällen', 1, 9000)",
+            "UPDATE rechnungen SET nummer = 'AN-2026-001', status = 'offen' WHERE id = 5",
+            "UPDATE rechnungen SET status = 'angenommen' WHERE id = 5",
+            "INSERT INTO rechnungen (id, art, status, kunde_id, summe_cent, entwurf_json, erstellt_am, geaendert_am)
+               VALUES (6, 'rechnung', 'entwurf', 1, 9000, '{\"angebot_id\":5}', 'e', 'e')",
+            "INSERT INTO rechnungspositionen (id, rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (14, 6, 1, 'Baum fällen', 1, 9000)",
+            "INSERT INTO rechnungen (id, art, status, kunde_id, datum, summe_cent, zahlungsart, erstellt_am, geaendert_am)
+               VALUES (7, 'quittung', 'entwurf', 1, '2026-05-02', 5000, 'bar', 'f', 'f')",
+            "INSERT INTO rechnungspositionen (id, rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (15, 7, 1, 'Laub', 1, 5000)",
+            "UPDATE rechnungen SET nummer = 'QU-2026-002', status = 'bezahlt', bezahlt_am = '2026-05-02' WHERE id = 7",
+            "INSERT INTO buchungen (id, nummer, typ, zahlungsdatum, betrag_cent, kategorie_id, kunde_id, zahlungsart, belegnummer, beschreibung, rechnung_id, erstellt_am, geaendert_am)
+               VALUES (5, '2026-0005', 'einnahme', '2026-05-02', 5000, 1, 1, 'bar', 'QU-2026-002', 'Laub', 7, 'f', 'f')",
+            "INSERT INTO rechnungen (id, art, status, kunde_id, datum, summe_cent, storno_von_id, erstellt_am, geaendert_am)
+               VALUES (8, 'storno', 'entwurf', 1, '2026-05-03', -5000, 7, 'g', 'g')",
+            "INSERT INTO rechnungspositionen (id, rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (16, 8, 1, 'Storno', 1, -5000)",
+            "UPDATE rechnungen SET nummer = 'QU-2026-003', status = 'storniert' WHERE id = 8",
+            "UPDATE rechnungen SET status = 'storniert' WHERE id = 7",
+            "INSERT INTO buchungen (id, nummer, typ, zahlungsdatum, betrag_cent, kategorie_id, kunde_id, zahlungsart, belegnummer, beschreibung, rechnung_id, storno_von_id, erstellt_am, geaendert_am)
+               VALUES (6, '2026-0006', 'einnahme', '2026-05-03', 5000, 1, 1, 'bar', 'QU-2026-003', 'Storno Laub', 8, 5, 'g', 'g')",
+            "INSERT INTO rechnungen (id, art, status, kunde_name, datum, summe_cent, zahlungsart, entwurf_json, erstellt_am, geaendert_am)
+               VALUES (9, 'eigenbeleg', 'entwurf', 'Baumarkt', '2026-05-04', 1999, 'bar', '{\"grund\":\"verloren\"}', 'h', 'h')",
+            "INSERT INTO rechnungspositionen (id, rechnung_id, pos, beschreibung, menge, einzelpreis_cent, kategorie_id) VALUES (17, 9, 1, 'Schrauben', 1, 1999, 3)",
+            "UPDATE rechnungen SET nummer = 'EB-2026-001', status = 'bezahlt', bezahlt_am = '2026-05-04' WHERE id = 9",
+            "INSERT INTO buchungen (id, nummer, typ, zahlungsdatum, betrag_cent, kategorie_id, lieferant, zahlungsart, belegnummer, beschreibung, rechnung_id, erstellt_am, geaendert_am)
+               VALUES (7, '2026-0007', 'ausgabe', '2026-05-04', 1999, 3, 'Baumarkt', 'bar', 'EB-2026-001', 'Schrauben', 9, 'h', 'h')",
+            "INSERT INTO termine (id, kunde_id, datum, von, bis, leistung, betrag_geschaetzt_cent, status, erstellt_am, geaendert_am)
+               VALUES (2, 2, '2026-06-01', '08:00', '10:00', 'Rasen mähen', 9000, 'geplant', 'i', 'i')",
+            "INSERT INTO rechnungen (id, art, status, kunde_id, datum, summe_cent, termin_id, erstellt_am, geaendert_am)
+               VALUES (10, 'quittung', 'entwurf', 2, '2026-06-01', 9000, 2, 'i', 'i')",
+            "INSERT INTO rechnungspositionen (id, rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (18, 10, 1, 'Rasen mähen', 1, 9000)",
+            "INSERT INTO protokoll (id, zeitpunkt, tabelle, datensatz_id, aktion, alt_json, neu_json, schluessel) VALUES
+               (10, '2026-04-01T10:00:00Z', 'rechnungen', 3, 'geaendert', NULL, '{\"nummer\":\"RE-2026-001\"}', NULL),
+               (11, '2026-04-20T10:00:00Z', 'rechnungen', 3, 'storniert', NULL, '{\"storno_nummer\":\"RE-2026-002\"}', NULL)",
+        ] {
+            sqlx::query(s)
+                .execute(&mut *c)
+                .await
+                .unwrap_or_else(|e| panic!("{e}\n{s}"));
+        }
+    }
+
+    /// Schema als Name ⇒ (Typ, Tabelle, Wurzelseite, SQL); automatische Indizes haben kein SQL.
+    type Schema = std::collections::BTreeMap<String, (String, String, i64, Option<String>)>;
+
+    async fn schema_lesen(c: &mut SqliteConnection) -> Schema {
+        let zeilen: Vec<(String, String, String, i64, Option<String>)> = sqlx::query_as(
+            "SELECT name, type, tbl_name, rootpage, sql FROM sqlite_schema WHERE name <> '_sqlx_migrations'",
+        )
+        .fetch_all(&mut *c)
+        .await
+        .unwrap();
+        zeilen
+            .into_iter()
+            .map(|(n, t, tb, r, s)| (n, (t, tb, r, s)))
+            .collect()
+    }
+
+    /// Spalten (pragma_table_info) und Fremdschlüssel (pragma_foreign_key_list) aller Tabellen als Text.
+    async fn struktur_lesen(c: &mut SqliteConnection) -> Vec<String> {
+        sqlx::query_scalar(
+            "SELECT 'spalte ' || m.name || ' ' || p.cid || ' ' || p.name || ' ' || p.type || ' ' || p.\"notnull\" || ' '
+                 || ifnull(p.dflt_value, '-') || ' ' || p.pk
+               FROM sqlite_schema m, pragma_table_info(m.name) p WHERE m.type = 'table'
+             UNION ALL
+             SELECT 'fk ' || m.name || ' ' || f.id || ' ' || f.seq || ' ' || f.\"table\" || ' ' || f.\"from\" || ' '
+                 || ifnull(f.\"to\", '-') || ' ' || f.on_update || ' ' || f.on_delete
+               FROM sqlite_schema m, pragma_foreign_key_list(m.name) f WHERE m.type = 'table'
+             ORDER BY 1",
+        )
+        .fetch_all(&mut *c)
+        .await
+        .unwrap()
+    }
+
+    async fn geht(c: &mut SqliteConnection, sql: &str) -> Result<u64, String> {
+        sqlx::query(sql)
+            .execute(&mut *c)
+            .await
+            .map(|r| r.rows_affected())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Warum 0013 die Tabelle `rechnungen` nicht wie üblich neu baut: In der Transaktion einer Migration bleibt
+    /// foreign_keys an (PRAGMA wirkungslos), und dann schreibt ALTER TABLE … RENAME auch mit legacy_alter_table=ON
+    /// die Fremdschlüssel der Kindtabellen auf den neuen Namen um. Ein DROP der umbenannten Tabelle träfe also die
+    /// Kinder (Positionen per ON DELETE CASCADE, Buchungen, Belege, Stornobelege).
+    #[test]
+    fn umbenennen_zieht_fremdschluessel_mit() {
+        let ordner = testordner("umbenennen");
+        let db = ordner.join("kladdy.db");
+        tauri::async_runtime::block_on(async {
+            migrieren(&db, 12).await;
+            let mut c = verbinden(&db).await;
+            fuellen(&mut c, 12).await;
+            let vorher = struktur_lesen(&mut c).await;
+            let mut tx = c.begin().await.unwrap();
+            geht(&mut tx, "PRAGMA foreign_keys = OFF").await.unwrap();
+            let fk: i64 = sqlx::query_scalar("PRAGMA foreign_keys")
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
+            assert_eq!(fk, 1, "in der Transaktion bleibt foreign_keys an");
+            geht(&mut tx, "PRAGMA legacy_alter_table = ON")
+                .await
+                .unwrap();
+            geht(&mut tx, "ALTER TABLE rechnungen RENAME TO rechnungen_alt")
+                .await
+                .unwrap();
+            for kind in [
+                "rechnungspositionen",
+                "buchungen",
+                "belege",
+                "rechnungen_alt",
+            ] {
+                let ziele: Vec<String> = sqlx::query_scalar(
+                    "SELECT DISTINCT \"table\" FROM pragma_foreign_key_list(?) WHERE \"from\" IN ('rechnung_id', 'storno_von_id')",
+                )
+                .bind(kind)
+                .fetch_all(&mut *tx)
+                .await
+                .unwrap();
+                assert!(
+                    ziele.iter().any(|z| z == "rechnungen_alt")
+                        && !ziele.iter().any(|z| z == "rechnungen"),
+                    "{kind}: {ziele:?}"
+                );
+            }
+            // eine neue Tabelle unter dem alten Namen hätte keine Kinder mehr, das Löschen der alten scheitert
+            geht(
+                &mut tx,
+                "CREATE TABLE rechnungen AS SELECT * FROM rechnungen_alt",
+            )
+            .await
+            .unwrap();
+            assert!(geht(&mut tx, "DROP TABLE rechnungen_alt").await.is_err());
+            tx.rollback().await.unwrap();
+            assert_eq!(struktur_lesen(&mut c).await, vorher);
+            c.close().await.unwrap();
+        });
+        let _ = std::fs::remove_dir_all(&ordner);
+    }
+
+    /// 0013 nimmt UNIQUE von rechnungen.nummer und ändert sonst nichts: alle Zeilen aller Tabellen gleich, Spalten,
+    /// Fremdschlüssel, Trigger, Indizes und Wurzelseiten gleich (bis auf den Nummernindex), Datei heil, GoBD-Schutz
+    /// unverändert; gleiche Belegnummern lassen sich danach speichern.
+    #[test]
+    fn migration_0013_hebt_nur_unique_auf() {
+        let ordner = testordner("migration-0013");
+        let db = ordner.join("kladdy.db");
+        tauri::async_runtime::block_on(async {
+            migrieren(&db, 12).await;
+            let mut c = verbinden(&db).await;
+            fuellen(&mut c, 12).await;
+            belege_fuer_0013(&mut c).await;
+            // vorher: eine schon vergebene Nummer wird abgelehnt
+            let f = geht(&mut c, "INSERT INTO rechnungen (art, nummer, status, erstellt_am, geaendert_am) VALUES ('rechnung', 'RE-2026-001', 'offen', 'x', 'x')")
+                .await
+                .unwrap_err();
+            assert!(f.contains("UNIQUE"), "{f}");
+            let spalten = spalten_lesen(&mut c).await;
+            let daten = abbild(&mut c, &spalten).await;
+            let schema = schema_lesen(&mut c).await;
+            let struktur = struktur_lesen(&mut c).await;
+            assert_eq!(daten["rechnungen"].len(), 10);
+            assert_eq!(daten["rechnungspositionen"].len(), 12);
+            c.close().await.unwrap();
+
+            migrieren(&db, 13).await;
+            let mut c = verbinden(&db).await;
+            let stand: i64 = sqlx::query_scalar("SELECT max(version) FROM _sqlx_migrations")
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+            assert_eq!(stand, 13);
+
+            // Daten: jede Zeile jeder Tabelle mit jedem Wert gleich
+            assert_eq!(spalten_lesen(&mut c).await, spalten);
+            assert_eq!(abbild(&mut c, &spalten).await, daten);
+            // Spalten und Fremdschlüssel gleich
+            assert_eq!(struktur_lesen(&mut c).await, struktur);
+            // Schema: nur UNIQUE weg, der automatische Index durch einen gewöhnlichen ersetzt; alle anderen Einträge
+            // samt Wurzelseite (also keine Tabelle neu angelegt) gleich
+            let mut nachher = schema_lesen(&mut c).await;
+            let neu = nachher
+                .remove("rechnungen_nummer")
+                .expect("Index rechnungen_nummer");
+            assert_eq!(
+                (neu.0.as_str(), neu.1.as_str(), neu.3.as_deref()),
+                (
+                    "index",
+                    "rechnungen",
+                    Some("CREATE INDEX rechnungen_nummer ON rechnungen (nummer)")
+                )
+            );
+            let mut erwartet = schema.clone();
+            assert!(erwartet.remove("sqlite_autoindex_rechnungen_1").is_some());
+            let tabelle = erwartet.get_mut("rechnungen").unwrap();
+            let sql = tabelle.3.take().unwrap();
+            assert_eq!(sql.matches("nummer TEXT UNIQUE,").count(), 1);
+            tabelle.3 = Some(sql.replace("nummer TEXT UNIQUE,", "nummer TEXT,"));
+            assert_eq!(nachher, erwartet);
+            assert!(
+                !nachher["rechnungen"]
+                    .3
+                    .as_deref()
+                    .unwrap()
+                    .contains("UNIQUE")
+            );
+            let trigger = nachher.values().filter(|e| e.0 == "trigger").count();
+            assert_eq!(trigger, 18);
+            // Index trägt die Suche nach Nummer, Storno bleibt höchstens einmal je Beleg
+            let plan: Vec<String> = sqlx::query(
+                "EXPLAIN QUERY PLAN SELECT id FROM rechnungen WHERE nummer = 'RE-2026-001'",
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap()
+            .iter()
+            .map(|z| sqlx::Row::get::<String, _>(z, "detail"))
+            .collect();
+            assert!(
+                plan.iter().any(|p| p.contains("rechnungen_nummer")),
+                "{plan:?}"
+            );
+            let indizes: Vec<(String, i64, String)> = sqlx::query_as(
+                "SELECT name, \"unique\", origin FROM pragma_index_list('rechnungen') ORDER BY name",
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(
+                indizes,
+                vec![
+                    ("rechnungen_datum".into(), 0, "c".into()),
+                    ("rechnungen_kunde_id".into(), 0, "c".into()),
+                    ("rechnungen_nummer".into(), 0, "c".into()),
+                    ("rechnungen_status".into(), 0, "c".into()),
+                    ("rechnungen_storno_von_id".into(), 1, "c".into()),
+                    ("rechnungen_termin_id".into(), 0, "c".into()),
+                ]
+            );
+
+            // Datei heil, Fremdschlüssel stimmig, writable_schema wieder aus
+            let heil: Vec<String> = sqlx::query_scalar("PRAGMA integrity_check")
+                .fetch_all(&mut c)
+                .await
+                .unwrap();
+            assert_eq!(heil, vec!["ok"]);
+            assert!(
+                sqlx::query("PRAGMA foreign_key_check")
+                    .fetch_all(&mut c)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            let ws: i64 = sqlx::query_scalar("PRAGMA writable_schema")
+                .fetch_one(&mut c)
+                .await
+                .unwrap();
+            assert_eq!(ws, 0);
+
+            // GoBD-Trigger greifen weiter
+            for (sql, meldung) in [
+                ("DELETE FROM rechnungen WHERE id = 3", "nie gelöscht"),
+                ("UPDATE rechnungen SET betreff = 'anders' WHERE id = 5", "nicht mehr geändert"),
+                ("UPDATE rechnungen SET nummer = 'RE-2026-099' WHERE id = 3", "nicht mehr geändert"),
+                ("UPDATE rechnungen SET status = 'offen' WHERE id = 3", "storniert"),
+                ("INSERT INTO rechnungspositionen (rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (3, 3, 'x', 1, 1)", "festgeschrieben"),
+                ("UPDATE rechnungspositionen SET einzelpreis_cent = 1 WHERE id = 10", "festgeschrieben"),
+                ("DELETE FROM rechnungspositionen WHERE id = 13", "festgeschrieben"),
+                ("UPDATE belege SET pfad = 'x' WHERE id = 3", ""),
+                ("DELETE FROM belege WHERE id = 4", ""),
+                ("DELETE FROM protokoll WHERE id = 10", ""),
+                ("UPDATE protokoll SET aktion = 'neu' WHERE id = 11", "nie geändert"),
+                ("DELETE FROM festschreibungen", ""),
+                ("INSERT INTO buchungen (nummer, typ, zahlungsdatum, betrag_cent, kategorie_id, zahlungsart, beschreibung, erstellt_am, geaendert_am)
+                    VALUES ('2025-0099', 'ausgabe', '2025-06-01', 100, 3, 'bar', 'x', 'x', 'x')", "festgeschrieben"),
+                ("UPDATE kategorien SET typ = 'ausgabe' WHERE id = 1", ""),
+                // Buchungs- und Kundennummern bleiben eindeutig
+                ("INSERT INTO buchungen (nummer, typ, zahlungsdatum, betrag_cent, kategorie_id, zahlungsart, beschreibung, erstellt_am, geaendert_am)
+                    VALUES ('2026-0001', 'ausgabe', '2026-06-01', 100, 3, 'bar', 'x', 'x', 'x')", "UNIQUE"),
+                ("INSERT INTO kunden (nummer, name, erstellt_am) VALUES ('K-0001', 'x', 'x')", "UNIQUE"),
+                // Storno höchstens einmal je Beleg
+                ("INSERT INTO rechnungen (art, status, storno_von_id, erstellt_am, geaendert_am) VALUES ('storno', 'entwurf', 3, 'x', 'x')", "UNIQUE"),
+                // Fremdschlüssel sind an
+                ("INSERT INTO rechnungspositionen (rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (999, 1, 'x', 1, 1)", "FOREIGN KEY"),
+            ] {
+                let f = geht(&mut c, sql).await.err().unwrap_or_else(|| panic!("ging durch: {sql}"));
+                assert!(f.contains(meldung), "{sql}: {f}");
+            }
+            assert_eq!(
+                abbild(&mut c, &spalten).await,
+                daten,
+                "abgewiesene Änderungen hinterlassen nichts"
+            );
+
+            // Entwürfe bleiben frei: ändern, löschen (Positionen per ON DELETE CASCADE mit)
+            assert_eq!(
+                geht(
+                    &mut c,
+                    "UPDATE rechnungen SET betreff = 'Baum' WHERE id = 6"
+                )
+                .await,
+                Ok(1)
+            );
+            assert_eq!(
+                geht(&mut c, "DELETE FROM rechnungen WHERE id = 6").await,
+                Ok(1)
+            );
+            let positionen: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM rechnungspositionen WHERE rechnung_id = 6",
+            )
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(positionen, 0);
+
+            // gleiche Nummer jetzt möglich, über den normalen Weg (Positionen, dann Nummer) und direkt
+            geht(&mut c, "INSERT INTO rechnungen (id, art, status, kunde_id, datum, summe_cent, erstellt_am, geaendert_am) VALUES (20, 'quittung', 'entwurf', 1, '2026-06-02', 100, 'x', 'x')")
+                .await
+                .unwrap();
+            geht(&mut c, "INSERT INTO rechnungspositionen (rechnung_id, pos, beschreibung, menge, einzelpreis_cent) VALUES (20, 1, 'x', 1, 100)")
+                .await
+                .unwrap();
+            assert_eq!(
+                geht(
+                    &mut c,
+                    "UPDATE rechnungen SET nummer = 'RE-2026-001', status = 'bezahlt' WHERE id = 20"
+                )
+                .await,
+                Ok(1)
+            );
+            geht(&mut c, "INSERT INTO rechnungen (art, nummer, status, erstellt_am, geaendert_am) VALUES ('rechnung', 'RE-2026-001', 'offen', 'x', 'x')")
+                .await
+                .unwrap();
+            let gleich: i64 =
+                sqlx::query_scalar("SELECT count(*) FROM rechnungen WHERE nummer = 'RE-2026-001'")
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap();
+            assert_eq!(gleich, 3);
+            // ... und auch die ist danach geschützt
+            assert!(
+                geht(&mut c, "DELETE FROM rechnungen WHERE id = 20")
+                    .await
+                    .is_err()
+            );
+            c.close().await.unwrap();
+        });
+        let _ = std::fs::remove_dir_all(&ordner);
+    }
+
+    /// Eine Datenbank auf Stand 12 wird vor 0013 gesichert; die Kopie hat noch das alte Schema samt aller Belege.
+    #[test]
+    fn sicherung_vor_0013() {
+        let ordner = testordner("sicherung-0013");
+        let db = ordner.join("kladdy.db");
+        let ziel = ordner.join("sicherungen");
+        tauri::async_runtime::block_on(async {
+            migrieren(&db, 12).await;
+            let mut c = verbinden(&db).await;
+            fuellen(&mut c, 12).await;
+            belege_fuer_0013(&mut c).await;
+            c.close().await.unwrap();
+        });
+        let kopie = sichern_vor_migration(&db, &ziel, &versionen(), 1_796_000_000)
+            .unwrap()
+            .expect("Sicherung erwartet");
+        assert!(
+            kopie
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("kladdy-vor-migration-0013-"),
+            "{kopie:?}"
+        );
+        tauri::async_runtime::block_on(async {
+            let mut c = verbinden(&kopie).await;
+            let (stand, belege, unique): (i64, i64, i64) = sqlx::query_as(
+                "SELECT (SELECT max(version) FROM _sqlx_migrations), (SELECT count(*) FROM rechnungen),
+                        (SELECT count(*) FROM pragma_index_list('rechnungen') WHERE origin = 'u')",
+            )
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            assert_eq!((stand, belege, unique), (12, 10, 1));
+            c.close().await.unwrap();
+        });
+        let _ = std::fs::remove_dir_all(&ordner);
     }
 
     #[test]

@@ -32,6 +32,15 @@ export interface PflichtOptionen {
   kleinbetrag_cent?: number;
   /** Nächste Nummer für den Hinweis „wird beim Finalisieren vergeben (…)“ */
   naechste_nummer?: string | null;
+  /** selbst eingetragene Nummer (Nummernfeld „Eigene Nummer“) statt der automatischen */
+  eigene_nummer?: string | null;
+  /** warum die eingetragene Nummer so nicht geht (Steuerzeichen, zu lang; leer nur bei automatischer Vergabe mit
+   *  „Eigene Nummer“) – dann ist der Beleg nicht ausstellbar. Ohne Automatik ist leer kein Fehler (ohne Nummer
+   *  ausgestellt); schon vorhandene Nummern und unübliche Zeichen sind nur Hinweise und gehören nicht hierher. */
+  eigene_nummer_fehler?: string | null;
+  /** Einstellung „Belegnummern automatisch vergeben“ (undefined = an, für Prüfungen ohne Beleg-Kontext); aus: die
+   *  Nummer wird beim Ausstellen eingetragen, `naechste_nummer` ist nur der Vorschlag */
+  automatisch?: boolean;
 }
 
 export const KLEINBETRAG_STANDARD_CENT = 25_000;
@@ -145,7 +154,17 @@ export function pflichtCheck(doc: BelegDokument, bausteine: readonly Baustein[],
   if (!nrGedruckt) out.push({ label: 'Fortlaufende Nummer', ok: false, hint: 'Nummer wird nirgends gedruckt' });
   else if (blanko) out.push({ label: 'Fortlaufende Nummer', ok: true, hint: 'von Hand fortlaufend eintragen', offen: true });
   else if (doc.nummer) out.push({ label: 'Fortlaufende Nummer', ok: true, hint: doc.nummer });
-  else {
+  // ausgestellt ohne Nummer (nummer '', Entscheidung vom 29.11.2026): so entschieden, kein Fehler
+  else if (doc.nummer === '') out.push({ label: 'Fortlaufende Nummer', ok: true, hint: 'ohne Nummer ausgestellt', offen: true });
+  else if (optionen.eigene_nummer_fehler) out.push({ label: 'Fortlaufende Nummer', ok: false, hint: optionen.eigene_nummer_fehler });
+  else if (optionen.eigene_nummer?.trim()) {
+    const wie = optionen.automatisch === false ? 'Nummer' : 'eigene Nummer';
+    out.push({ label: 'Fortlaufende Nummer', ok: true, hint: `${wie} ${optionen.eigene_nummer.trim()} – wird beim Finalisieren vergeben`, offen: true });
+  } else if (optionen.automatisch === false) {
+    const vorschlag = optionen.naechste_nummer ? ` (Vorschlag ${optionen.naechste_nummer})` : '';
+    // leer sperrt nicht: dann wird der Beleg ohne Nummer ausgestellt (nur ein Hinweis)
+    out.push({ label: 'Fortlaufende Nummer', ok: true, hint: `ohne Nummer – wird ohne Nummer ausgestellt${vorschlag}`, offen: true });
+  } else {
     const naechste = optionen.naechste_nummer ? ` (${optionen.naechste_nummer})` : '';
     out.push({ label: 'Fortlaufende Nummer', ok: true, hint: `wird beim Finalisieren vergeben${naechste}`, offen: true });
   }

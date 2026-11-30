@@ -120,6 +120,12 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
   { id: 'euer-jahr', label: 'EÜR-Zuordnung: Jahr anlegen', bereich: 'steuern', keywords: ['neues Jahr', 'EÜR', 'kopieren'] },
   /* Nummernkreise (§5, §6.10) */
   { id: 'nummernkreise', label: 'Nummernkreise', bereich: 'nummernkreise', keywords: ['Muster', 'Nummer', 'Platzhalter', 'fortlaufend'] },
+  {
+    id: 'belegnummern-auto',
+    label: 'Belegnummern automatisch vergeben',
+    bereich: 'nummernkreise',
+    keywords: ['Belegnummer', 'Rechnungsnummer', 'eigene Nummer', 'automatisch', 'Vorschlag', 'doppelt'],
+  },
   ...KREIS_REIHENFOLGE.map((id) => ({
     id: `nk-${id}`,
     label: NUMMER_NAMEN[id],

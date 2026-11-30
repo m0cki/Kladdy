@@ -117,7 +117,8 @@ import {
 import { ladeErtragStamm, type ErtragStamm } from '../../lib/queries/ertrag';
 import { belegAusstellen, belegBezahlt, belegScanAnhaengen, belegZuBuchung, ladeBeleg } from '../../lib/queries/rechnungen';
 import { ladeTermin } from '../../lib/queries/termine';
-import { formularAusEntwurf, type BelegZeile as RechnungsZeile, type PositionFormular } from '../../lib/rechnungen';
+import { belegName, formularAusEntwurf, type BelegZeile as RechnungsZeile, type PositionFormular } from '../../lib/rechnungen';
+import { istAusgestellt, nummerText } from '../../lib/numbering';
 import { storniere, storniereMitNachfrage } from '../../lib/storno';
 import { ART_LABEL, erfassenHinweis, ertragAusEntwurf, ertragBezug, vorbelegungMitBezug, type ErfassenBezug } from '../../lib/termine';
 import { heute, imZeitraum, istDatum, zeitraum } from '../../lib/zeitraum';
@@ -163,7 +164,7 @@ async function ladeBezug(v: Vorbelegung, h: string): Promise<ErfassenBezug | nul
   let entwurf: ErfassenBezug['entwurf'] = null;
   if (entwurfId != null) {
     const b = await ladeBeleg(entwurfId);
-    if (b && !b.beleg.nummer) {
+    if (b && !istAusgestellt(b.beleg)) {
       entwurf = { id: entwurfId, kundeId: b.beleg.kunde_id, formular: formularAusEntwurf(b.beleg, b.positionen, h) };
       if (!termin && b.beleg.termin_id != null) termin = await ladeTermin(b.beleg.termin_id);
     }
@@ -518,7 +519,7 @@ export function ErfassenSchublade() {
           }
           const ziel = { ...re, status: 'bezahlt' as const, bezahlt_am: form.zahlungsdatum, zahlungsart: form.zahlungsart };
           const zumTermin = re.termin_id != null && re.termin_id === termin ? '' : terminText(bezug, 'erledigt (mit dieser Rechnung)');
-          toastMit({ text: `${re.nummer} bezahlt · Einnahme ${res.buchung_nummer ?? ''} gespeichert${zumTermin}`, icon: 'check' }, [
+          toastMit({ text: `${belegName(re)} bezahlt · Einnahme ${res.buchung_nummer ?? ''} gespeichert${zumTermin}`, icon: 'check' }, [
             { label: 'Beleg öffnen', run: () => navigate(`/belege/${re.id}`) },
             { label: 'Rückgängig', run: () => belegDialog('doch-offen', ziel) },
           ]);
@@ -566,6 +567,14 @@ export function ErfassenSchublade() {
         // oben geändert ⇒ die Änderung läuft in derselben Transaktion über den normalen Änderungsweg (Protokoll)
         const geaendert = formularSchluessel(form) !== start;
         const was = ertrag.art === 'rechnung' ? 'Rechnung' : 'Quittung';
+        // Belegnummer fehlt bzw. geht so nicht: das Feld steht hier in der Schublade, kein Umweg über die Maske
+        if (v.eigene?.art === 'fehler') {
+          ui.showToast({ key: 'ertrag-pflicht', text: v.eigene.text, icon: 'warn' });
+          const el = document.getElementById('bf-nummer-eigen');
+          el?.focus();
+          wackeln(el?.closest('.field') ?? null);
+          return;
+        }
         if (v.fehlt.length || !v.daten) {
           const fehlt = `Für die ${was} fehlt noch: ${v.fehlt.join(' · ')}`;
           if (geaendert) {
@@ -602,9 +611,10 @@ export function ErfassenSchublade() {
             bausteine: v.gedruckt,
             kategorie_id: r.daten.kategorie_id,
             heute: h,
+            eigene_nummer: v.formular.eigeneNummer,
           });
           ui.datenGeaendert();
-          const teile = [`${was} ${res.nummer} erstellt · mit Einnahme ${zeile.nummer} verknüpft`];
+          const teile = [`${was} ${nummerText(res.nummer)} erstellt · mit Einnahme ${zeile.nummer} verknüpft`];
           if (geaendert) teile.push('Änderung gespeichert (im Protokoll)');
           if (res.kunde_neu && res.kunde_nummer) teile.push(`neuer Kunde ${res.kunde_nummer}`);
           const scan = belege[0];
@@ -634,6 +644,14 @@ export function ErfassenSchublade() {
         // mit vorbereitetem Entwurf: genau dieser bekommt seine Nummer (Termin ⇒ erledigt, beides in Rust)
         const entwurfId = bezug?.entwurf?.id ?? null;
         const v = belegVorbereiten(form, ertrag, { ...ertragStamm, heute: h }, ertragBezug(bezug));
+        // Belegnummer fehlt bzw. geht so nicht: das Feld steht hier in der Schublade, kein Umweg über die Maske
+        if (v.eigene?.art === 'fehler') {
+          ui.showToast({ key: 'ertrag-pflicht', text: v.eigene.text, icon: 'warn' });
+          const el = document.getElementById('bf-nummer-eigen');
+          el?.focus();
+          wackeln(el?.closest('.field') ?? null);
+          return;
+        }
         if (v.fehlt.length || !v.daten) {
           const pfad = entwurfId != null ? `/belege/${entwurfId}` : maskenPfad(ertrag.art, {
             betrag: r.daten.betrag_cent,
@@ -666,9 +684,10 @@ export function ErfassenSchublade() {
             bausteine: v.gedruckt,
             kategorie_id: r.daten.kategorie_id,
             heute: h,
+            eigene_nummer: v.formular.eigeneNummer,
           });
           ui.datenGeaendert();
-          const teile = [offenRechnung ? `${res.nummer} ausgestellt · noch offen` : `Einnahme gespeichert · ${res.nummer} erstellt`];
+          const teile = [offenRechnung ? `${belegName({ art: ertrag.art, nummer: res.nummer })} ausgestellt · noch offen` : `Einnahme gespeichert · ${belegName({ art: ertrag.art, nummer: res.nummer })} erstellt`];
           if (bezug?.termin) teile.push('Termin erledigt');
           if (res.kunde_neu && res.kunde_nummer) teile.push(`neuer Kunde ${res.kunde_nummer}`);
           // Schritt 2: unterschriebenes Exemplar (ergänzt den Beleg, ersetzt ihn nicht)
@@ -757,7 +776,7 @@ export function ErfassenSchublade() {
   /* ---------- Kopf und Fuß ---------- */
   const typ = form?.typ ?? 'ausgabe';
   const titel = bearbeitung ? (nurLesen ? 'Buchung ansehen' : 'Buchung bearbeiten') : `${typName(typ)} erfassen`;
-  const naechsteBuchung = !zeile && !bearbeitung && ertragStamm && form ? naechsteBelegNummer(ertragStamm.kreise, 'buchung', heute(), heute()) : null;
+  const naechsteBuchung = !zeile && !bearbeitung && ertragStamm && form ? naechsteBelegNummer(ertragStamm.kreise, 'buchung', heute(), heute(), ertragStamm.vergebene?.buchungen) : null;
   const sub = zeile
     ? `Nr. ${zeile.nummer}${sp === 'storniert' ? ' · storniert' : sp === 'beleg' || sp === 'festgeschrieben' ? ' · festgeschrieben' : ''}`
     : bearbeitung
@@ -1189,9 +1208,9 @@ function FormularInhalt(props: InhaltProps) {
         <div className={`bu-link ${sp !== 'festgeschrieben' ? 'lock' : ''}`}>
           <Lock />
           <span>
-            {sp === 'beleg' && zeile.rechnung_nummer ? (
+            {sp === 'beleg' && zeile.rechnung_id != null ? (
               <>
-                Zahlung zu <b>{zeile.rechnung_nummer}</b>
+                Zahlung zu <b>{nummerText(zeile.rechnung_nummer, 'Beleg')}</b>
               </>
             ) : sp === 'storniert' ? (
               'Storniert'

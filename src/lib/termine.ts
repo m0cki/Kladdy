@@ -10,6 +10,7 @@ import type { Ertrag, ErtragBezug, ErtragsArt, Ertragsweg } from './ertrag';
 import { tageZwischen, vorText } from './kunden';
 import { isoWoche, wochenStart } from './liquiditaet';
 import { formatBetrag, parseBetrag } from './money';
+import { istAusgestellt, nummerText } from './numbering';
 import { artWechseln, formularSumme, formularZuDaten, neuesFormular, preisEingabe, type BelegDaten, type BelegFormular } from './rechnungen';
 import { normalize } from './suche';
 import { designSchluessel } from './vorlagen/standard';
@@ -43,7 +44,7 @@ export interface TerminZeile {
 }
 
 /** Beleg zu einem Termin: am Termin selbst (rechnungen.termin_id) oder als bezahlte Rechnung, deren Einnahme auf den
- *  Termin verweist („Offene Rechnung zuordnen“). Ohne Nummer = vorbereiteter Entwurf. */
+ *  Termin verweist („Offene Rechnung zuordnen“). nummer null = vorbereiteter Entwurf, '' = ohne Nummer ausgestellt. */
 export interface TerminBelegZeile {
   id: number;
   termin_id: number;
@@ -86,7 +87,7 @@ export function termineZusammenfuehren(
   const entwurf = new Map<number, TerminBelegZeile>();
   const beleg = new Map<number, TerminBelegZeile>();
   for (const b of [...belege].sort((x, y) => x.id - y.id)) {
-    if (!b.nummer) {
+    if (!istAusgestellt(b)) {
       if (!entwurf.has(b.termin_id)) entwurf.set(b.termin_id, b);
       continue;
     }
@@ -337,7 +338,7 @@ export function chip(t: Termin): Chip {
   if (aus) {
     const art = artVon(aus.art, 'quittung');
     const offen = aus.status !== 'bezahlt';
-    return { art: 'ausgestellt', text: aus.nummer ?? '', titel: `${ART_LABEL[art]} ${offen ? 'offen' : 'bezahlt'} – öffnen`, belegArt: art, beleg: aus.id, offen };
+    return { art: 'ausgestellt', text: nummerText(aus.nummer), titel: `${ART_LABEL[art]} ${offen ? 'offen' : 'bezahlt'} – öffnen`, belegArt: art, beleg: aus.id, offen };
   }
   if (t.entwurf) {
     const art = artVon(t.entwurf.art, 'quittung');
@@ -345,7 +346,7 @@ export function chip(t: Termin): Chip {
   }
   if (t.beleg) {
     const art = artVon(t.beleg.art, 'quittung');
-    return { art: 'storniert', text: t.beleg.nummer ?? '', titel: `${ART_LABEL[art]} storniert – öffnen`, belegArt: art, beleg: t.beleg.id };
+    return { art: 'storniert', text: nummerText(t.beleg.nummer), titel: `${ART_LABEL[art]} storniert – öffnen`, belegArt: art, beleg: t.beleg.id };
   }
   return { art: 'leer', text: 'ohne Beleg', titel: 'Kein Beleg vorbereitet' };
 }
@@ -779,7 +780,7 @@ export function vorbelegungMitBezug(v: Vorbelegung, b: ErfassenBezug | null): Vo
  *  eigenes Leistungsdatum bzw. ein Zeitraum (gleich dem Entwurfsdatum ⇒ folgt dem Datum der Schublade). */
 export function ertragAusEntwurf(
   e: ErfassenBezug['entwurf'],
-): Pick<Ertrag, 'adresse' | 'vorlage' | 'leistungVon' | 'leistungBis'> & Partial<Pick<Ertrag, 'positionen' | 'zielTage'>> {
+): Pick<Ertrag, 'adresse' | 'vorlage' | 'leistungVon' | 'leistungBis'> & Partial<Pick<Ertrag, 'positionen' | 'zielTage' | 'eigeneNummer'>> {
   if (!e) return { adresse: '', vorlage: null, leistungVon: '', leistungBis: '' };
   const f = e.formular;
   const eigen = f.leistungVon && (f.leistungVon !== f.datum || f.leistungBis) ? f.leistungVon : '';
@@ -791,6 +792,8 @@ export function ertragAusEntwurf(
     leistungBis: eigen ? f.leistungBis : '',
     // Zahlungsziel einer vorbereiteten Rechnung (sonst gilt Einstellungen › Belege)
     zielTage: f.art === 'rechnung' ? f.zielTage : '',
+    // im Entwurf gemerkte eigene Nummer
+    ...(f.eigeneNummer != null ? { eigeneNummer: f.eigeneNummer } : {}),
   };
 }
 

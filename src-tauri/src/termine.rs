@@ -27,6 +27,7 @@ use crate::buchungen::{
 };
 use crate::datenbank::{self, db_fehler};
 use crate::kunden;
+use crate::nummern;
 use crate::rechnungen::{self, Anschrift, EntwurfEingabe};
 
 /// Höchstbetrag (100 Mio. €), wie MAX_CENT im Frontend.
@@ -250,9 +251,10 @@ async fn termin_lesen(tx: &mut SqliteConnection, id: i64) -> Result<Map<String, 
 }
 
 /// Gültiger Beleg zum Termin (ausgestellt, nicht storniert): am Termin selbst oder die bezahlte Rechnung, deren
-/// Einnahme auf den Termin verweist („Offene Rechnung zuordnen“). Gibt die Nummer zurück.
+/// Einnahme auf den Termin verweist („Offene Rechnung zuordnen“). Gibt die Nummer zur Anzeige zurück (ohne Nummer
+/// ausgestellt ⇒ „ohne Nr.“; ausgestellt heißt nummer IS NOT NULL, auch '').
 async fn beleg_nummer(tx: &mut SqliteConnection, id: i64) -> Result<Option<String>, String> {
-    sqlx::query_scalar(
+    let nr: Option<String> = sqlx::query_scalar(
         "SELECT r.nummer FROM rechnungen r
           WHERE r.nummer IS NOT NULL AND r.status <> 'storniert'
             AND r.art IN ('quittung', 'rechnung')
@@ -264,7 +266,8 @@ async fn beleg_nummer(tx: &mut SqliteConnection, id: i64) -> Result<Option<Strin
     .bind(id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(db_fehler)
+    .map_err(db_fehler)?;
+    Ok(nr.map(|n| nummern::nummer_anzeige(&n).to_string()))
 }
 
 /// Gültige Einnahme zum Termin (nicht storniert, keine Gegenbuchung). Gibt die Buchungsnummer zurück.
@@ -947,7 +950,7 @@ pub async fn termin_loeschen(
 mod tests {
     use super::*;
     use crate::buchungen::{self, BuchungEingabe};
-    use crate::datenbank::testhilfe::test_db;
+    use crate::datenbank::testhilfe::test_db_auto;
     use crate::rechnungen::{AusstellenEingabe, PositionEingabe};
     use std::path::Path;
 
@@ -1012,6 +1015,7 @@ mod tests {
             bausteine: serde_json::json!([{ "typ": "titel" }]),
             kategorie_id: None,
             heute: HEUTE.into(),
+            eigene_nummer: None,
         }
     }
 
@@ -1100,7 +1104,7 @@ mod tests {
     #[test]
     fn eintragen_mit_neuem_kunden_und_vorbereiteter_quittung() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let t = mit_quittung(&mut c).await;
             assert_eq!((t.status.as_str(), t.ohne_beleg), ("geplant", false));
             assert!(t.kunde_neu);
@@ -1133,7 +1137,7 @@ mod tests {
     #[test]
     fn aendern_gleicht_entwurf_an_und_keinen_verwirft() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let t = mit_quittung(&mut c).await;
             let k = t.kunde_id.unwrap();
             let rechnung = TerminEingabe {
@@ -1189,7 +1193,7 @@ mod tests {
     #[test]
     fn abhaken_ohne_beleg_und_rueckgaengig() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let t = mit_quittung(&mut c).await;
             // künftige Termine erst an ihrem Tag
             let spaeter = TerminEingabe {
@@ -1231,7 +1235,7 @@ mod tests {
     #[test]
     fn absagen_rueckgaengig_wieder_einplanen_und_loeschen() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let t = mit_quittung(&mut c).await;
             let f = loeschen(&mut c, t.id, JETZT).await.unwrap_err();
             assert!(f.contains("nur abgesagte"), "{f}");
@@ -1290,7 +1294,7 @@ mod tests {
     #[test]
     fn ausstellen_hakt_den_termin_ab() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let t = mit_quittung(&mut c).await;
             let k = t.kunde_id.unwrap();
             // vorbereitete Quittung ausstellen (wie die Erfassen-Schublade mit `entwurf`)
@@ -1345,7 +1349,7 @@ mod tests {
     #[test]
     fn ohne_eigenen_beleg_schliesst_den_termin_ab() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let t = mit_quittung(&mut c).await;
             let k = t.kunde_id.unwrap();
             let b = buchungen::anlegen(&mut c, ohne(), &einnahme(t.id, k), JETZT)
@@ -1394,7 +1398,7 @@ mod tests {
     #[test]
     fn offene_rechnung_zuordnen_wird_beleg_des_termins() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let t = mit_quittung(&mut c).await;
             let k = t.kunde_id.unwrap();
             // zwei schon ausgestellte, offene Rechnungen (ohne Termin)
@@ -1437,7 +1441,7 @@ mod tests {
     #[test]
     fn pruefungen() {
         lauf(async {
-            let mut c = test_db().await;
+            let mut c = test_db_auto().await;
             let f = fehler(&mut c, |d| d.neuer_kunde = None).await;
             assert!(f.contains("Kunden angeben"), "{f}");
             let f = fehler(&mut c, |d| d.kunde_id = Some(1)).await;

@@ -3,10 +3,12 @@
  * - belegPruefen: liest die Dateien nur (Typ, Größe, Hash, schon vorhanden?), kopiert nichts.
  * - belegAnhaengen: legt Dateien zu einer bestehenden Buchung ab (auch im festgeschriebenen Zeitraum, nicht an Gegenbuchungen).
  * - belegPdfLesen: Bytes einer PDF für die Erkennung (pdf.js im Webview), legt nichts ab.
- * - Neue Buchungen bekommen ihre Dateien über `belege` in buchung_anlegen/_aendern (gleiche Transaktion). */
+ * - Neue Buchungen bekommen ihre Dateien über `belege` in buchung_anlegen/_aendern (gleiche Transaktion).
+ * - ladeScans: Belegdateien für die Liste Belege (Art „Scan“, lib/scans.ts). */
 import { invoke } from '@tauri-apps/api/core';
 import { abfrage } from '../db';
 import type { BelegPruefung } from '../belege';
+import type { ScanRoh } from '../scans';
 
 /** Zeile aus der Tabelle `belege`. */
 export interface BelegZeile {
@@ -29,6 +31,28 @@ export const ladeBelegeZuBuchung = (buchungId: number): Promise<BelegZeile[]> =>
     `SELECT id, buchung_id, rechnung_id, pfad, originalname, mime, sha256, groesse, art, aufbewahren_bis, erstellt_am
        FROM belege WHERE buchung_id = $1 ORDER BY id`,
     [buchungId],
+  );
+
+/**
+ * Belegdateien, die nicht zu einem Kladdy-Beleg gehören, neueste zuerst, mit der verknüpften Buchung (falls es sie noch
+ * gibt). Ausgeschlossen: Dateien mit rechnung_id (PDF eines ausgestellten Belegs – `rechnung_pdf`, hängt zusätzlich an
+ * dessen Zahlung – und unterschriebenes Exemplar, rechnungen.rs pdf_ablegen/scan_anhaengen), jede Zeile der Art
+ * `rechnung_pdf` und jede, auf die ein Beleg als pdf_beleg_id/scan_beleg_id zeigt. Kunde per ID, sonst das Geschäft.
+ */
+export const ladeScans = (): Promise<ScanRoh[]> =>
+  abfrage<ScanRoh>(
+    `SELECT be.id, be.buchung_id, be.pfad, be.originalname, be.mime, be.erstellt_am,
+            b.nummer AS buchung_nummer, b.typ, b.betrag_cent, b.belegdatum, b.zahlungsdatum, b.belegnummer, b.beschreibung,
+            COALESCE(ku.name, NULLIF(TRIM(b.lieferant), '')) AS gegenueber,
+            CASE WHEN b.id IS NULL THEN 0
+                 WHEN b.storno_von_id IS NOT NULL OR EXISTS (SELECT 1 FROM buchungen s WHERE s.storno_von_id = b.id) THEN 1
+                 ELSE 0 END AS storniert
+       FROM belege be
+       LEFT JOIN buchungen b ON b.id = be.buchung_id
+       LEFT JOIN kunden ku ON ku.id = b.kunde_id
+      WHERE be.rechnung_id IS NULL AND be.art <> 'rechnung_pdf'
+        AND NOT EXISTS (SELECT 1 FROM rechnungen r WHERE r.pdf_beleg_id = be.id OR r.scan_beleg_id = be.id)
+      ORDER BY be.id DESC`,
   );
 
 export const belegPruefen = (pfade: string[]): Promise<BelegPruefung[]> => invoke<BelegPruefung[]>('beleg_pruefen', { pfade });

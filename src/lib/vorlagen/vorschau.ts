@@ -15,6 +15,7 @@
  * Tests: vorschau.test.ts */
 import { ausgestellterBeleg } from '../belegpdf';
 import type { Firma } from '../firma';
+import { istAusgestellt } from '../numbering';
 import type { UstModus } from '../queries/einstellungen';
 import { ladeBeleg, ladeKundenAnschrift, type BelegVoll } from '../queries/rechnungen';
 import { formularAusEntwurf, formularZuDokument, type BelegZeile, type KundeAnschrift, type PositionZeile } from '../rechnungen';
@@ -31,7 +32,7 @@ export const VORSCHAU_KEY = 'kladdy.vorlagen.v1';
 /** Neuester Beleg der Art: ausgestellt vor Entwurf, dann Belegdatum (ohne Datum zuletzt), dann ID. null = keiner. */
 export function letzterBeleg<Z extends Pick<BelegZeile, 'id' | 'art' | 'nummer' | 'datum'>>(zeilen: readonly Z[], art: Belegart): Z | null {
   let best: Z | null = null;
-  const rang = (z: Z) => [z.nummer ? 1 : 0, z.datum ?? '', z.id] as const;
+  const rang = (z: Z) => [istAusgestellt(z) ? 1 : 0, z.datum ?? '', z.id] as const;
   for (const z of zeilen) {
     if (z.art !== art) continue;
     if (!best) {
@@ -57,7 +58,7 @@ export interface VorschauKontext {
 
 /** Geladener Beleg ⇒ Dokument für Vorschau und PDF der Vorlagen-Seite: immer ein Entwurf ohne Nummer. */
 export function vorschauDokument(b: BelegVoll, positionen: readonly PositionZeile[], ctx: VorschauKontext): BelegDokument {
-  const doc = b.nummer
+  const doc = istAusgestellt(b)
     ? ausgestellterBeleg(b, positionen, ctx.firma, ctx.ustModus).dokument
     : formularZuDokument(formularAusEntwurf(b, positionen, ctx.heute), { kunden: ctx.kunden, firma: ctx.firma, ustModus: ctx.ustModus });
   // neue Objekte statt Änderung: der Schnappschuss des Belegs bleibt, wie er ist
@@ -68,7 +69,7 @@ export function vorschauDokument(b: BelegVoll, positionen: readonly PositionZeil
 export async function ladeVorschauBeleg(id: number, ctx: Omit<VorschauKontext, 'kunden'>): Promise<BelegDokument | null> {
   const g = await ladeBeleg(id);
   if (!g || g.beleg.art === 'storno') return null;
-  const kunden = g.beleg.nummer ? [] : await ladeKundenAnschrift();
+  const kunden = istAusgestellt(g.beleg) ? [] : await ladeKundenAnschrift();
   return vorschauDokument(g.beleg, g.positionen, { ...ctx, kunden });
 }
 

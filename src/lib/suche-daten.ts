@@ -11,6 +11,7 @@
  *   Parameter ab Phase 4 aus. */
 import { datumKurz, typName, zahlungswegName, type BuchungTyp, type Zahlungsart } from './buchungen';
 import { formatBetrag } from './money';
+import { nummerText } from './numbering';
 import type { SuchEintrag } from './suche';
 
 /* ---------- Zeilen (lib/queries/suche.ts) ---------- */
@@ -204,7 +205,7 @@ export function belegEintrag(r: SuchBeleg, heute: string): DatenEintrag {
     id: `beleg:${r.id}`,
     art: 'daten',
     gruppe: GRUPPE.belege,
-    label: `${r.nummer ?? 'Entwurf'} · ${r.betreff?.trim() || artName}`,
+    label: `${nummerText(r.nummer, 'Entwurf')} · ${r.betreff?.trim() || artName}`,
     sub: teil(artName, wer, datumKurz(r.datum), belegStatusText(r, heute)).join(' · '),
     keywords: teil(artName, r.kunde_name, r.kunde_nummer, r.beleg_name, r.datum, r.nummer ? null : 'ohne Nummer', ...betragStichworte(r.summe_cent)),
     sprung: { art: 'beleg', id: r.id },

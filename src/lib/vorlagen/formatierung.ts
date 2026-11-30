@@ -271,7 +271,8 @@ export function zeilenMarkup(markup: string): string[] {
 
 /* ---------- Ersetzen für die Vorschau (unabhängig von HTML) ---------- */
 
-/** Ein Stück der fertigen Zeile: Text mit Formatierung; `entwurf` = fehlende Nummer ({nr} im Entwurf, grau „Entwurf“);
+/** Ein Stück der fertigen Zeile: Text mit Formatierung; `entwurf` = fehlende Nummer ({nr} im Entwurf, grau „Entwurf“;
+ *  ohne Nummer ausgestellt bleibt {nr} leer);
  *  `luecke` = Schreiblinie statt eines Werts (Blanko-Formular, `text` leer). */
 export interface Segment extends Stil {
   text: string;
@@ -286,11 +287,14 @@ const besonders = (c: Druckzeichen): boolean => c.entwurf || !!c.luecke;
  * Platzhalter ersetzen wie `ersetzen` in dokument.ts, aber mit Formatierung: Umbrüche als `\r\n` vereinheitlicht,
  * Leerzeichen vor Umbrüchen und Leerzeilen am Rand entfernt. Ergebnis: Zeilen aus Segmenten, null = nichts zu drucken.
  * `luecken`: Platzhalter, die eine Schreiblinie werden (Blanko-Formular, dokument.ts `luecken`).
+ * `entwurf`: fehlt die Nummer, weil der Beleg ein Entwurf ist (nummer null ⇒ grau „Entwurf“)? false = ohne Nummer
+ * ausgestellt (nummer ''), {nr} bleibt dann leer.
  */
 export function ersetzteZeilen(
   markup: string,
   werte: Readonly<Record<PlatzhalterName, string>>,
   luecken: ReadonlySet<PlatzhalterName> = new Set(),
+  entwurf = true,
 ): Segment[][] | null {
   const z: Druckzeichen[] = [];
   for (const l of parsen(markup)) {
@@ -299,7 +303,7 @@ export function ersetzteZeilen(
       z.push({ z: '\u0000', entwurf: false, luecke: true, ...s });
       continue;
     }
-    if (l.art === 'platzhalter' && l.name === 'nr' && !werte.nr) {
+    if (l.art === 'platzhalter' && l.name === 'nr' && !werte.nr && entwurf) {
       z.push({ z: '\u0000', entwurf: true, ...s });
       continue;
     }

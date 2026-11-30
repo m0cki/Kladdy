@@ -1,6 +1,7 @@
 /* GiroCode (EPC-QR) auf Rechnungen (ANLEITUNG §6.6, §7.1; Prototyp pages/belege.js → epcFor/girocode).
  * - Inhalt aus dem Beleg: Firma aus dem Schnappschuss (Name, sonst Inhaber), IBAN, BIC, Gesamtbetrag in Cent,
- *   Verwendungszweck = Rechnungsnummer (Entwurf ohne Nummer ⇒ „Entwurf“, wie im Prototyp). Text: epc.ts, Code: qr.ts
+ *   Verwendungszweck = Rechnungsnummer (Entwurf ohne Nummer ⇒ „Entwurf“, wie im Prototyp; ohne Nummer ausgestellt ⇒
+ *   Kunde und Belegdatum, dokument.ts zweckOhneNummer). Text: epc.ts, Code: qr.ts
  *   mit Fehlerkorrektur M.
  * - Wo er steht: Baustein „Zahlung“ mit Einstellung `qr`, nur auf offenen Rechnungen (nicht `quittiert`). Fehler
  *   (z. B. IBAN-Prüfsumme) zeigt das Formular aus `girocodeFuer(doc).fehler` – auf dem Blatt steht dann nichts.
@@ -9,7 +10,7 @@
  * - Die Live-Vorschau fragt bei jedem Tastendruck: fertige Codes werden je Inhalt gemerkt (wenige Einträge).
  * Tests: girocode.test.ts, qr.test.ts (Rück-Dekodierung), png.test.ts */
 import { sichtbare, type Baustein } from '../vorlagen/bausteine';
-import { belegSumme, type BelegDokument } from '../vorlagen/dokument';
+import { belegSumme, zweckOhneNummer, type BelegDokument } from '../vorlagen/dokument';
 import { epcPayload, type EpcErgebnis } from './epc';
 import { pngAusMatrix } from './png';
 import { qrKodieren, qrSvg } from './qr';
@@ -54,7 +55,7 @@ export function epcFuer(doc: BelegDokument): EpcErgebnis {
     iban: F.iban,
     bic: F.bic,
     betrag_cent: belegSumme(doc),
-    zweck: doc.nummer || 'Entwurf',
+    zweck: doc.nummer || (doc.nummer === '' ? zweckOhneNummer(doc) : 'Entwurf'),
   });
 }
 

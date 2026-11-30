@@ -84,6 +84,8 @@ describe('Platzhalter', () => {
     expect(ersetzen('{kunde} · {summe}', w)).toBe('Müller & Söhne 100% · 162,98 €');
     expect(ersetzen('Mit freundlichen Grüßen\n{inhaber}', w)).toBe('Mit freundlichen Grüßen\nMax Mustermann');
     expect(ersetzen('{zahlungsziel} Tage', w)).toBe('14 Tage');
+    // ohne Nummer ausgestellt: kein „Entwurf“, die Nummer bleibt leer
+    expect(ersetzen('{art} {nr}', platzhalterWerte({ ...rechnung(), nummer: '' }), false)).toBe('Rechnung');
   });
   it('ersetzen: leere Werte am Rand hinterlassen keine Leerzeilen', () => {
     const w = { ...platzhalterWerte(rechnung()), einleitung: '' };

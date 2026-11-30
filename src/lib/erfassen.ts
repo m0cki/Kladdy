@@ -35,6 +35,8 @@ export interface Vorbelegung {
   termin?: number;
   /** vorbereiteter Beleg ohne Nummer: „Beleg erstellen“ stellt diesen Entwurf mit Nummer aus statt einen neuen */
   entwurf?: number;
+  /** Vorlage des Belegs vorgewählt (Vorlagen › „Damit ausstellen“): eigene Vorlage (id) bzw. Design (id null) */
+  vorlage?: { id: number | null; design: string };
 }
 
 /** `beleg` beim Bearbeiten: gleich „Beleg erstellen“ dieser Art (Einnahme ohne eigenen Beleg, nachträglich). */

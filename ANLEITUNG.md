@@ -147,7 +147,9 @@ Standard ist Kleinunternehmer. Im Kleinunternehmer-Modus gibt es keine USt-Felde
 5. Entgelt als Gesamtsumme **mit Hinweis auf die Steuerbefreiung nach § 19 UStG**
 6. bei Gutschriften das Wort „Gutschrift“
 
-Zusätzlich empfohlen (und in der App Standard): **fortlaufende Rechnungsnummer** und **Leistungsdatum/-zeitraum**.
+Zusätzlich empfohlen: **fortlaufende, einmalige Rechnungsnummer** und **Leistungsdatum/-zeitraum**. Die Belegnummer
+trägt man in der App standardmäßig selbst ein (Vorschlag aus dem Nummernkreis, automatisch per Einstellung); doppelte
+Nummern meldet sie nur als Hinweis, die Verantwortung für Eindeutigkeit liegt beim Nutzer (§5 Regeln, §6.6).
 Kleinunternehmer-Rechnungen dürfen laut § 34a UStDV **immer als normales PDF/Papier** verschickt werden.
 Eine E-Rechnung ist für sie also nicht nötig.
 
@@ -559,7 +561,7 @@ CREATE TABLE buchungen (
   lieferant TEXT,                              -- bei Ausgaben: Geschäft als Freitext, z. B. „Aral Tankstelle“
   art TEXT NOT NULL DEFAULT 'zahlung' CHECK (art IN ('zahlung','afa','pauschale')),  -- afa/pauschale = ohne Geldfluss
   zahlungsart TEXT CHECK (zahlungsart IN ('bar','bank','paypal')),  -- bank = Überweisung/Karte; NULL nur bei art <> 'zahlung'
-  belegnummer TEXT,                            -- QU-/RE-Nummer bzw. Nummer auf dem Fremdbeleg
+  belegnummer TEXT,                            -- QU-/RE-Nummer bzw. Nummer auf dem Fremdbeleg; NULL bei Beleg ohne Nummer
   beschreibung TEXT NOT NULL,
   extra_json TEXT,                             -- z. B. Bewirtung {anlass, teilnehmer, ort}, Geschenk {empfaenger}
   rechnung_id INTEGER REFERENCES rechnungen(id),
@@ -587,7 +589,7 @@ CREATE TABLE nummernkreise (
 CREATE TABLE rechnungen (
   id INTEGER PRIMARY KEY,
   art TEXT NOT NULL CHECK (art IN ('rechnung','quittung','angebot','eigenbeleg','gutschrift','storno')),
-  nummer TEXT UNIQUE,                          -- NULL solange Entwurf
+  nummer TEXT,                                 -- NULL = Entwurf; '' = ausgestellt ohne Nummer; seit 0013 NICHT eindeutig (s. Regeln)
   status TEXT NOT NULL CHECK (status IN ('entwurf','offen','bezahlt','storniert','angenommen','abgelehnt')),
   kunde_id INTEGER REFERENCES kunden(id),      -- Quittung/Rechnung/Angebot: Kunde (neu angelegt beim Finalisieren);
                                                -- Eigenbeleg: kein Kunde, Empfänger = Geschäft (Freitext in kunde_name)
@@ -669,8 +671,38 @@ CREATE TABLE protokoll (                         -- GoBD-Änderungsprotokoll
 
 Regeln:
 - Buchungen mit `zahlungsdatum <= festschreibungen.bis_datum` sind schreibgeschützt (UI **und** Trigger in SQLite).
-- Rechnungs- und Buchungsnummer werden atomar vergeben:
-  `UPDATE nummernkreise SET naechste = naechste + 1 WHERE id = ? RETURNING naechste - 1`.
+- Automatische Nummern (Buchung, Kunde, Belege und Stornobelege bei eingeschalteter Automatik) werden atomar vergeben:
+  `UPDATE nummernkreise SET naechste = naechste + 1 WHERE id = ? RETURNING naechste - 1`. Schon vergebene Nummern
+  (in der Tabelle oder im Protokoll einer gelöschten Zeile) werden dabei übersprungen, automatisch gibt es keine Nummer
+  zweimal (`nummern.rs` `vergeben_mit`). Buchungs- und Kundennummern bleiben immer automatisch und eindeutig (`UNIQUE`).
+- **Belegnummern sind frei** (Entscheidung vom 29.11.2026, Migration 0013): Quittung, Rechnung, Angebot und Eigenbeleg
+  bekommen ihre Nummer standardmäßig vom Nutzer (§6.6), automatisch nur mit der Einstellung `belegnummern_auto` (fehlt =
+  aus). `rechnungen.nummer` ist deshalb **nicht eindeutig**: Eine Nummer vom Quittungsblock, aus dem alten Programm oder
+  zweier Blöcke kann schon vorkommen; die App weist darauf hin, sperrt aber nicht – die Verantwortung für eindeutige
+  Rechnungsnummern (§ 14 Abs. 4 Nr. 4 UStG) liegt beim Nutzer. Hart abgelehnt werden nur mehr als 60 Zeichen und
+  Zeilenumbrüche/Steuerzeichen. **Leere Nummer ist erlaubt** (Entscheidung vom 30.11.2026): ohne Automatik und mit leerem
+  Feld wird der Beleg **ohne Nummer ausgestellt** und festgeschrieben wie jeder andere; gespeichert als `nummer = ''`.
+  Entwurf heißt immer `nummer IS NULL` (die GoBD-Trigger aus 0007 greifen über `IS NOT NULL` auch bei ''), Prüfung
+  ausgestellt/Entwurf nur über NULL (`ist_ausgestellt` in `rechnungen.rs`, `istAusgestellt` in `lib/numbering.ts`), nie
+  über die Wahrheit des Texts. `buchungen.belegnummer` bleibt dann NULL; der Zähler bleibt unberührt; der Hinweis „gibt
+  es schon“ und die übersprungenen Nummern ignorieren ''. Anzeige überall „ohne Nr.“ (`nummerText`, `belegName`; Rust
+  `nummer_anzeige`), in der Liste nach Nr. sortiert am Ende des Registers; Blatt und PDF ohne „Nr.“-Zeile und ohne
+  ENTWURF-Wasserzeichen; GiroCode-Verwendungszweck Kunde + Belegdatum (EPC-Grenzen); PDF-Name „Quittung 2026-10-14.pdf“.
+  Rust setzt die Regel in der Ausstell-Transaktion durch (`eigene_uebernehmen`: Zähler ggf. weiter), Protokoll mit
+  `nummer_manuell`, bei schon vorhandener Nummer `nummer_doppelt`, ohne Nummer `nummer_leer: true`. Belege werden **überall per ID** verknüpft und gesucht (Storno
+  `storno_von_id`, Buchung `rechnung_id`, Termin, PDF, Scan), nie per Nummer; der gewöhnliche Index `rechnungen_nummer`
+  dient nur Suche und Hinweis. **Stornobelege folgen derselben Regel** (Entscheidung vom 30.11.2026, `nummer_festlegen`
+  in `rechnungen.rs`, gemeinsam mit dem Ausstellen; Kreis des Originals, Jahr von heute): eingetragene Nummer aus dem
+  Storno-Dialog (`beleg_stornieren` mit `eigeneNummer`), sonst mit Automatik die nächste freie, sonst ohne Nummer ('');
+  Protokoll des Stornobelegs ebenso mit `nummer_manuell`/`nummer_doppelt`/`nummer_leer`. Jeder Wert ist in LaTeX (escape.ts),
+  Dateinamen (Ablage per sha256), `mailto:` (encodeURIComponent) und GiroCode (einzeilig, Längengrenze) sicher.
+- **Migration 0013** hebt nur das `UNIQUE` auf: Der Neubau der Tabelle wäre hier unsicher (in der Migrations-Transaktion
+  bleibt `foreign_keys` an, `RENAME` zöge die Fremdschlüssel von Positionen, Buchungen, Belegen und Storni mit, `DROP`
+  löschte kaskadierend), daher per `writable_schema` nur „UNIQUE“ aus der Spaltendefinition und der automatische Index
+  wird ein gewöhnlicher, danach `DROP INDEX` + `CREATE INDEX rechnungen_nummer`; Vor- und Nachbedingungen bricht die
+  Migration bei Abweichung ab. Tests in `datenbank.rs` (`migration_0013_hebt_nur_unique_auf`, `sicherung_vor_0013`,
+  `umbenennen_zieht_fremdschluessel_mit`): alle Zeilen gleich, Schema bis auf den Index gleich, integrity/foreign_key_check
+  sauber, GoBD-Trigger greifen weiter; vorher die übliche Sicherung `kladdy-vor-migration-0013-…`.
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
   Storno-Buchung (`storno_von_id`), die ursprüngliche Buchung bleibt erhalten.
@@ -836,8 +868,10 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
    - **Einnahme:** Abschnitt „Beleg zum Ertrag“ (Beschriftung wie im Prototyp) mit drei Wegen: **Beleg erstellen** (Standard) ·
      **Offene Rechnung zuordnen** · **Ohne eigenen Beleg**. Bei „Beleg erstellen“ wählt man nur die **Art: Quittung | Rechnung**
      (Vorauswahl aus Einstellungen → Belege, Standard Quittung; bei Rechnung zusätzlich „bereits bezahlt | noch offen“),
-     dazu eine **Vorlage** (Standard oder eigene aus dem Baukasten §7); angezeigt wird die Nummer, die vergeben wird
-     („erhält Nr. QU-2026-105“). Ein dezenter Hinweis bei Quittung + Bar: „Will der Kunde die Arbeitskosten absetzen
+     dazu eine **Vorlage** (Standard oder eigene aus dem Baukasten §7) und das Feld **„Belegnummer“** wie in der Maske
+     (§6.6): standardmäßig selbst eintragen, daneben „Vorschlag: QU-2026-105 übernehmen“; leer sperrt nicht, Hinweis (warn)
+     „Ohne Belegnummer – der Beleg wird ohne Nummer ausgestellt.“ (§5 Regeln). Mit eingeschalteter Automatik „Automatisch · …“ oder „Eigene Nummer“ und „erhält Nr.
+     QU-2026-105“ (schon vergebene Nummern übersprungen); ohne Automatik verspricht keine Anzeige eine Nummer. Ein dezenter Hinweis bei Quittung + Bar: „Will der Kunde die Arbeitskosten absetzen
      (§ 35a)? Dann Rechnung – absetzbar nur bei Überweisung.“
      **Positionen statt Beschreibung:** Bei „Beleg erstellen“ steht im Kasten eine Positionen-Liste wie in der Maske
      (Beschreibung, Menge, Einzelpreis; Zeilen hinzufügen/entfernen, z. B. jedes Kfz einer Autoreinigung einzeln). Das Feld
@@ -938,6 +972,23 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   dafür. „Offen“ = offene Rechnungen plus für geplante Termine vorbereitete Belege; „Bezahlt“ = bezahlte Rechnungen,
   Quittungen und gebuchte Eigenbelege; Entwürfe, Angebote und Stornos nur unter „Alle“. Spalten: Nr. · Art · Kunde · Betreff ·
   Datum · Fällig/Zahlung · Betrag · Status; Kunde als Text; unten nur die Anzahl.
+- **Belegdateien in der Liste (Art „Scan“):** Belege ist der Ort zum Erstellen **und** zum Wiederfinden der abgelegten
+  Dateien. Jede Zeile aus `belege`, die **nicht** zu einem Kladdy-Beleg gehört, erscheint als eigene Zeile: ausgeschlossen
+  sind Dateien mit `rechnung_id` (das abgelegte PDF eines ausgestellten Belegs – Art `rechnung_pdf`, hängt zusätzlich an
+  dessen Zahlung – und das unterschriebene Exemplar), jede Zeile der Art `rechnung_pdf` und jede, auf die ein Beleg als
+  `pdf_beleg_id`/`scan_beleg_id` zeigt. Übrig bleiben die an Buchungen angehängten Fremdbelege (PDF, Foto, E-Rechnung),
+  auch nach dem Löschen der Buchung (`buchung_id` NULL, §6.4 Schritt 8). Spalten: **Nr.** = Belegnummer der Buchung,
+  sonst ihre Buchungsnummer, sonst „—“ · **Art** „Scan“ mit Dateisymbol (Tooltip: Originalname und Dateityp) · **Kunde**
+  (per ID) bzw. Geschäft als Text · **Betreff** = Beschreibung der Buchung, sonst der Dateiname (beides vorhanden ⇒
+  Dateiname klein darunter) · **Datum** = Belegdatum der Buchung, sonst Zahlungsdatum, sonst Tag der Ablage (danach
+  filtert der Zeitraum) · **Fällig/Zahlung** = Zahlungsdatum · **Betrag** der Buchung (Ausgabe mit „−“ als Text, Einnahme
+  ohne Vorzeichen, storniert durchgestrichen; ohne Buchung „—“) · **Status** ohne Menü: „Gebucht“ (`--pos`), „Storniert“
+  (durchgestrichen) bzw. „Ohne Buchung“ (neutral). Reiter: immer unter **„Alle“**, mit gebuchter (nicht stornierter)
+  Buchung auch unter **„Bezahlt“**, **nie** unter „Offen“; die Zähler zählen sie mit, Suche (Nummer, Buchungsnummer,
+  Kunde/Geschäft, Beschreibung, Dateiname, Betrag) und Sortierung gehen über alle Zeilen. Klick auf die Zeile öffnet die
+  Buchung in der Erfassen-Schublade (wie „gebucht als …“), ohne bzw. mit stornierter Buchung die Datei; das Symbol ↗ rechts
+  öffnet immer die Datei im Standardprogramm. Dateien ändern sich nie (GoBD): kein Status-Menü, kein erneutes Verknüpfen
+  (der Trigger aus 0012 verbietet NULL ⇒ Wert). Logik `src/lib/scans.ts`, Lesen `ladeScans` in `lib/queries/belege.ts`.
 - **Zeitraum** rechts im Seitenkopf (neben „Vorlagen“ und „Neu“): **Monat · Quartal · Jahr · Gesamt** mit ‹ › (wie Ein- & Ausgänge, dazu „Gesamt“) (Standard beim Start:
   aktueller Monat), gefiltert nach Belegdatum. Ausnahmen: „Offen“ zeigt immer **alle** offenen Rechnungen (Überfällige
   zuerst, rot); die Suche durchsucht alle Zeiträume.
@@ -957,6 +1008,33 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
 - **Finalisieren** (= Ausstellen; Knopf in der Maske, bei Quittung „Finalisieren & buchen“): vergibt die Nummer, erzeugt das
   PDF, speichert es als Beleg, friert die Daten ein (`snapshot_json`, Kundendaten als Schnappschuss) und legt einen neuen
   Kunden an, falls der Name noch unbekannt ist. Danach keine Änderung mehr, nur noch **Stornorechnung**.
+- **Belegnummer** (Maske und Beleg-Kasten der Erfassen-Schublade, gemeinsames Feld `NummerFeld.tsx`; Entscheidung vom
+  29.11.2026, §5 Regeln): **standardmäßig trägt man die Nummer selbst ein**, z. B. die vom Quittungsblock oder aus dem
+  alten Programm; daneben der Chip „Vorschlag: RE-2026-015 übernehmen“ aus dem Nummernkreis. **Leer sperrt nicht**
+  (Entscheidung vom 30.11.2026): Hinweis (warn) „Ohne Belegnummer – der Beleg wird ohne Nummer ausgestellt.“, der
+  Pflichtangaben-Check meldet „ohne Nummer“ als offen, nicht als Fehler; ausgestellt wird mit `nummer = ''` (§5 Regeln),
+  angezeigt als „ohne Nr.“, Blatt und PDF ohne Nummernzeile.
+  Mit der Einstellung **„Belegnummern automatisch vergeben“** (§6.10) wie bisher Umschalter „Automatisch · RE-2026-015“ |
+  „Eigene Nummer“. Live-Rückmeldung (`eigeneNummerPruefen` in `lib/numbering.ts`): **hart (rot)** nur mehr als 60 Zeichen
+  und Zeilenumbrüche/Steuerzeichen; **nur Hinweis (warn), Ausstellen möglich:** „Diese Nummer gibt es schon: Rechnung
+  RE-2026-005 vom 03.11.2026“ (dazu „Rechnungsnummern sollten rechtlich eindeutig sein – jede Nummer nur einmal
+  vergeben.“) und „Enthält Zeichen außer Buchstaben, Ziffern und - _ / . – das geht, ist aber unüblich“. Passt die Nummer
+  ins Muster und liegt über dem Zähler: „Nächster Vorschlag danach: …“ (mit Automatik „Automatische Nummern laufen danach
+  ab … weiter“); darunter: der Zähler bleibt. Blatt und Check zeigen die Nummer schon vorher (`nummer_vorschau`, nie
+  gespeichert). Die Eingabe steht im Entwurf (`entwurf_json.eigene_nummer`), vergeben wird erst beim Ausstellen –
+  verbindlich in Rust (§5 Regeln), Protokoll mit `nummer_manuell` und ggf. `nummer_doppelt`. Ein aus einem Angebot
+  umgewandelter Rechnungsentwurf bekommt seine Nummer beim Ausstellen in der Maske.
+  **Stornobeleg** (Entscheidung vom 30.11.2026): dieselbe Einstellung. Mit Automatik vergibt Rust die nächste Nummer aus
+  dem Kreis des Originals (wie bisher). Ohne Automatik zeigt der Storno-Dialog (`BelegDialog.tsx`, „Stornieren …“ und
+  „Als Rechnung neu ausstellen“, auch „Rückgängig“ nach dem Erfassen) dasselbe `NummerFeld` „Nummer des Stornobelegs“:
+  Chip „Vorschlag: QU-2026-016 übernehmen“ (nächste freie im Kreis des Originals, Jahr von heute), dieselben Hinweise
+  (gibt es schon, unübliche Zeichen); leer ⇒ Hinweis „Ohne Belegnummer – der Stornobeleg wird ohne Nummer ausgestellt.“,
+  der Stornobeleg bekommt `nummer = ''` („ohne Nr.“) und ist trotzdem ausgestellt und festgeschrieben. Nichts davon sperrt
+  (hart nur Steuerzeichen/Länge wie oben). Passt die Nummer ins Muster und liegt über dem Zähler, läuft der Zähler dahinter
+  weiter. Eine eingetragene Nummer hat in Rust wie beim Ausstellen Vorrang, auch mit Automatik (der Dialog zeigt das Feld
+  dann nicht).
+  Alle Anzeigen der nächsten Nummer (Neu-Menü, Maske, Erfassen, Vorlagen, Einstellungen) überspringen schon vergebene
+  Nummern; ohne Automatik heißen sie „Vorschlag“ und versprechen keine Nummer.
 - Aktionen: PDF öffnen, im Finder zeigen, **per Mail senden** (`mailto:`), als bezahlt markieren (Datum + Zahlungsweg ⇒
   Einnahme; Toast mit „Einnahme ansehen“, in der Maske ist „gebucht als 2026-0042“ ein Link auf die Buchung), duplizieren, Angebot ⇒ Rechnung umwandeln, unterschriebenes Exemplar anhängen.
 - **Quittung** ⇒ A5 quer, „Betrag in Worten“ automatisch; bis 250 € Kleinbetragsrechnung (Hinweis in der Maske).
@@ -969,7 +1047,10 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   (Prototyp: `prototyp/js/qr.js`, gegen zwei unabhängige Decoder getestet).
 
 ### 6.7 Vorlagen (Baukasten) → siehe §7
-Erreichbar über den Button „Vorlagen“ auf Belege (kein eigener Menüpunkt), mit Rücklink.
+Erreichbar über den Button „Vorlagen“ auf Belege (kein eigener Menüpunkt), mit Rücklink. Im Seitenkopf ein Knopf je Art
+(„Quittung ausstellen“ · „Rechnung ausstellen“ · „Angebot schreiben“ · „Eigenbeleg ausstellen“), der den Beleg mit der
+gezeigten Vorlage beginnt – auf demselben Weg wie Belege › Neu (Quittung und Rechnung in der Erfassen-Schublade, sonst
+die Maske); ohne Datenbank gesperrt („Nur in der Mac-App“).
 
 ### 6.8 Kunden
 Wofür: sehen, **wie oft und wann** man bei einem Kunden war und **was gemacht wurde**. Keine Lieferanten (Geschäfte bei Ausgaben
@@ -1056,6 +1137,16 @@ PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Ken
 mit Vorschau) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Tectonic-Pfad; Demo-Daten
 laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Über Kladdy** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen).
+
+**Nummernkreise:** oben der Schalter **„Belegnummern automatisch vergeben“** (`einstellungen['belegnummern_auto']`,
+Standard aus; Suchbegriff `belegnummern-auto`). Aus: Belegnummern trägt man beim Ausstellen selbst ein, Muster und Zähler
+der Belegkreise dienen nur **für Vorschläge** (Beschriftung „· für Vorschläge“, Chip „Vorschlag“). An: fortlaufend wie
+bisher, einzelne Belege können trotzdem eine eigene Nummer bekommen (§6.6). Darunter der Hinweis „Rechnungsnummern sollten
+rechtlich eindeutig sein – jede Nummer nur einmal vergeben.“ mit dem Satz, dass die Verantwortung dafür (§ 14 UStG) beim
+Nutzer liegt. Buchungs- und Kundennummern bleiben immer automatisch. Muster mit Vorschau und die nächste Nummer je Kreis;
+die nächste Nummer lässt sich setzen, auch **senken** („Übernehmen“, Hinweis „Schon vergebene Nummern werden übersprungen
+– keine Nummer wird doppelt vergeben.“); das Jahr läuft nie zurück, jede Änderung steht im Protokoll. Der Chip zeigt die
+Nummer, die als nächste vergeben bzw. vorgeschlagen wird (vergebene übersprungen).
 
 **Datensicherung** (im Prototyp umgesetzt, Ziel dort simuliert): Umschalter **„Sicherung speichern auf: Diesem Mac · USB-Stick ·
 iCloud Drive“** (in der App: Ordner wählen), darunter ein Statuskasten, dann „Jetzt sichern“ und „Wiederherstellen …“.
@@ -1149,7 +1240,9 @@ Firmenkopf mit großem fettem Namen in Versalien, „QUITTUNG“ in Versalien, �
   `ist_standard` hat keine Bedeutung mehr (neue Zeilen 0). Reine Logik: `src/lib/vorlagen/eigene.ts`.
 - **Seite „Vorlagen“:** Eine Leiste über dem Baukasten zeigt die Designs und die eigenen Vorlagen der Art (Haken = aktiv,
   Zusatz „eigene“) mit „Neue Vorlage“, Umbenennen (Stift) und Entfernen (Papierkorb, nur eigene); darunter
-  „Neue Quittungen verwenden „…“ · Diese verwenden“. Zeigen und Bearbeiten ändern nie die aktive Vorlage (außer bei der
+  „Neue Quittungen verwenden „…“ · Diese verwenden“. Im Seitenkopf neben dem Art-Umschalter „Quittung ausstellen“ usw.
+  (§6.7): speichert ausstehende Änderungen, dann Erfassen-Schublade bzw. Maske mit dieser Vorlage
+  (`erfassen({ beleg, vorlage })` bzw. `/belege/neu?art=…&vorlage=eigen:12`). Zeigen und Bearbeiten ändern nie die aktive Vorlage (außer bei der
   automatischen Kopie des aktiven Designs, s. o.). „Zurücksetzen“ gibt es nur bei eigenen Vorlagen (Bausteine ihres
   Designs, mit Rückgängig). Zuletzt gezeigte Vorlage je Art in localStorage (`kladdy.vorlagen.v1`), Adresse
   `?art=quittung&design=formular` bzw. `&design=eigen:12`. Knopf **„Firmendaten“** in der Leiste über dem Blatt (ebenso
@@ -1247,10 +1340,11 @@ kursiv oder unterstrichen setzen (`src/lib/vorlagen/formatierung.ts`).
     „Nr. ___“ im Titel; eine Firmenkopf-Zeile mit so einem Platzhalter bleibt stehen.
   - **Unterschrift:** „Ort, Datum“ bleibt leer (auch mit „vorausfüllen“), die Linien bleiben.
   - **Kein Beleg:** kein Wasserzeichen, kein „Entwurf“, keine Nummer, nichts gespeichert oder abgelegt (GoBD: Nummern
-    erst beim Ausstellen). PDF heißt `Kladdy-Blanko-<Art>.pdf`. Unter der Vorschau ein Hinweis: von Hand
-    ausgefüllte Quittungen trotzdem buchen (Durchschlag oder Kopie aufbewahren, Einnahme über „+ Erfassen“), beim
-    Eigenbeleg die Ausgabe; eine Rechnung von Hand bekommt eine eigene fortlaufende Nummer, die beim Buchen der Einnahme
-    als Beleg-Nr. eingetragen wird.
+    erst beim Ausstellen). PDF heißt `Kladdy-Blanko-<Art>.pdf`. Unter der Vorschau ein Hinweis je Art: Quittung von
+    Hand trotzdem buchen (Buchungsnummer ins Feld „Buchungs-Nr.“; eine eigene Nummer des Zettels als Beleg-Nr. oder beim
+    späteren Ausstellen als „Eigene Nummer“, §6.6); Eigenbeleg mit eigener Nummer und Ausgabe buchen oder gleich
+    „Eigenbeleg ausstellen“; Rechnung und Angebot mit Nummer über den Knopf „Rechnung ausstellen“ bzw. „Angebot
+    schreiben“ oben (§6.7), mit dieser Vorlage.
   - **Pflichtangaben-Check:** prüft weiter, ob die Vorlage jede Angabe druckt, und die Firmendaten; Werte des Belegs
     gelten als offen („wird von Hand eingetragen“, Nummer „von Hand fortlaufend eintragen“, Kunde „Anschrift Pflicht
     über 250 €“). Fußzeile „Geprüft für die Blanko-Vorlage (Werte werden von Hand eingetragen)“.
@@ -1973,7 +2067,7 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      (ohne Protokoll je Zeile, nichts festgeschrieben). Tectonic: `src-tauri/src/tectonic.rs` (`tectonic_finden` in der
      Reihenfolge aus §3.1, für `compile_latex` wiederverwendbar; `tectonic_suchen`, `tectonic_pfad_pruefen`,
      `tectonic_pruefen` mit `--version` und Zeitlimit), eigener Pfad in `einstellungen['tectonic_pfad']`
-- **Nächste Migration:** `0013` (`0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
+- **Nächste Migration:** `0014` (`0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
 - **Phase 1 abgeschlossen.** Weiter mit **Phase 2** in Teilen (je ein PR): 1. Diagramm-Komponenten (§9.6, §9.5) ·
   2. Auswertung mit großem Umschalter + Überblick (§6.9.1) · 3. Liquidität (§6.9.2) · 4. Suche/Befehlspalette ⌘K (§6.2)
 - **Phase 2 in Teilen:**
@@ -2067,7 +2161,7 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      `rechnung_id` (eine schon erfasste Zahlung wird verknüpft), Termin ⇒ erledigt. Danach setzt Tectonic das PDF aus dem
      Schnappschuss, `beleg_pdf_ablegen` legt es genau einmal ab (scheitert das, bleibt der Beleg gültig, „PDF erzeugen“
      holt es nach). „Bezahlt“ bucht genau eine Einnahme, „doch offen“ bucht sie gegen; Angebot offen/abgelehnt,
-     „In Rechnung umwandeln“ = angenommen; Storno = Stornobeleg (Art `storno`, eigene Nummer, negative Positionen) +
+     „In Rechnung umwandeln“ = angenommen; Storno = Stornobeleg (Art `storno`, Nummer wie beim Ausstellen, §6.6, negative Positionen) +
      Gegenbuchung. **Migration 0007** (`zahlungsart`, `entwurf_json`, Indizes, ein Beleg höchstens einmal storniert,
      Trigger: ausgestellte Belege und ihre Positionen nie löschen/ändern außer Status, `bezahlt_am`, `zahlungsart` und
      einmalig PDF/Scan/Schnappschuss; `storniert` ist endgültig). Frontend: Liste `src/pages/Belege.tsx` (Alle · Offen ·
@@ -2477,8 +2571,13 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
 - LaTeX: Nutzerwerte immer über lib/latex/escape.ts. Tectonic nur mit --untrusted aufrufen.
 - Kunden immer per ID verknüpfen, nie per Name. Kundenfelder: Vorschläge „Name · K-0012“, bei gleichem Namen nachfragen.
 - GoBD: Festgeschriebene/finalisierte Daten nie ändern oder löschen → Storno. Jede Änderung ins Protokoll.
-  Nummern atomar und erst beim Ausstellen vergeben (Entwürfe, auch für Termine vorbereitete, haben keine Nummer), nie
-  wiederverwenden. Kundendaten beim Ausstellen als Schnappschuss in den Beleg. Belege nie überschreiben.
+  Belegnummern trägt standardmäßig der Nutzer ein; doppelte Nummern und unübliche Zeichen sind nur Hinweise
+  (Entscheidung vom 29.11.2026, Verantwortung nach § 14 UStG beim Nutzer); automatische Belegnummern optional per
+  Einstellung. Buchungs- und Kundennummern bleiben automatisch und eindeutig. Nummern erst beim Ausstellen vergeben
+  (Entwürfe, auch für Termine vorbereitete, haben keine Nummer), automatische atomar und nie wiederverwenden; leere
+  Nummer erlaubt, dann ohne Nummer ausgestellt (nummer ''); Entwurf = nummer NULL. Belege immer per ID verknüpfen, nie
+  per Nummer.
+  Kundendaten beim Ausstellen als Schnappschuss in den Beleg. Belege nie überschreiben.
 - Quittung = Zahlungsbestätigung, immer bezahlt (Standard bei Einnahmen); Rechnung = Zahlungsaufforderung, offen oder bezahlt.
 - Mehrschritt-Vorgänge (finalisieren, stornieren, festschreiben, backup) als Rust-Command mit Transaktion.
 - Datenbank nur in appDataDir, nie in iCloud Drive. Schema nur per nummerierter Migration ändern (Updates!), vorher Backup.

@@ -882,7 +882,8 @@ async fn loesch_hindernis(
             None => format!("Zu {wer}"),
         };
         return Ok(Some(format!(
-            "{zu} ist {art_text} {beleg_nr} ausgestellt. {pronomen} bleibt erhalten{folge}"
+            "{zu} ist {art_text} {} ausgestellt. {pronomen} bleibt erhalten{folge}",
+            crate::nummern::nummer_anzeige(&beleg_nr)
         )));
     }
     let anlage: Option<String> = sqlx::query_scalar(

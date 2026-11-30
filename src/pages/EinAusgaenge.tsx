@@ -58,6 +58,7 @@ import { vielleichtLoeschbar } from '../lib/loeschen';
 import { storniereMitNachfrage } from '../lib/storno';
 import { teile } from '../lib/suche';
 import { formatBetrag } from '../lib/money';
+import { nummerText } from '../lib/numbering';
 import { zeitraum } from '../lib/zeitraum';
 import { useUi } from '../store/ui';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -481,7 +482,8 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
   const s = sperre(b);
   const storniert = s === 'storniert';
   const wer = gegenueber(b);
-  const nr = b.belegnummer || b.rechnung_nummer || '';
+  // Beleg ohne Nummer ausgestellt (rechnung_nummer ''): Verweis „ohne Nr.“
+  const nr = b.belegnummer || (b.rechnung_id != null ? nummerText(b.rechnung_nummer) : '');
   const za = b.zahlungsart;
   const ZaIcon = za ? ZAHLUNGSWEG_ICON[za] : null;
   const oeffnen = () => {
@@ -527,7 +529,7 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
         </span>
         <span className="bu-bnr">
           {nr ? (
-            b.rechnung_id != null && b.rechnung_nummer ? (
+            b.rechnung_id != null && b.rechnung_nummer != null ? (
               <Link className="bu-nr-chip" to={`/belege/${b.rechnung_id}`} title="Beleg öffnen">
                 <Hl text={nr} q={q} />
               </Link>
@@ -636,7 +638,7 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
               ) : null}
               {loeschKnopf}
               {s === 'beleg' || s === 'festgeschrieben' || s === 'modul' ? (
-                <span className="icon-btn sm bu-lock" tabIndex={0} title={s === 'beleg' && b.rechnung_nummer ? `Gehört zu ${b.rechnung_nummer}. ${SPERR_TEXT.beleg}` : SPERR_TEXT[s]}>
+                <span className="icon-btn sm bu-lock" tabIndex={0} title={s === 'beleg' && b.rechnung_id != null ? `Gehört zu ${b.rechnung_nummer || 'einem Beleg ohne Nr.'}. ${SPERR_TEXT.beleg}` : SPERR_TEXT[s]}>
                   <Lock />
                 </span>
               ) : null}

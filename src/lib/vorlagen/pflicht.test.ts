@@ -23,6 +23,36 @@ describe('Pflichtangaben (§ 2.3)', () => {
     expect(pflichtTitel(rechnung(), l)).toBe('Rechnung: alle Pflichtangaben vorhanden');
   });
 
+  it('eigene Nummer: als Hinweis, ungültig ⇒ nicht ok', () => {
+    const eigen = punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: ' RE-2026-012 ' }), 'Fortlaufende Nummer');
+    expect(eigen).toMatchObject({ ok: true, offen: true });
+    expect(eigen.hint).toContain('eigene Nummer RE-2026-012');
+    const fehler = punkt(
+      pflichtCheck(rechnung(), standardVorlage('rechnung'), { eigene_nummer: '', eigene_nummer_fehler: 'Bitte eine Belegnummer eintragen.' }),
+      'Fortlaufende Nummer',
+    );
+    expect(fehler).toMatchObject({ ok: false, hint: 'Bitte eine Belegnummer eintragen.' });
+    // leer = wie automatisch
+    expect(punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: null }), 'Fortlaufende Nummer').hint).toContain(
+      'RE-2026-007',
+    );
+  });
+
+  it('ohne automatische Vergabe: kein Versprechen einer Nummer, nur der Vorschlag', () => {
+    const offen = punkt(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', automatisch: false }), 'Fortlaufende Nummer');
+    // leer sperrt nicht: ohne Nummer ausgestellt
+    expect(offen).toMatchObject({ ok: true, offen: true, hint: 'ohne Nummer – wird ohne Nummer ausgestellt (Vorschlag RE-2026-007)' });
+    expect(pflichtOk(pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: '', automatisch: false }))).toBe(true);
+    // ausgestellt ohne Nummer (nummer '')
+    const aus = punkt(pflichtCheck({ ...rechnung(), nummer: '' }, standardVorlage('rechnung')), 'Fortlaufende Nummer');
+    expect(aus).toMatchObject({ ok: true, hint: 'ohne Nummer ausgestellt' });
+    const eingetragen = punkt(
+      pflichtCheck(rechnung(), standardVorlage('rechnung'), { naechste_nummer: 'RE-2026-007', eigene_nummer: 'RE 7', automatisch: false }),
+      'Fortlaufende Nummer',
+    );
+    expect(eingetragen).toMatchObject({ ok: true, hint: 'Nummer RE 7 – wird beim Finalisieren vergeben' });
+  });
+
   it('§ 19-Baustein entfernt ⇒ nicht ok (Kleinunternehmer)', () => {
     const v = standardVorlage('rechnung').filter((b) => b.typ !== 'steuerhinweis');
     const l = pflichtCheck(rechnung(), v);

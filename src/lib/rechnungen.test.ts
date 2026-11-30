@@ -3,6 +3,7 @@ import {
   anschriftLesen,
   anschriftText,
   artWechseln,
+  belegName,
   buchungstextAus,
   betreffSetzen,
   faelligAus,
@@ -13,6 +14,7 @@ import {
   formularSumme,
   formularZuDaten,
   formularZuDokument,
+  heuhaufen,
   listenBetrag,
   neuesFormular,
   parseMenge,
@@ -22,6 +24,7 @@ import {
   preisEingabe,
   statusMenue,
   statusSchluessel,
+  vergleiche,
   type BelegFormular,
   type BelegZeile,
   type KundeAnschrift,
@@ -162,6 +165,46 @@ describe('Liste', () => {
     );
     expect(listenBetrag(zeile({ art: 'eigenbeleg', summe_cent: 450 }))).toBe('\u22124,50\u00a0€');
     expect(listenBetrag(zeile({ art: 'storno', summe_cent: -15_300 }))).toBe('\u2212153,00\u00a0€');
+  });
+});
+
+describe('ohne Nummer ausgestellt (nummer \'\')', () => {
+  const alle = [
+    zeile({ id: 1, nummer: 'RE-2026-001', datum: '2026-10-01' }),
+    zeile({ id: 2, art: 'quittung', nummer: '', status: 'bezahlt', datum: '2026-10-12', kunde_name: 'Anna Schmidt', summe_cent: 4_000, betreff: 'Fenster' }),
+    zeile({ id: 3, art: 'quittung', nummer: null, status: 'entwurf', datum: '2026-10-20', kunde_name: null }),
+    zeile({ id: 4, art: 'quittung', nummer: 'QU-2026-002', status: 'bezahlt', datum: '2026-10-05' }),
+  ];
+
+  it('zählt als ausgestellt, nicht als Entwurf', () => {
+    expect(passtReiter(alle[1], 'bezahlt')).toBe(true);
+    expect(passtReiter(alle[1], 'entwuerfe')).toBe(false);
+    expect(passtReiter(alle[2], 'entwuerfe')).toBe(true);
+    const r = filtere(alle, { reiter: 'alle', q: '', zeitraum: null, sortierung: { feld: 'nr', richtung: -1 }, heute: HEUTE });
+    expect(r.reiter.entwuerfe).toBe(1);
+    expect(r.reiter.bezahlt).toBe(2);
+  });
+
+  it('nach Nr. sortiert: ans Ende des Registers, vor den Entwürfen, in beide Richtungen', () => {
+    const ab = [...alle].sort((a, b) => vergleiche(a, b, { feld: 'nr', richtung: -1 })).map((z) => z.id);
+    expect(ab).toEqual([4, 1, 2, 3]);
+    const auf = [...alle].sort((a, b) => vergleiche(a, b, { feld: 'nr', richtung: 1 })).map((z) => z.id);
+    expect(auf).toEqual([1, 4, 2, 3]);
+  });
+
+  it('Suche findet „ohne Nr.“, nicht „Entwurf“', () => {
+    expect(heuhaufen(alle[1])).toContain('ohne nr');
+    expect(heuhaufen(alle[1])).not.toContain('entwurf');
+    const suche = (q: string) => filtere(alle, { reiter: 'alle', q, zeitraum: null, sortierung: { feld: 'nr', richtung: -1 }, heute: HEUTE }).zeilen.map((z) => z.id);
+    expect(suche('ohne nr')).toEqual([2]);
+    expect(suche('entwurf')).toEqual([3]);
+  });
+
+  it('belegName', () => {
+    expect(belegName(alle[0])).toBe('RE-2026-001');
+    expect(belegName(alle[1])).toBe('Quittung ohne Nr.');
+    expect(belegName(alle[2])).toBe('Entwurf');
+    expect(belegName(alle[2], 'Quittung')).toBe('Quittung');
   });
 });
 
@@ -366,5 +409,45 @@ describe('Formular', () => {
     const k = formularZuDaten({ ...q, vorlageDesign: 'klassisch' }, KUNDEN);
     expect(k.ok && k.daten.zusatz).toEqual({});
     expect(artWechseln(q, 'rechnung')).toMatchObject({ vorlageId: null, vorlageDesign: 'klassisch' });
+  });
+
+  it('eigene Nummer: im Entwurf gemerkt, in der Vorschau gezeigt, nie in der Nummer', () => {
+    const q = neuesFormular({ art: 'quittung', betrag: 6_500, text: 'Rasen', name: 'Anna' }, { heute: HEUTE, zielTage: {} });
+    expect(q.eigeneNummer).toBeNull();
+    const mit = { ...q, eigeneNummer: ' Q-77 ' };
+    const d = formularZuDaten(mit, KUNDEN);
+    expect(d.ok && d.daten.zusatz).toEqual({ eigene_nummer: ' Q-77 ' });
+    // Schalter an, aber noch leer: bleibt gemerkt
+    const leer = formularZuDaten({ ...q, eigeneNummer: '' }, KUNDEN);
+    expect(leer.ok && leer.daten.zusatz).toEqual({ eigene_nummer: '' });
+    const doc = formularZuDokument(mit, { kunden: KUNDEN, firma: BEISPIEL_FIRMA, ustModus: 'klein' });
+    expect(doc.nummer).toBeNull();
+    expect(doc.nummer_vorschau).toBe('Q-77');
+    expect(formularZuDokument(q, { kunden: KUNDEN, firma: BEISPIEL_FIRMA, ustModus: 'klein' })).not.toHaveProperty('nummer_vorschau');
+    const zeile = {
+      id: 1,
+      art: 'quittung',
+      kunde_id: null,
+      kunde_name: 'Anna',
+      kunde_adresse: null,
+      kunde_nummer_live: null,
+      kunde_name_live: null,
+      datum: HEUTE,
+      leistung_von: HEUTE,
+      leistung_bis: null,
+      faellig_am: null,
+      betreff: 'Rasen',
+      einleitung: null,
+      schlusstext: null,
+      zahlungsart: 'bar',
+      bezahlt_am: null,
+      vorlage_id: null,
+      termin_id: null,
+      entwurf_json: '{"eigene_nummer":"Q-77"}',
+    };
+    expect(formularAusEntwurf(zeile, [], HEUTE).eigeneNummer).toBe('Q-77');
+    expect(formularAusEntwurf({ ...zeile, entwurf_json: '{"eigene_nummer":5}' }, [], HEUTE).eigeneNummer).toBeNull();
+    // Art wechseln behält den Wunsch
+    expect(artWechseln(mit, 'rechnung').eigeneNummer).toBe(' Q-77 ');
   });
 });
