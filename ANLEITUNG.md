@@ -418,6 +418,9 @@ für die eigene App.
    **Sicherung vor dem Update (umgesetzt 21.11.2026):** `installUpdate()` ruft vor dem Laden
    `sicherung_anlegen('vor-update')` (Kopie der offenen Datenbank nach `sicherungen/vor-update/`). Schlägt sie fehl, wird
    **nichts installiert**: Warn-Toast mit Grund und „Erneut versuchen“, die alte Version läuft weiter (§5 Sicherungen).
+   **Daten überleben jedes Update (umgesetzt 30.11.2026):** Leiter-Test mit eingefrorenen Datenbanken je Release vor jedem
+   Release-Build, geprüfte Sicherung vor Migrationen, Vergleich danach, Sperre bei Downgrade oder abgebrochenem Update;
+   Einzelheiten in §5 „Datensicherheit bei Migrationen und Updates“.
    **Laden und Neustart getrennt (umgesetzt 15.10.2026, `src/lib/updates.ts`):** wie bei Mac-Apps üblich.
    „Jetzt aktualisieren“ lädt und installiert nur (`update.download()` + `update.install()`, Fortschritt im Toast, man
    kann weiterarbeiten). Danach Toast „Update bereit · Jetzt neu starten · Später“. „Später“ (oder Toast wegklicken)
@@ -705,6 +708,67 @@ die Migrationen wie gewohnt (mit eigener Sicherung). Abgelegte Belegdateien und 
 **Schutz der Migrationen (cargo test):** SHA-256 jeder ausgelieferten Migration ist festgehalten (ausgelieferte
 Migrationen nie ändern, für jede neue einen Hash ergänzen); ein Upgrade-Test füllt für jeden Zwischenstand alle
 vorhandenen Tabellen, migriert auf den neuesten Stand und prüft, dass keine Zeile fehlt und Stichwerte gleich bleiben.
+
+### Datensicherheit bei Migrationen und Updates (umgesetzt 30.11.2026)
+
+Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration und jedes App-Update. Durchgesetzt von Tests
+(`src-tauri/src/migrationsschutz.rs`, `datenbank.rs`) und beim Start (`src-tauri/src/datenpruefung.rs`, `src/lib/datenpruefung.ts`).
+
+1. **Leiter-Test mit eingefrorenen Datenbanken** (`fixtures_ueberleben_alle_migrationen`): In `src-tauri/tests/fixtures/`
+   liegt je Release mit neuer Migration eine Datenbank `kladdy-vNNNN.db` (Schema-Stand NNNN) mit realistischen Daten in
+   **jeder** Tabelle (Sonderfälle: festgeschriebene Buchung, Storno-Paar, ausgestellte, stornierte und Entwurfs-Belege,
+   Termin-Entwurf, entknüpfte Belegdatei, anonymisierter Kunde, Sonderzeichen). Erzeugt aus den Migrationen bis NNNN und
+   `kladdy-vNNNN.sql` per `KLADDY_FIXTURE=NNNN cargo test fixture_erzeugen -- --ignored`; danach nie mehr geändert
+   (README im Ordner). Der Test kopiert jede Fixture, migriert sie auf den neuesten Stand und verlangt: keine Tabelle
+   weg, Zeilenzahlen gleich, jeder vorhandene Wert jeder Zeile gleich (Vergleich über den Primärschlüssel, Werte per
+   `quote()`), `integrity_check` „ok“, `foreign_key_check` leer, kein Trigger und kein Index verschwunden, alle
+   GoBD-Trigger da und wirksam (Löschen/Ändern von Protokoll, Belegen, Festschreibungen, festgeschriebenen Buchungen und
+   ausgestellten Belegen scheitert), Schema gleich dem einer frisch migrierten Datenbank. Neue Migrationen sind damit
+   automatisch abgedeckt. **Gewollte Änderungen** an vorhandenen Daten stehen in `datenpruefung::AUSNAHMEN` (Version,
+   Tabelle, Art: neue Zeilen, Zeilen weg, geänderte Spalten, Tabelle oder Trigger weg) und nennen jeweils den Test, der
+   genau das prüft (`ausnahmen_haben_eigene_tests` verlangt, dass es ihn gibt). Heute: 0008 neue Kategorien, 0011
+   `vorlagen_design` und `vorlage_id` der Entwürfe.
+2. **Ausgelieferte Migrationen sind eingefroren:** SHA-256 jeder Datei in `PRUEFSUMMEN`
+   (`ausgelieferte_migrationen_unveraendert`, Meldung „Migration N wurde nach der Auslieferung geändert. Nie ändern, neue
+   Migration anhängen!“); neue Dateien hinten anhängen und ihren Hash ergänzen. Jede Datei in `migrations/` muss in
+   `MIGRATIONEN` stehen (`jede_migrationsdatei_ist_eingetragen`). Zusätzlich prüft der Leiter-Test die sqlx-Prüfsummen
+   (SHA-384) in jeder Fixture.
+3. **Prüfregeln für Migrationsdateien** (`migrationen_ohne_gefaehrliche_befehle`, ohne Kommentare und Zeichenketten
+   gelesen): `DROP TABLE`, `DROP COLUMN`, `DELETE FROM` ohne `WHERE`, `ALTER TABLE … RENAME`, `PRAGMA foreign_keys`,
+   `writable_schema` und eigene Transaktionsbefehle (`BEGIN;`, `COMMIT`, `ROLLBACK`, `SAVEPOINT`; sqlx führt jede Migration
+   schon in einer Transaktion aus) sind nur erlaubt, wenn die Datei eine Markierung trägt:
+   ```sql
+   -- SICHERHEIT: geprüft in migration_0013_schreibt_schema_um
+   ```
+   (eigene Zeile, genau dieses Präfix, danach der Name eines `#[test]` unter `src-tauri/src` oder `src-tauri/tests`, nicht
+   `#[ignore]`; mehrere Markierungen erlaubt). Der Test muss die Wirkung auf vorhandene Daten prüfen (vorher/nachher).
+   Einzige Altlast ohne Markierung: 0006 (Protokoll-Tabelle neu aufgebaut, geprüft in `migration_0006_behaelt_das_protokoll`).
+4. **Sicherung vor Migrationen wird geprüft:** Nach dem `VACUUM INTO` wird die Kopie nur lesend geöffnet:
+   `integrity_check` und Zeilenzahl jeder Tabelle gleich der Quelle. Klappt das nicht, gilt die Sicherung als
+   fehlgeschlagen (Datei bleibt zu, wie bisher), die Kopie wird nicht gelöscht, sondern in `*.db.ungueltig` umbenannt.
+   Sicherungen in `vor-migration/` werden **nie** von der Rotation gelöscht (nur `automatisch/` rotiert; Test
+   `rotation_loescht_nur_automatische_mit_passendem_namen`).
+5. **Vergleich nach der Migration:** Hat dieser Start vor Migrationen gesichert, ruft `src/lib/db.ts` direkt nach
+   `Database.load` einmal `migration_pruefen`: Zeilen jeder Tabelle mit der Sicherung vergleichen (Ausnahmen wie oben),
+   `integrity_check`. Fehlt etwas oder ist die Datei beschädigt, blockiert die Sperrseite
+   (`components/shell/DatenbankSperre.tsx`) die App: Liste „Tabelle: vorher ⇒ nachher“, „Sicherung vom …
+   wiederherstellen“ (vormerken + Neustart wie in Einstellungen › Daten) und „Trotzdem öffnen“. Gelöscht wird nie etwas.
+6. **Downgrade, abgebrochene oder abweichende Migration:** Vor dem Öffnen liest der Start `_sqlx_migrations` nur lesend.
+   Enthält die Datei Migrationen, die diese Version nicht kennt, ist eine als nicht erfolgreich vermerkt oder weicht eine
+   Prüfsumme ab, wird **nichts** gesichert, rotiert, migriert oder geöffnet (`datenbank_url` liefert die Meldung) und die
+   Sperrseite erklärt es: „Diese Daten stammen aus einer neueren Kladdy-Version – bitte die aktuelle Version
+   installieren.“ bzw. Update nicht abgeschlossen mit „Sicherung vom … wiederherstellen“. Scheitert `Database.load`
+   selbst (z. B. eine Migration bricht ab), fragt `db.ts` `datenbank_ladefehler`: Sind danach noch Migrationen offen,
+   wird gesperrt (tauri-plugin-sql nimmt die Migrationen vor dem Lauf aus seiner Liste, ein zweiter Versuch öffnete die
+   halb umgestellte Datei sonst ohne Migrationen); ist alles migriert, darf es erneut versucht werden.
+7. **Dateien:** Kein Migrations- oder Update-Weg verschiebt oder löscht die Belegablage oder Logos (Migrationen sind
+   reines SQL; `remove_dir_all` gibt es im Produktionscode nur für den LaTeX-Arbeitsordner und die Demo-Daten, Test
+   `nur_bekannte_stellen_loeschen_ordner`). Einstellungen › Daten › „Belegdateien prüfen“ (`belegdateien_pruefen`, nur
+   lesend): jede Zeile in `belege` (Datei da? SHA-256 gleich?), das aktuelle Firmenlogo und die Logos in den
+   Schnappschüssen ausgestellter Belege; Funde werden aufgelistet, nichts repariert. Eine Sicherung der Dateien selbst
+   (Belegablage, Logos) gehört nicht dazu, die Kopien enthalten nur die Datenbank (Hinweis in Einstellungen › Daten).
+8. **Release-Sperre:** `.github/workflows/release.yml` führt vor Tag und Build `cargo test` auf genau dem Commit aus
+   (auch wenn die CI den Rust-Teil übersprungen hat). Rot ⇒ kein Release.
 
 ---
 
@@ -2418,6 +2482,8 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
 - Quittung = Zahlungsbestätigung, immer bezahlt (Standard bei Einnahmen); Rechnung = Zahlungsaufforderung, offen oder bezahlt.
 - Mehrschritt-Vorgänge (finalisieren, stornieren, festschreiben, backup) als Rust-Command mit Transaktion.
 - Datenbank nur in appDataDir, nie in iCloud Drive. Schema nur per nummerierter Migration ändern (Updates!), vorher Backup.
+- Jede Migration: Fixture-Leiter-Test muss grün sein; ausgelieferte Migrationen nie ändern; gefährliche Statements nur mit
+  Marker und eigenem Test (§5 „Datensicherheit bei Migrationen und Updates“).
 - Updates: Update-Schlüssel nie ins Repository; Version in tauri.conf.json und package.json gleich halten.
 - Datenschutz: kein Tracking, keine Telemetrie, keine externen Schriften. Netz nur für Update-Prüfung und Tectonic-Pakete.
   Kunden mit Buchungen/Belegen erst nach Fristablauf anonymisieren (§2.10), nie vorher löschen.

@@ -451,6 +451,13 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 7px; }
 .drawer-body h3 { font-size: .8rem; color: var(--text-2); font-weight: 650; }
 .drawer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; padding: 14px 22px; border-top: 1px solid var(--border); flex: none; background: var(--surface); }
 .drawer-foot .spacer { flex: 1; }
+/* Sperrseite (components/shell/DatenbankSperre.tsx): über allem, auch über Toasts und dem Drop-Overlay */
+.sperre-overlay { z-index: 120; }
+.sperre-dialog { --drawer-w: 480px; }
+.sperre-dialog .drawer-head h2 .ic { color: var(--warn); }
+.sperre-dialog .drawer-body p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.sperre-dialog .drawer-foot { flex-wrap: wrap; }
+.sperre-liste { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--text); }
 .set-row { display: flex; flex-direction: column; gap: 8px; }
 .set-label { display: flex; justify-content: space-between; align-items: center; font-size: .85rem; font-weight: 600; }
 .set-label output { font-family: var(--font); font-variant-numeric: tabular-nums; font-size: .8rem; color: var(--text-2); font-weight: 600; }

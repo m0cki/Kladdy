@@ -472,7 +472,7 @@ pub struct Inhalt {
 }
 
 /// Öffnet eine Sicherung nur lesend und unveränderlich (`immutable`: keine Sperren, keine -wal/-shm daneben).
-async fn lesend_oeffnen(datei: &Path) -> Result<SqliteConnection, String> {
+pub(crate) async fn lesend_oeffnen(datei: &Path) -> Result<SqliteConnection, String> {
     SqliteConnectOptions::new()
         .filename(datei)
         .read_only(true)
