@@ -125,6 +125,11 @@ pub const MIGRATIONEN: &[MigrationsDatei] = &[
         beschreibung: "belegnummern_frei",
         sql: include_str!("../migrations/0013_belegnummern_frei.sql"),
     },
+    MigrationsDatei {
+        version: 14,
+        beschreibung: "vorlagen_abschnitte",
+        sql: include_str!("../migrations/0014_vorlagen_abschnitte.sql"),
+    },
 ];
 
 /// Verbindungs-URL zu einer Datei im App-Verzeichnis, wie sie das Plugin und `Database.load` erwarten.
@@ -1584,6 +1589,10 @@ mod tests {
             13,
             "5f495ec637b1e0e773986aa5e07583fba8927473fdd03e7df1ce5616430f472c",
         ),
+        (
+            14,
+            "5c146dca5e5744624db73e7b08bbf4a02364aac07b4dd8d4fb77ebf075865480",
+        ),
     ];
 
     #[test]
@@ -2272,6 +2281,83 @@ mod tests {
                     .await
                     .is_err()
             );
+            c.close().await.unwrap();
+        });
+        let _ = std::fs::remove_dir_all(&ordner);
+    }
+
+    /// 0014 legt nur die leere Spalte vorlagen.abschnitte_json an: alle Zeilen aller Tabellen mit jedem Wert gleich
+    /// (auch bloecke_json), die neue Spalte überall NULL, danach beschreibbar; der GoBD-Schutz greift weiter.
+    #[test]
+    fn migration_0014_nur_neue_spalte() {
+        let ordner = testordner("migration-0014");
+        let db = ordner.join("kladdy.db");
+        tauri::async_runtime::block_on(async {
+            migrieren(&db, 13).await;
+            let mut c = verbinden(&db).await;
+            fuellen(&mut c, 13).await;
+            geht(
+                &mut c,
+                "INSERT INTO vorlagen (id, name, art, bloecke_json, ist_standard, geaendert_am, basis, archiviert) VALUES
+                   (13, 'Quittungsblock', 'quittung', '[{\"typ\":\"rahmen\"},{\"typ\":\"firmenblock\",\"versal\":true}]', 0, '2026-11-29T10:00:00Z', 'formular', 0),
+                   (14, 'Kaputt', 'rechnung', 'kein JSON', 0, '2026-11-29T10:00:00Z', 'klassisch', 1)",
+            )
+            .await
+            .unwrap();
+            let spalten = spalten_lesen(&mut c).await;
+            let daten = abbild(&mut c, &spalten).await;
+            let vorlagen = daten["vorlagen"].len();
+            assert!(vorlagen >= 4, "{vorlagen} Vorlagen");
+            c.close().await.unwrap();
+
+            migrieren(&db, 14).await;
+            let mut c = verbinden(&db).await;
+            // alle bisherigen Spalten und Werte gleich
+            assert_eq!(abbild(&mut c, &spalten).await, daten);
+            // genau eine Spalte dazu
+            let mut erwartet = spalten.clone();
+            erwartet
+                .get_mut("vorlagen")
+                .unwrap()
+                .push("abschnitte_json".into());
+            let mut nachher = spalten_lesen(&mut c).await;
+            nachher.get_mut("vorlagen").unwrap().sort();
+            erwartet.get_mut("vorlagen").unwrap().sort();
+            assert_eq!(nachher, erwartet);
+            let gesetzt: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM vorlagen WHERE abschnitte_json IS NOT NULL",
+            )
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(gesetzt, 0);
+            // neue Vorlagen speichern das Abschnitte-Modell, bloecke_json bleibt unberührt
+            geht(
+                &mut c,
+                "UPDATE vorlagen SET abschnitte_json = '{\"version\":1,\"design\":\"formular\",\"abschnitte\":[]}' WHERE id = 13",
+            )
+            .await
+            .unwrap();
+            let (bloecke, abschnitte): (String, Option<String>) =
+                sqlx::query_as("SELECT bloecke_json, abschnitte_json FROM vorlagen WHERE id = 13")
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap();
+            assert_eq!(
+                bloecke,
+                "[{\"typ\":\"rahmen\"},{\"typ\":\"firmenblock\",\"versal\":true}]"
+            );
+            assert!(abschnitte.unwrap().contains("formular"));
+            // ausgestellte Belege weiter geschützt
+            assert!(
+                geht(
+                    &mut c,
+                    "UPDATE rechnungen SET summe_cent = summe_cent + 1 WHERE nummer IS NOT NULL"
+                )
+                .await
+                .is_err()
+            );
+            assert!(crate::datenpruefung::integritaet(&mut c).await.unwrap().is_empty());
             c.close().await.unwrap();
         });
         let _ = std::fs::remove_dir_all(&ordner);
