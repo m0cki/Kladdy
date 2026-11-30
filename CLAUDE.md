@@ -20,8 +20,9 @@
   Belegnummern trägt standardmäßig der Nutzer ein; doppelte Nummern und unübliche Zeichen sind nur Hinweise
   (Entscheidung vom 29.11.2026, Verantwortung nach § 14 UStG beim Nutzer); automatische Belegnummern optional per
   Einstellung. Buchungs- und Kundennummern bleiben automatisch und eindeutig. Nummern erst beim Ausstellen vergeben
-  (Entwürfe, auch für Termine vorbereitete, haben keine Nummer), automatische atomar und nie wiederverwenden; Belege
-  immer per ID verknüpfen, nie per Nummer.
+  (Entwürfe, auch für Termine vorbereitete, haben keine Nummer), automatische atomar und nie wiederverwenden; leere
+  Nummer erlaubt, dann ohne Nummer ausgestellt (nummer ''); Entwurf = nummer NULL. Belege immer per ID verknüpfen, nie
+  per Nummer.
   Kundendaten beim Ausstellen als Schnappschuss in den Beleg. Belege nie überschreiben.
 - Quittung = Zahlungsbestätigung, immer bezahlt (Standard bei Einnahmen); Rechnung = Zahlungsaufforderung, offen oder bezahlt.
 - Mehrschritt-Vorgänge (finalisieren, stornieren, festschreiben, backup) als Rust-Command mit Transaktion.

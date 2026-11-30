@@ -558,7 +558,7 @@ CREATE TABLE buchungen (
   lieferant TEXT,                              -- bei Ausgaben: Geschäft als Freitext, z. B. „Aral Tankstelle“
   art TEXT NOT NULL DEFAULT 'zahlung' CHECK (art IN ('zahlung','afa','pauschale')),  -- afa/pauschale = ohne Geldfluss
   zahlungsart TEXT CHECK (zahlungsart IN ('bar','bank','paypal')),  -- bank = Überweisung/Karte; NULL nur bei art <> 'zahlung'
-  belegnummer TEXT,                            -- QU-/RE-Nummer bzw. Nummer auf dem Fremdbeleg
+  belegnummer TEXT,                            -- QU-/RE-Nummer bzw. Nummer auf dem Fremdbeleg; NULL bei Beleg ohne Nummer
   beschreibung TEXT NOT NULL,
   extra_json TEXT,                             -- z. B. Bewirtung {anlass, teilnehmer, ort}, Geschenk {empfaenger}
   rechnung_id INTEGER REFERENCES rechnungen(id),
@@ -586,7 +586,7 @@ CREATE TABLE nummernkreise (
 CREATE TABLE rechnungen (
   id INTEGER PRIMARY KEY,
   art TEXT NOT NULL CHECK (art IN ('rechnung','quittung','angebot','eigenbeleg','gutschrift','storno')),
-  nummer TEXT,                                 -- NULL solange Entwurf; seit 0013 NICHT eindeutig (s. Regeln)
+  nummer TEXT,                                 -- NULL = Entwurf; '' = ausgestellt ohne Nummer; seit 0013 NICHT eindeutig (s. Regeln)
   status TEXT NOT NULL CHECK (status IN ('entwurf','offen','bezahlt','storniert','angenommen','abgelehnt')),
   kunde_id INTEGER REFERENCES kunden(id),      -- Quittung/Rechnung/Angebot: Kunde (neu angelegt beim Finalisieren);
                                                -- Eigenbeleg: kein Kunde, Empfänger = Geschäft (Freitext in kunde_name)
@@ -676,10 +676,17 @@ Regeln:
   bekommen ihre Nummer standardmäßig vom Nutzer (§6.6), automatisch nur mit der Einstellung `belegnummern_auto` (fehlt =
   aus). `rechnungen.nummer` ist deshalb **nicht eindeutig**: Eine Nummer vom Quittungsblock, aus dem alten Programm oder
   zweier Blöcke kann schon vorkommen; die App weist darauf hin, sperrt aber nicht – die Verantwortung für eindeutige
-  Rechnungsnummern (§ 14 Abs. 4 Nr. 4 UStG) liegt beim Nutzer. Hart abgelehnt werden nur leere Nummern, mehr als 60
-  Zeichen und Zeilenumbrüche/Steuerzeichen. Rust setzt die Regel in der Ausstell-Transaktion durch
-  (`eigene_uebernehmen`: Zähler ggf. weiter; ohne Nummer und ohne Automatik Fehler), Protokoll mit `nummer_manuell` und
-  bei schon vorhandener Nummer `nummer_doppelt`. Belege werden **überall per ID** verknüpft und gesucht (Storno
+  Rechnungsnummern (§ 14 Abs. 4 Nr. 4 UStG) liegt beim Nutzer. Hart abgelehnt werden nur mehr als 60 Zeichen und
+  Zeilenumbrüche/Steuerzeichen. **Leere Nummer ist erlaubt** (Entscheidung vom 30.11.2026): ohne Automatik und mit leerem
+  Feld wird der Beleg **ohne Nummer ausgestellt** und festgeschrieben wie jeder andere; gespeichert als `nummer = ''`.
+  Entwurf heißt immer `nummer IS NULL` (die GoBD-Trigger aus 0007 greifen über `IS NOT NULL` auch bei ''), Prüfung
+  ausgestellt/Entwurf nur über NULL (`ist_ausgestellt` in `rechnungen.rs`, `istAusgestellt` in `lib/numbering.ts`), nie
+  über die Wahrheit des Texts. `buchungen.belegnummer` bleibt dann NULL; der Zähler bleibt unberührt; der Hinweis „gibt
+  es schon“ und die übersprungenen Nummern ignorieren ''. Anzeige überall „ohne Nr.“ (`nummerText`, `belegName`; Rust
+  `nummer_anzeige`), in der Liste nach Nr. sortiert am Ende des Registers; Blatt und PDF ohne „Nr.“-Zeile und ohne
+  ENTWURF-Wasserzeichen; GiroCode-Verwendungszweck Kunde + Belegdatum (EPC-Grenzen); PDF-Name „Quittung 2026-10-14.pdf“.
+  Rust setzt die Regel in der Ausstell-Transaktion durch (`eigene_uebernehmen`: Zähler ggf. weiter), Protokoll mit
+  `nummer_manuell`, bei schon vorhandener Nummer `nummer_doppelt`, ohne Nummer `nummer_leer: true`. Belege werden **überall per ID** verknüpft und gesucht (Storno
   `storno_von_id`, Buchung `rechnung_id`, Termin, PDF, Scan), nie per Nummer; der gewöhnliche Index `rechnungen_nummer`
   dient nur Suche und Hinweis. Storno-Belege nummeriert Rust immer automatisch. Jeder Wert ist in LaTeX (escape.ts),
   Dateinamen (Ablage per sha256), `mailto:` (encodeURIComponent) und GiroCode (einzeilig, Längengrenze) sicher.
@@ -795,8 +802,8 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      **Offene Rechnung zuordnen** · **Ohne eigenen Beleg**. Bei „Beleg erstellen“ wählt man nur die **Art: Quittung | Rechnung**
      (Vorauswahl aus Einstellungen → Belege, Standard Quittung; bei Rechnung zusätzlich „bereits bezahlt | noch offen“),
      dazu eine **Vorlage** (Standard oder eigene aus dem Baukasten §7) und das Feld **„Belegnummer“** wie in der Maske
-     (§6.6): standardmäßig selbst eintragen, daneben „Vorschlag: QU-2026-105 übernehmen“; leer ⇒ Speichern gesperrt
-     (Toast, Fokus aufs Feld). Mit eingeschalteter Automatik „Automatisch · …“ oder „Eigene Nummer“ und „erhält Nr.
+     (§6.6): standardmäßig selbst eintragen, daneben „Vorschlag: QU-2026-105 übernehmen“; leer sperrt nicht, Hinweis (warn)
+     „Ohne Belegnummer – der Beleg wird ohne Nummer ausgestellt.“ (§5 Regeln). Mit eingeschalteter Automatik „Automatisch · …“ oder „Eigene Nummer“ und „erhält Nr.
      QU-2026-105“ (schon vergebene Nummern übersprungen); ohne Automatik verspricht keine Anzeige eine Nummer. Ein dezenter Hinweis bei Quittung + Bar: „Will der Kunde die Arbeitskosten absetzen
      (§ 35a)? Dann Rechnung – absetzbar nur bei Überweisung.“
      **Positionen statt Beschreibung:** Bei „Beleg erstellen“ steht im Kasten eine Positionen-Liste wie in der Maske
@@ -936,8 +943,10 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   Kunden an, falls der Name noch unbekannt ist. Danach keine Änderung mehr, nur noch **Stornorechnung**.
 - **Belegnummer** (Maske und Beleg-Kasten der Erfassen-Schublade, gemeinsames Feld `NummerFeld.tsx`; Entscheidung vom
   29.11.2026, §5 Regeln): **standardmäßig trägt man die Nummer selbst ein**, z. B. die vom Quittungsblock oder aus dem
-  alten Programm; daneben der Chip „Vorschlag: RE-2026-015 übernehmen“ aus dem Nummernkreis. Leer ⇒ Ausstellen gesperrt
-  („Bitte eine Belegnummer eintragen“, Toast, Fokus aufs Feld, Pflichtangaben-Check „trägst du beim Ausstellen ein“).
+  alten Programm; daneben der Chip „Vorschlag: RE-2026-015 übernehmen“ aus dem Nummernkreis. **Leer sperrt nicht**
+  (Entscheidung vom 30.11.2026): Hinweis (warn) „Ohne Belegnummer – der Beleg wird ohne Nummer ausgestellt.“, der
+  Pflichtangaben-Check meldet „ohne Nummer“ als offen, nicht als Fehler; ausgestellt wird mit `nummer = ''` (§5 Regeln),
+  angezeigt als „ohne Nr.“, Blatt und PDF ohne Nummernzeile.
   Mit der Einstellung **„Belegnummern automatisch vergeben“** (§6.10) wie bisher Umschalter „Automatisch · RE-2026-015“ |
   „Eigene Nummer“. Live-Rückmeldung (`eigeneNummerPruefen` in `lib/numbering.ts`): **hart (rot)** nur mehr als 60 Zeichen
   und Zeilenumbrüche/Steuerzeichen; **nur Hinweis (warn), Ausstellen möglich:** „Diese Nummer gibt es schon: Rechnung
@@ -2489,8 +2498,9 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
   Belegnummern trägt standardmäßig der Nutzer ein; doppelte Nummern und unübliche Zeichen sind nur Hinweise
   (Entscheidung vom 29.11.2026, Verantwortung nach § 14 UStG beim Nutzer); automatische Belegnummern optional per
   Einstellung. Buchungs- und Kundennummern bleiben automatisch und eindeutig. Nummern erst beim Ausstellen vergeben
-  (Entwürfe, auch für Termine vorbereitete, haben keine Nummer), automatische atomar und nie wiederverwenden; Belege
-  immer per ID verknüpfen, nie per Nummer.
+  (Entwürfe, auch für Termine vorbereitete, haben keine Nummer), automatische atomar und nie wiederverwenden; leere
+  Nummer erlaubt, dann ohne Nummer ausgestellt (nummer ''); Entwurf = nummer NULL. Belege immer per ID verknüpfen, nie
+  per Nummer.
   Kundendaten beim Ausstellen als Schnappschuss in den Beleg. Belege nie überschreiben.
 - Quittung = Zahlungsbestätigung, immer bezahlt (Standard bei Einnahmen); Rechnung = Zahlungsaufforderung, offen oder bezahlt.
 - Mehrschritt-Vorgänge (finalisieren, stornieren, festschreiben, backup) als Rust-Command mit Transaktion.
