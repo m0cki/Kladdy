@@ -10,8 +10,10 @@
 //! Belegnummern (Quittung, Rechnung, Angebot, Eigenbeleg) trägt man standardmäßig selbst ein (§6.6, Entscheidung vom
 //! 29.11.2026); automatisch vergeben werden sie nur mit der Einstellung `belegnummern_auto` (`automatisch`). Eine eigene
 //! Nummer darf ungewöhnliche Zeichen enthalten und schon vorkommen – das ist nur ein Hinweis (Protokoll
-//! `nummer_doppelt`), rechnungen.nummer ist seit Migration 0013 nicht mehr eindeutig. Gesperrt sind nur leere Nummern,
-//! Steuerzeichen/Zeilenumbrüche und mehr als `MAX_NUMMER` Zeichen (`eigene_nummer_fehler`).
+//! `nummer_doppelt`), rechnungen.nummer ist seit Migration 0013 nicht mehr eindeutig. Gesperrt sind nur
+//! Steuerzeichen/Zeilenumbrüche und mehr als `MAX_NUMMER` Zeichen (`eigene_nummer_fehler`). Bleibt das Feld ohne
+//! Automatik leer, wird der Beleg ohne Nummer ausgestellt: rechnungen.nummer = '' (NULL heißt weiter Entwurf, darauf
+//! bauen die Trigger aus 0007 auf); Anzeige dann „ohne Nr.“ (`nummer_anzeige`). Der Zähler bleibt dabei unberührt.
 //! Buchungs- und Kundennummern sowie Stornobelege werden immer automatisch vergeben, und die automatische Vergabe
 //! vergibt nie eine Nummer doppelt, auch wenn der Zähler gesenkt wurde (Einstellungen › Nummernkreise) oder ein Beleg
 //! eine eigene Nummer bekam: Sie überspringt Nummern, die es in der Zieltabelle schon gibt oder gab
@@ -28,6 +30,16 @@ const MAX_LAENGE: usize = 40;
 pub const MAX_NUMMER: usize = 60;
 /// Einstellung „Belegnummern automatisch vergeben“ (JSON `true`; fehlt sie oder ist sie etwas anderes ⇒ aus).
 pub const EINSTELLUNG_AUTO: &str = "belegnummern_auto";
+
+/// Belegnummer für Meldungen: ein ohne Nummer ausgestellter Beleg (nummer '') heißt „ohne Nr.“ (wie `nummerText` in
+/// numbering.ts).
+pub fn nummer_anzeige(nummer: &str) -> &str {
+    if nummer.is_empty() {
+        "ohne Nr."
+    } else {
+        nummer
+    }
+}
 
 /// Ein Stück des Musters: einzelnes Zeichen außerhalb der Platzhalter oder Platzhalter-Name (ohne Klammern).
 enum Teil<'a> {
@@ -312,9 +324,10 @@ pub async fn nummer_vergeben(
 
 /* ---------- Eigene Nummer für einen Beleg (Beleg-Maske, Erfassen) ---------- */
 
-/// Prüft eine selbst eingetragene Belegnummer: nicht leer, keine Steuerzeichen (Zeilenumbruch, Tab …), höchstens
-/// `MAX_NUMMER` Zeichen. Alles andere (Leerzeichen, #, Umlaute, eine schon vorhandene Nummer) ist erlaubt und im
-/// Frontend nur ein Hinweis. Dieselben Texte wie `eigeneNummerFehler` in numbering.ts.
+/// Prüft eine selbst eingetragene Belegnummer: keine Steuerzeichen (Zeilenumbruch, Tab …), höchstens `MAX_NUMMER`
+/// Zeichen. Alles andere (Leerzeichen, #, Umlaute, eine schon vorhandene Nummer) ist erlaubt und im Frontend nur ein
+/// Hinweis. Leer kommt hier nicht an (das Ausstellen macht daraus „ohne Nummer“ bzw. die automatische Nummer) und wird
+/// als Fehler gemeldet, falls doch. Dieselben Texte wie `eigeneNummerFehler` in numbering.ts.
 pub fn eigene_nummer_fehler(nummer: &str) -> Option<String> {
     let n = nummer.trim();
     if n.is_empty() {

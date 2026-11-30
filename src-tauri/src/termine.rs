@@ -27,6 +27,7 @@ use crate::buchungen::{
 };
 use crate::datenbank::{self, db_fehler};
 use crate::kunden;
+use crate::nummern;
 use crate::rechnungen::{self, Anschrift, EntwurfEingabe};
 
 /// Höchstbetrag (100 Mio. €), wie MAX_CENT im Frontend.
@@ -250,9 +251,10 @@ async fn termin_lesen(tx: &mut SqliteConnection, id: i64) -> Result<Map<String, 
 }
 
 /// Gültiger Beleg zum Termin (ausgestellt, nicht storniert): am Termin selbst oder die bezahlte Rechnung, deren
-/// Einnahme auf den Termin verweist („Offene Rechnung zuordnen“). Gibt die Nummer zurück.
+/// Einnahme auf den Termin verweist („Offene Rechnung zuordnen“). Gibt die Nummer zur Anzeige zurück (ohne Nummer
+/// ausgestellt ⇒ „ohne Nr.“; ausgestellt heißt nummer IS NOT NULL, auch '').
 async fn beleg_nummer(tx: &mut SqliteConnection, id: i64) -> Result<Option<String>, String> {
-    sqlx::query_scalar(
+    let nr: Option<String> = sqlx::query_scalar(
         "SELECT r.nummer FROM rechnungen r
           WHERE r.nummer IS NOT NULL AND r.status <> 'storniert'
             AND r.art IN ('quittung', 'rechnung')
@@ -264,7 +266,8 @@ async fn beleg_nummer(tx: &mut SqliteConnection, id: i64) -> Result<Option<Strin
     .bind(id)
     .fetch_optional(&mut *tx)
     .await
-    .map_err(db_fehler)
+    .map_err(db_fehler)?;
+    Ok(nr.map(|n| nummern::nummer_anzeige(&n).to_string()))
 }
 
 /// Gültige Einnahme zum Termin (nicht storniert, keine Gegenbuchung). Gibt die Buchungsnummer zurück.
