@@ -1,13 +1,13 @@
-/* Druckauftrag für den Typst-Satz (ANLEITUNG §7.7, Typst-Umstieg Phase 1, Entscheidung vom 30.11.2026).
+/* Druckauftrag für den Typst-Satz (ANLEITUNG §7.7 und §7.8, Entscheidung vom 30.11.2026).
  *
  * Gegenstück zu `BelegDruck` in src-tauri/src/typst_beleg.rs (gleiche Feldnamen, Rust lehnt unbekannte Felder ab).
  * Alle Werte sind fertig formatierter Text (de-DE, echtes Minuszeichen, IBAN in Vierergruppen): die Typst-Vorlagen
- * rechnen und formatieren nichts, sie setzen jeden Wert nur als Text. Darum gibt es hier kein Escaping – ein Wert kann
+ * rechnen und formatieren nichts, sie setzen jeden Wert nur als Text. Darum gibt es hier kein Escaping: ein Wert kann
  * in Typst nie Markup oder Code werden. Geld wird nur hier in Integer-Cent gerechnet (money.ts, dokument.ts).
  *
- * Phase 1: Die App druckt weiter mit LaTeX; `belegDruck` und die Befehle (befehle.ts) sind vorbereitet, aber noch an
- * keiner Stelle der Oberfläche angebunden. Phase 2 ersetzt den Baukasten durch feste Designs mit wenigen Einstellungen
- * (`DruckGestaltung`). Tests: druck.test.ts */
+ * Version 2: Die Vorlage (`BelegVorlage`, vorlagen/abschnitte.ts) kommt als geordnete Liste der sichtbaren Abschnitte.
+ * Platzhalter in deren Texten werden hier aufgelöst (`ersetzteZeilen`), Formatierung (fett, kursiv, unterstrichen)
+ * geht als Schalter je Textteil mit. Tests: druck.test.ts */
 import { ibanFormat } from '../firma';
 import { girocodePng, QR_STANDARD_MM } from '../girocode/girocode';
 import { formatBetrag } from '../money';
@@ -19,12 +19,15 @@ import {
   datumText,
   eigenbelegGrundText,
   empfaenger,
+  ersetzen,
   gebuchtText,
   gedruckterZahlungsweg,
   istEntwurf,
   leistungLabel,
   leistungText,
+  luecken,
   mengeText,
+  platzhalterWerte,
   positionBetrag,
   quittiertText,
   quittungFuer,
@@ -35,11 +38,13 @@ import {
   type BelegDokument,
 } from '../vorlagen/dokument';
 import { belegAkzent } from '../vorlagen/farbe';
+import { ABSCHNITTE, abschnittErlaubt, normalisieren, type AbschnittTyp, type BelegVorlage } from '../vorlagen/abschnitte';
+import { ersetzteZeilen } from '../vorlagen/formatierung';
 import { metaStandardLabel } from '../vorlagen/meta';
 import { designSchluessel } from '../vorlagen/standard';
 
 /** Version des Datenvertrags (typst_beleg.rs `VERSION`). */
-export const DRUCK_VERSION = 1;
+export const DRUCK_VERSION = 2;
 
 export type DruckDesign = 'klassisch' | 'formular';
 
@@ -114,11 +119,25 @@ export interface BelegDruckGestaltung {
   /** '#rrggbb', für den Druck abgedunkelt (belegAkzent) */
   akzent: string;
   logo: boolean;
-  girocode: boolean;
   girocode_mm: number;
-  einleitung: string;
-  schlusstext: string;
   fusszeile: string;
+}
+
+/** Ein Stück aufgelöster Text (typst_beleg.rs `Lauf`). */
+export interface DruckLauf {
+  text: string;
+  fett: boolean;
+  kursiv: boolean;
+  unterstrichen: boolean;
+  /** fehlende Nummer im Entwurf: grau „Entwurf“ */
+  entwurf: boolean;
+}
+
+/** Ein sichtbarer Abschnitt (typst_beleg.rs `Abschnitt`). */
+export interface DruckAbschnitt {
+  typ: AbschnittTyp;
+  text: DruckLauf[];
+  girocode: boolean;
 }
 
 /** Druckauftrag wie Rust ihn erwartet; Bilder als Bytes (für `invoke` in befehle.ts als Zahlenliste). */
@@ -129,51 +148,82 @@ export interface BelegDruck {
   entwurf: boolean;
   storniert: boolean;
   gestaltung: BelegDruckGestaltung;
+  abschnitte: DruckAbschnitt[];
   dokument: DruckDokument;
   logo: Uint8Array | null;
   girocode: Uint8Array | null;
 }
 
-/** Einstellungen der festen Designs (Phase 2: Einstellungen › Belege). Texte fehlen ⇒ die des Belegs. */
-export interface DruckGestaltung {
-  design: string;
-  /** Akzentfarbe der App '#rrggbb' (wird wie in Vorschau und LaTeX abgedunkelt) */
+/** Was nicht in der Vorlage steht: Akzentfarbe der App (gilt, wenn die Vorlage keine eigene hat), Logo-Bytes
+ *  (firmenlogo_lesen), Größe des GiroCodes. */
+export interface DruckOptionen {
+  /** '#rrggbb' (wird wie in Vorschau und LaTeX abgedunkelt) */
   akzent: string;
-  logo: boolean;
-  girocode: boolean;
+  logo?: Uint8Array | null;
   girocodeMm?: number;
-  einleitung?: string;
-  schlusstext?: string;
-  fusszeile?: string;
 }
 
 const t = (s: string | null | undefined): string => (s ?? '').trim();
 
-/** Beleg ⇒ Druckauftrag. `logo` = Bytes des Firmenlogos (firmenlogo_lesen), nur gedruckt mit `gestaltung.logo`. */
-export function belegDruck(doc: BelegDokument, gestaltung: DruckGestaltung, logo: Uint8Array | null = null): BelegDruck {
-  if (doc.blanko) throw new Error('Blanko-Formulare druckt der Typst-Satz noch nicht (Phase 2).');
+/** Zahlungsaufforderung ohne Fälligkeit: „ bis zum {faellig}“ entfällt (wie bisher im Satz). */
+const OHNE_FAELLIG = / bis zum \{faellig\}/g;
+
+/**
+ * Sichtbare Abschnitte der Vorlage mit aufgelösten Texten, in Druckreihenfolge. Ausgeschaltete und für die Art nicht
+ * vorgesehene Abschnitte fehlen; Texte, die leer aufgelöst werden (z. B. Betreff ohne Betreff), auch. Die Zahlung
+ * steht nur auf Rechnungen, nie auf einem Storno; ihr Text darf leer sein (dann nur Bankverbindung).
+ */
+export function druckAbschnitte(doc: BelegDokument, vorlage: Pick<BelegVorlage, 'abschnitte'>): DruckAbschnitt[] {
+  const werte = platzhalterWerte(doc);
+  const lk = luecken(doc);
+  const entwurf = doc.nummer == null;
+  const out: DruckAbschnitt[] = [];
+  for (const a of normalisieren(doc.art, vorlage.abschnitte)) {
+    if (!a.an || !abschnittErlaubt(doc.art, a.typ)) continue;
+    if (a.typ === 'zahlung' && (doc.art !== 'rechnung' || doc.storno_von)) continue;
+    let text: DruckLauf[] = [];
+    if (ABSCHNITTE[a.typ].text) {
+      let markup = a.text ?? '';
+      if (a.typ === 'zahlung' && !werte.faellig) markup = markup.replace(OHNE_FAELLIG, '');
+      const zeilen = ersetzteZeilen(markup, werte, lk, entwurf);
+      if (!zeilen && a.typ !== 'zahlung') continue;
+      text = (zeilen ?? []).flatMap((zeile, i) => [
+        ...(i > 0 ? [{ text: '\n', fett: false, kursiv: false, unterstrichen: false, entwurf: false }] : []),
+        ...zeile.map((s) => ({ text: s.text, fett: s.fett, kursiv: s.kursiv, unterstrichen: s.unterstrichen, entwurf: s.entwurf })),
+      ]);
+    }
+    out.push({ typ: a.typ, text, girocode: a.typ === 'zahlung' && !!a.girocode });
+  }
+  return out;
+}
+
+/** Beleg mit Vorlage ⇒ Druckauftrag. Das Logo wird nur mit `vorlage.gestaltung.logo` und vorhandenen Bytes gedruckt,
+ *  der GiroCode nur mit eingeschaltetem GiroCode im Abschnitt „Zahlung“ auf offenen Rechnungen. */
+export function belegDruck(doc: BelegDokument, vorlage: BelegVorlage, optionen: DruckOptionen): BelegDruck {
+  if (doc.blanko) throw new Error('Blanko-Formulare druckt der Typst-Satz noch nicht.');
   const F = doc.firma;
   const emp = empfaenger(doc);
   const summeCent = belegSumme(doc);
   const weg = gedruckterZahlungsweg(doc);
   const regel = doc.ust_modus === 'regel';
-  const druckLogo = gestaltung.logo && logo && logo.length ? logo : null;
-  const girocode = gestaltung.girocode ? girocodePng(doc) : null;
+  const logo = optionen.logo;
+  const druckLogo = vorlage.gestaltung.logo && logo && logo.length ? logo : null;
+  const abschnitte = druckAbschnitte(doc, vorlage);
+  // druckAbschnitte lässt die Zahlung auf anderen Arten und auf dem Storno schon weg
+  const girocode = abschnitte.some((a) => a.typ === 'zahlung' && a.girocode) ? girocodePng(doc) : null;
   return {
     version: DRUCK_VERSION,
     art: doc.art,
-    design: designSchluessel(doc.art, gestaltung.design) as DruckDesign,
+    design: designSchluessel(doc.art, vorlage.design) as DruckDesign,
     entwurf: istEntwurf(doc),
     storniert: doc.storniert,
     gestaltung: {
-      akzent: '#' + belegAkzent(gestaltung.akzent).toLowerCase(),
+      akzent: '#' + belegAkzent(vorlage.gestaltung.akzent ?? optionen.akzent).toLowerCase(),
       logo: !!druckLogo,
-      girocode: !!girocode,
-      girocode_mm: Math.max(18, Math.min(45, Math.round(gestaltung.girocodeMm ?? QR_STANDARD_MM))),
-      einleitung: t(gestaltung.einleitung ?? doc.einleitung),
-      schlusstext: t(gestaltung.schlusstext ?? doc.schlusstext),
-      fusszeile: t(gestaltung.fusszeile),
+      girocode_mm: Math.max(18, Math.min(45, Math.round(optionen.girocodeMm ?? QR_STANDARD_MM))),
+      fusszeile: ersetzen(t(vorlage.gestaltung.fusszeile), platzhalterWerte(doc), doc.nummer == null),
     },
+    abschnitte,
     dokument: {
       titel: belegTitel(doc),
       nummer: doc.nummer ?? '',

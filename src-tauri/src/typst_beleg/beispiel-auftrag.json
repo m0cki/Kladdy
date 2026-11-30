@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "art": "rechnung",
   "design": "klassisch",
   "entwurf": false,
@@ -7,12 +7,155 @@
   "gestaltung": {
     "akzent": "#5052c5",
     "logo": false,
-    "girocode": false,
     "girocode_mm": 28,
-    "einleitung": "vielen Dank für Ihren Auftrag. Ich berechne Ihnen folgende Leistungen:",
-    "schlusstext": "Hinweis für Privatkunden bei Arbeiten an Haus oder Grundstück: Bitte bewahren Sie diesen Beleg zwei Jahre auf (§ 14b UStG).",
     "fusszeile": "Vielen Dank!"
   },
+  "abschnitte": [
+    {
+      "typ": "betreff",
+      "text": [
+        {
+          "text": "Gartenpflege & Heckenschnitt (100% erledigt)",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "einleitung",
+      "text": [
+        {
+          "text": "Guten Tag,",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        },
+        {
+          "text": "\n",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        },
+        {
+          "text": "vielen Dank für Ihren Auftrag. Ich berechne Ihnen folgende Leistungen:",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "positionen",
+      "text": [],
+      "girocode": false
+    },
+    {
+      "typ": "summe",
+      "text": [],
+      "girocode": false
+    },
+    {
+      "typ": "freitext",
+      "text": [
+        {
+          "text": "Leistung:",
+          "fett": true,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        },
+        {
+          "text": " 24.11.–30.11.2026, ",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        },
+        {
+          "text": "Kunde",
+          "fett": false,
+          "kursiv": true,
+          "unterstrichen": false,
+          "entwurf": false
+        },
+        {
+          "text": " ",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        },
+        {
+          "text": "Müller & Söhne 100%",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": true,
+          "entwurf": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "zahlung",
+      "text": [
+        {
+          "text": "Bitte überweisen Sie 162,98 € bis zum 14.12.2026 unter Angabe der Rechnungsnummer.",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "schlusstext",
+      "text": [
+        {
+          "text": "Hinweis für Privatkunden bei Arbeiten an Haus oder Grundstück: Bitte bewahren Sie diesen Beleg zwei Jahre auf (§ 14b UStG).",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "gruss",
+      "text": [
+        {
+          "text": "Mit freundlichen Grüßen",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        },
+        {
+          "text": "\n",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        },
+        {
+          "text": "Max Mustermann",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false
+        }
+      ],
+      "girocode": false
+    }
+  ],
   "dokument": {
     "titel": "Rechnung",
     "nummer": "RE-2026-014",

@@ -38,5 +38,6 @@ typst-svg = "=0.15.1"
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# unwind statt abort: ein Absturz im Belegsatz (Typst) wird als Fehler gemeldet (typst_beleg.rs `geschuetzt`)
+panic = "unwind"
 strip = true

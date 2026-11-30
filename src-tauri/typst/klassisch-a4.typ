@@ -2,6 +2,8 @@
 // Anschriftfeld ab 45 mm von oben, 85 mm breit), Belegdaten rechts, Positionen mit wiederholtem Tabellenkopf,
 // Summe, Steuerhinweis, Zahlung mit GiroCode, Fußzeile mit Firmen-, Kontakt- und Bankdaten auf jeder Seite.
 // Aussehen wie das bisherige klassische Design (src/lib/vorlagen/standard.ts, src/lib/latex/vorlage.ts).
+// Der Rahmen (Kopf, Anschrift, Belegdaten, Titel, Fußzeile) ist fest; darunter folgen die Abschnitte der Vorlage in
+// ihrer Reihenfolge (ANLEITUNG §7.8), der Steuerhinweis immer direkt nach dem Gesamtbetrag.
 
 #import "kladdy.typ": *
 
@@ -93,16 +95,17 @@
   ))
 })
 
-// Zahlung (nur offene Rechnung): Aufforderung, grauer Kasten mit Bankverbindung und GiroCode.
+// Zahlung (nur offene Rechnung): Text des Abschnitts, grauer Kasten mit Bankverbindung und GiroCode.
 // Bei Ausstellung schon bezahlt: nur der Quittungssatz.
-#let zahlung(d, girocode) = {
+#let zahlung(d, a, girocode) = {
   let dok = d.dokument
   let f = dok.firma
   if dok.zahlung.quittiert != "" {
     txt(dok.zahlung.quittiert)
   } else {
-    let satz = "Bitte überweisen Sie " + dok.summen.gesamt + (if dok.faellig != "" { " bis zum " + dok.faellig } else { "" }) + " unter Angabe der Rechnungsnummer."
-    txt(satz)
+    let girocode = if a.girocode { girocode } else { none }
+    let hat-text = a.text.len() > 0
+    if hat-text { laeufe(a.text) }
     let bic-zeile = if f.bic == "" { ("Bank", txt(f.bank)) } else { ("BIC", txt(verbinde((f.bic, f.bank)))) }
     let bank = {
       gr(9, text(weight: "bold", "Bankverbindung"))
@@ -126,7 +129,7 @@
       })
     }
     if f.iban != "" or f.bank != "" or girocode != none {
-      v(3mm)
+      if hat-text { v(3mm) }
       block(width: 100%, fill: kasten, radius: 2.5mm, inset: (x: 4.5mm, y: 3.5mm), breakable: false, grid(
         columns: (1fr, auto),
         column-gutter: 6mm,
@@ -136,6 +139,32 @@
       ))
     }
   }
+}
+
+// Ein Abschnitt der Vorlage.
+#let abschnitt(d, a, akzent, girocode) = {
+  let t = a.typ
+  if t == "betreff" { text(weight: "bold", laeufe(a.text)) }
+  else if t == "positionen" { positionen(d) }
+  else if t == "summe" { summe(d, akzent, if d.art == "angebot" { "Angebotssumme" } else { "Gesamtbetrag" }) }
+  else if t == "steuerhinweis" { txt(d.dokument.steuerhinweis) }
+  else if t == "zahlung" { zahlung(d, a, girocode) }
+  else if t == "betrag_in_worten" { gr(9, text(fill: grau, { "in Worten: "; txt(d.dokument.betrag_in_worten) })) }
+  else if t == "unterschrift" {
+    unterschrift-zwei(txt(d.dokument.unterschrift.ort_datum), "Ort, Datum", txt(verbinde(("Unterschrift", d.dokument.firma.name), trenner: " ")))
+  }
+  else if t == "datenschutz" { gr(7, lh: 1.4, text(fill: grau, laeufe(a.text))) }
+  else { laeufe(a.text) }
+}
+
+// Abstände wie bisher: Betreff 1,5 mm unter dem Titel und 4,5 mm darunter, Summe direkt unter den Positionen,
+// 5 mm nach der Summe, sonst 3,5 mm.
+#let abstand(vorher, typ) = {
+  if vorher == none { if typ == "betreff" { 1.5mm } else { 3.5mm } }
+  else if vorher == "positionen" and typ == "summe" { 0mm }
+  else if vorher == "betreff" { 4.5mm }
+  else if vorher == "summe" { 5mm }
+  else { 3.5mm }
 }
 
 // Fußzeile auf jeder Seite: Adresse · Kontakt & Steuernummer · Bank, darunter eigene Zeile und Seitenzahl.
@@ -164,7 +193,7 @@
   let g = d.gestaltung
   let akzent = rgb(g.akzent)
   let logo = if g.logo { bilder.logo } else { none }
-  let girocode = if g.girocode and d.art == "rechnung" { bilder.girocode } else { none }
+  let girocode = if d.art == "rechnung" { bilder.girocode } else { none }
   show: grundlage.with(d)
   set page(
     paper: "a4",
@@ -188,27 +217,10 @@
   // mindestens 34 mm hoch (Fensterbereich), mit vielen Belegdaten höher
   grid(columns: (85mm, 1fr, 64mm, 0mm), anschrift(d), none, belegdaten(d), box(height: 34mm))
   v(8mm)
-  // Titel „Rechnung RE-2026-014“ (Entwurf: graues „Entwurf“), Betreff, Anrede und Einleitung
+  // Titel „Rechnung RE-2026-014“ (Entwurf: graues „Entwurf“), danach die Abschnitte der Vorlage
   gr(17, lh: 1.2, text(weight: "bold", {
     txt(dok.titel)
     if hat-nummer(d) { " "; nummer(d) }
   }))
-  if dok.betreff != "" {
-    v(1.5mm)
-    text(weight: "bold", txt(dok.betreff))
-    v(4.5mm)
-  } else { v(3.5mm) }
-  txt("Guten Tag,")
-  if g.einleitung != "" { linebreak(); txt(g.einleitung) }
-  v(3.5mm)
-  positionen(d)
-  summe(d, akzent, if d.art == "angebot" { "Angebotssumme" } else { "Gesamtbetrag" })
-  let nach-summe = 5mm
-  if dok.steuerhinweis != "" { v(nach-summe); txt(dok.steuerhinweis); nach-summe = 3.5mm }
-  if d.art == "rechnung" and not dok.storno { v(nach-summe); zahlung(d, girocode); nach-summe = 3.5mm }
-  if d.art == "angebot" and dok.faellig != "" { v(nach-summe); txt("Dieses Angebot ist gültig bis zum " + dok.faellig + "."); nach-summe = 3.5mm }
-  if g.schlusstext != "" { v(nach-summe); txt(g.schlusstext); nach-summe = 3.5mm }
-  v(nach-summe)
-  txt("Mit freundlichen Grüßen")
-  if dok.firma.inhaber != "" { linebreak(); txt(dok.firma.inhaber) }
+  fluss(abschnitte-fuer(d, nach: "summe"), abstand, a => abschnitt(d, a, akzent, girocode))
 }

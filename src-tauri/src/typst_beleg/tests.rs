@@ -1,5 +1,6 @@
 //! Tests des Typst-Satzes: jede Art × Design, Kleinunternehmer und Regelbesteuerung, mit und ohne Logo/GiroCode,
-//! Entwurf und ausgestellt, 1 und 60 Positionen, feindliche Eingaben (werden wörtlich gedruckt), Fehler.
+//! Entwurf und ausgestellt, 1 und 60 Positionen, Abschnitte (Reihenfolge, Pflicht, Formatierung), feindliche
+//! Eingaben (werden wörtlich gedruckt), Fehler, abgefangene Abstürze.
 
 use super::*;
 use std::collections::BTreeSet;
@@ -139,6 +140,88 @@ fn position(i: usize, steuer: Steuer) -> Position {
     }
 }
 
+/// Aufgelöster Text als ein Textteil (Zeilenwechsel bleiben im Text).
+fn lauf(text: &str) -> Vec<Lauf> {
+    vec![Lauf {
+        text: text.into(),
+        ..Lauf::default()
+    }]
+}
+
+fn ab(typ: &str, text: &str) -> Abschnitt {
+    Abschnitt {
+        typ: typ.into(),
+        text: if text.is_empty() { vec![] } else { lauf(text) },
+        girocode: false,
+    }
+}
+
+/// Eingeschaltete Abschnitte der Standardvorlage (standardVorlageNeu in abschnitte.ts), Platzhalter aufgelöst.
+fn standard_abschnitte(art: &str, design: &str, gesamt: &str) -> Vec<Abschnitt> {
+    let einleitung =
+        "Guten Tag,\nvielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:";
+    let schluss = ab("schlusstext", "Bei Fragen erreichen Sie uns unter 0123 456789.");
+    let gruss = ab("gruss", "Mit freundlichen Grüßen\nMax Mustermann");
+    match (art, design) {
+        ("rechnung", _) => vec![
+            ab("betreff", "Gartenpflege November"),
+            ab("einleitung", einleitung),
+            ab("positionen", ""),
+            ab("summe", ""),
+            ab(
+                "zahlung",
+                &format!(
+                    "Bitte überweisen Sie {gesamt} bis zum 14.12.2026 unter Angabe der Rechnungsnummer."
+                ),
+            ),
+            schluss,
+            gruss,
+        ],
+        ("angebot", _) => vec![
+            ab("betreff", "Gartenpflege November"),
+            ab("einleitung", einleitung),
+            ab("positionen", ""),
+            ab("summe", ""),
+            ab("freitext", "Dieses Angebot ist gültig bis zum 14.12.2026."),
+            schluss,
+            gruss,
+        ],
+        ("quittung", "formular") => vec![
+            ab("quittungsangaben", ""),
+            schluss,
+            ab("unterschrift", ""),
+        ],
+        ("quittung", _) => vec![
+            ab("quittungsangaben", ""),
+            ab("betrag_in_worten", ""),
+            schluss,
+            ab("unterschrift", ""),
+        ],
+        _ => vec![
+            ab("eigenbelegangaben", ""),
+            ab("betrag_in_worten", ""),
+            ab("unterschrift", ""),
+        ],
+    }
+}
+
+/// GiroCode im Abschnitt „zahlung“ ein- oder ausschalten.
+fn girocode_an(d: &mut BelegDruck, an: bool) {
+    for a in &mut d.abschnitte {
+        if a.typ == "zahlung" {
+            a.girocode = an;
+        }
+    }
+}
+
+/// Text eines Abschnitts setzen; fehlt er, als Freitext vorne einfügen.
+fn text_setzen(d: &mut BelegDruck, typ: &str, text: &str) {
+    match d.abschnitte.iter_mut().find(|a| a.typ == typ) {
+        Some(a) => a.text = lauf(text),
+        None => d.abschnitte.insert(0, ab("freitext", text)),
+    }
+}
+
 fn muster(art: &str, design: &str, steuer: Steuer, positionen: usize) -> BelegDruck {
     let (titel, nummer, label) = match art {
         "rechnung" => ("Rechnung", "RE-2026-014", "Rechnungsnr."),
@@ -182,6 +265,7 @@ fn muster(art: &str, design: &str, steuer: Steuer, positionen: usize) -> BelegDr
     if steuer == Steuer::Regel {
         firma.ust_idnr = "DE123456789".into();
     }
+    let abschnitte = standard_abschnitte(art, design, &summen.gesamt);
     BelegDruck {
         version: VERSION,
         art: art.into(),
@@ -191,13 +275,10 @@ fn muster(art: &str, design: &str, steuer: Steuer, positionen: usize) -> BelegDr
         gestaltung: Gestaltung {
             akzent: "#1f5c4a".into(),
             logo: false,
-            girocode: false,
             girocode_mm: 28,
-            einleitung: "vielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:"
-                .into(),
-            schlusstext: "Bei Fragen erreichen Sie uns unter 0123 456789.".into(),
             fusszeile: String::new(),
         },
+        abschnitte,
         dokument: Dokument {
             titel: titel.into(),
             nummer: nummer.into(),
@@ -336,15 +417,7 @@ fn fehlt(text: &str, teil: &str) {
 #[track_caller]
 fn pruefe(d: &BelegDruck) -> (PagedDocument, Vec<u8>) {
     pruefen(d).expect("Auftrag gültig");
-    let json = daten_json(d).unwrap();
-    let mut inputs = Dict::new();
-    inputs.insert("daten".into(), Bytes::new(json).into_value());
-    if let Some(l) = &d.logo {
-        inputs.insert("logo".into(), Bytes::new(l.clone()).into_value());
-    }
-    if let Some(g) = &d.girocode {
-        inputs.insert("girocode".into(), Bytes::new(g.clone()).into_value());
-    }
+    let inputs = eingaben(d).expect("Eingaben");
     let warned = ENGINE.compile_with_input::<_, _, PagedDocument>("main.typ", inputs);
     let meldungen: Vec<String> = warned
         .warnings
@@ -507,7 +580,7 @@ fn logo_und_girocode() {
         for (logo, code) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut d = muster(art, design, Steuer::Klein, 1);
             d.gestaltung.logo = logo;
-            d.gestaltung.girocode = code;
+            girocode_an(&mut d, code);
             d.logo = Some(logo_png());
             d.girocode = Some(girocode_png());
             let (doc, _) = pruefe(&d);
@@ -532,7 +605,7 @@ fn logo_und_girocode() {
 fn schalter_ohne_bild_druckt_nichts() {
     let mut d = muster("rechnung", "klassisch", Steuer::Klein, 1);
     d.gestaltung.logo = true;
-    d.gestaltung.girocode = true;
+    girocode_an(&mut d, true);
     let (doc, _) = pruefe(&d);
     assert_eq!(
         seiten_inhalt(&doc).iter().map(|i| i.bilder).sum::<usize>(),
@@ -543,7 +616,7 @@ fn schalter_ohne_bild_druckt_nichts() {
 #[test]
 fn bezahlte_rechnung_und_storno() {
     let mut d = muster("rechnung", "klassisch", Steuer::Klein, 1);
-    d.gestaltung.girocode = true;
+    girocode_an(&mut d, true);
     d.dokument.zahlung.quittiert = "Betrag am 30.11.2026 bar erhalten.".into();
     d.girocode = Some(girocode_png());
     let (doc, _) = pruefe(&d);
@@ -556,7 +629,12 @@ fn bezahlte_rechnung_und_storno() {
     s.dokument.titel = "Stornorechnung".into();
     s.dokument.storno = true;
     s.dokument.summen.gesamt = "−135,00 €".into();
-    let t = gesamt_text(&pruefe(&s).0);
+    // auch wenn der Abschnitt Zahlung (mit GiroCode) im Auftrag steht: keine Zahlungsaufforderung auf dem Storno
+    girocode_an(&mut s, true);
+    s.girocode = Some(girocode_png());
+    let (doc, _) = pruefe(&s);
+    assert_eq!(seiten_inhalt(&doc).iter().map(|i| i.bilder).sum::<usize>(), 0);
+    let t = gesamt_text(&doc);
     enthaelt(&t, "Stornorechnung");
     enthaelt(&t, "−135,00 €");
     fehlt(&t, "Bitte überweisen");
@@ -671,9 +749,34 @@ fn feindliche_werte_werden_woertlich_gedruckt() {
             d.dokument.kunde.anzeige = format!("Kunde {wert}");
             d.dokument.kunde.name = format!("Kunde {wert}");
             d.dokument.betreff = format!("Betreff {wert}");
+            if art == "rechnung" || art == "angebot" {
+                text_setzen(&mut d, "betreff", &format!("Betreff {wert}"));
+            }
             d.dokument.quittung.fuer = format!("Zweck {wert}");
             d.dokument.positionen[0].beschreibung = format!("Position {wert}");
-            d.gestaltung.schlusstext = format!("Schluss {wert}");
+            text_setzen(&mut d, "schlusstext", &format!("Schluss {wert}"));
+            // formatierte Textteile: die Formatierung kommt nur aus den Schaltern, nie aus dem Text
+            d.abschnitte.insert(
+                0,
+                Abschnitt {
+                    typ: "freitext".into(),
+                    text: vec![
+                        Lauf {
+                            text: format!("Fett {wert}"),
+                            fett: true,
+                            ..Lauf::default()
+                        },
+                        Lauf {
+                            text: format!(" Alles {wert}\nZeile"),
+                            fett: true,
+                            kursiv: true,
+                            unterstrichen: true,
+                            entwurf: false,
+                        },
+                    ],
+                    girocode: false,
+                },
+            );
             let (doc, _) = pruefe(&d);
             let t = gesamt_text(&doc);
             // Formular: Firmenname in Großbuchstaben
@@ -683,6 +786,7 @@ fn feindliche_werte_werden_woertlich_gedruckt() {
                 enthaelt(&t, &format!("Firma {wert}"));
             }
             enthaelt(&t, &format!("Schluss {wert}"));
+            enthaelt(&t, &format!("Fett {wert} Alles {wert}"));
             match art {
                 "rechnung" | "angebot" => {
                     enthaelt(&t, &format!("Kunde {wert}"));
@@ -747,6 +851,170 @@ fn steuerzeichen_und_zeilenwechsel() {
     enthaelt(&t, "Zeile 2 Ende");
 }
 
+/* ---------- Abschnitte der Vorlage ---------- */
+
+/// Stelle eines Textes im gesetzten Beleg (ohne Leerraum), für Reihenfolgen.
+#[track_caller]
+fn stelle(text: &str, teil: &str) -> usize {
+    kompakt(text)
+        .find(&kompakt(teil))
+        .unwrap_or_else(|| panic!("„{teil}“ fehlt im Text:\n{text}"))
+}
+
+#[test]
+fn abschnitte_in_ihrer_reihenfolge() {
+    // Rechnung umsortiert, mit zwei Freitexten
+    let mut d = muster("rechnung", "klassisch", Steuer::Klein, 1);
+    d.abschnitte = vec![
+        ab("gruss", "Mit freundlichen Grüßen\nMax Mustermann"),
+        ab("freitext", "Freitext eins"),
+        ab("positionen", ""),
+        ab("summe", ""),
+        ab("freitext", "Freitext zwei"),
+        ab("betreff", "Betreff unten"),
+        ab("datenschutz", "Ihre Daten speichern wir nur für die Buchhaltung."),
+    ];
+    let t = gesamt_text(&pruefe(&d).0);
+    let folge = [
+        "Mit freundlichen Grüßen",
+        "Freitext eins",
+        "Beschreibung",
+        "Gesamtbetrag",
+        HINWEIS_19,
+        "Freitext zwei",
+        "Betreff unten",
+        "Ihre Daten speichern wir",
+    ];
+    let stellen: Vec<usize> = folge.iter().map(|f| stelle(&t, f)).collect();
+    assert!(stellen.windows(2).all(|w| w[0] < w[1]), "Reihenfolge {stellen:?}:\n{t}");
+    fehlt(&t, "Bitte überweisen");
+    fehlt(&t, "Bankverbindung");
+
+    // Quittung: Schlusstext vor den Angaben, Unterschrift mitten drin
+    let mut q = muster("quittung", "klassisch", Steuer::Klein, 1);
+    q.abschnitte = vec![
+        ab("schlusstext", "Schlusstext oben"),
+        ab("unterschrift", ""),
+        ab("quittungsangaben", ""),
+        ab("freitext", "Freitext unten"),
+    ];
+    let t = gesamt_text(&pruefe(&q).0);
+    let stellen: Vec<usize> = ["Schlusstext oben", "Ort, Datum", "Erhalten von", HINWEIS_19, "Freitext unten", "Ausgestellt von"]
+        .iter()
+        .map(|f| stelle(&t, f))
+        .collect();
+    assert!(stellen.windows(2).all(|w| w[0] < w[1]), "Reihenfolge {stellen:?}:\n{t}");
+    fehlt(&t, "Betrag in Worten");
+}
+
+#[test]
+fn pflichtabschnitte_werden_ergaenzt() {
+    for &(art, design) in KOMBINATIONEN {
+        for liste in [vec![], vec![ab("freitext", "Nur ein Freitext")]] {
+            let mut d = muster(art, design, Steuer::Klein, 1);
+            d.abschnitte = liste;
+            let t = gesamt_text(&pruefe(&d).0);
+            let pflicht: &[&str] = match art {
+                "rechnung" => &["Beschreibung", "Gesamtbetrag", HINWEIS_19, "Rechnungsnr.", "Steuernummer"],
+                "angebot" => &["Beschreibung", "Angebotssumme"],
+                "quittung" => &["Erhalten von", HINWEIS_19],
+                _ => &["Zahlungsempfänger", "Grund für den Eigenbeleg", "Unterschrift Max Mustermann"],
+            };
+            for p in pflicht {
+                enthaelt(&t, p);
+            }
+            fehlt(&t, "Mit freundlichen Grüßen");
+        }
+    }
+}
+
+#[test]
+fn jeder_abschnitt_auf_jeder_art() {
+    for &(art, design) in KOMBINATIONEN {
+        let mut d = muster(art, design, Steuer::Regel, 2);
+        d.abschnitte = ABSCHNITT_TYPEN
+            .iter()
+            .filter(|t| abschnitt_erlaubt(art, t))
+            .map(|&t| {
+                let mut a = ab(t, &format!("Text {t}"));
+                a.girocode = t == "zahlung";
+                a
+            })
+            .collect();
+        d.gestaltung.logo = true;
+        d.logo = Some(logo_png());
+        d.girocode = Some(girocode_png());
+        let (doc, _) = pruefe(&d);
+        let t = gesamt_text(&doc);
+        for a in &d.abschnitte {
+            if a.typ == "freitext" || a.typ == "schlusstext" || a.typ == "einleitung" || a.typ == "gruss" {
+                enthaelt(&t, &format!("Text {}", a.typ));
+            }
+        }
+        enthaelt(&t, "einhundertfünfunddreißig Euro");
+        enthaelt(&t, if design == "formular" { "Unterschrift:" } else { "Ort, Datum" });
+        if art != "eigenbeleg" {
+            enthaelt(&t, "Text datenschutz");
+        }
+        if art == "rechnung" {
+            enthaelt(&t, "Text zahlung");
+            enthaelt(&t, "Banking-App");
+        }
+    }
+}
+
+#[test]
+fn entwurf_im_text_grau() {
+    let mut d = entwurf(muster("rechnung", "klassisch", Steuer::Klein, 1));
+    d.abschnitte.insert(
+        0,
+        Abschnitt {
+            typ: "freitext".into(),
+            text: vec![
+                Lauf {
+                    text: "Bitte geben Sie bei Zahlung die Nummer ".into(),
+                    ..Lauf::default()
+                },
+                Lauf {
+                    text: "Entwurf".into(),
+                    entwurf: true,
+                    ..Lauf::default()
+                },
+                Lauf {
+                    text: " an.".into(),
+                    ..Lauf::default()
+                },
+            ],
+            girocode: false,
+        },
+    );
+    enthaelt(&gesamt_text(&pruefe(&d).0), "Bitte geben Sie bei Zahlung die Nummer Entwurf an.");
+}
+
+/* ---------- Abstürze ---------- */
+
+#[test]
+fn absturz_wird_fehler() {
+    assert_eq!(geschuetzt(|| Ok(5)), Ok(5));
+    assert_eq!(geschuetzt::<()>(|| Err("nein".into())), Err("nein".into()));
+    let e = geschuetzt::<()>(|| panic!("Typst kaputt")).unwrap_err();
+    assert!(e.contains("interner Fehler") && e.contains("Typst kaputt"), "{e}");
+    let e = geschuetzt::<()>(|| std::panic::panic_any(42u8)).unwrap_err();
+    assert!(e.contains("interner Fehler"), "{e}");
+    // der Satz funktioniert danach weiter
+    pdf_erzeugen(&muster("quittung", "klassisch", Steuer::Klein, 1)).unwrap();
+}
+
+#[test]
+fn release_profil_faengt_abstuerze_ab() {
+    // mit panic = "abort" würde ein Absturz im Satz das Programm beenden, statt einen Fehler zu melden
+    let cargo = include_str!("../../Cargo.toml");
+    let profil = cargo.split("[profile.release]").nth(1).expect("Release-Profil");
+    let profil = profil.split("\n[").next().unwrap();
+    assert!(profil.contains("panic = \"unwind\""), "{profil}");
+    assert!(!profil.contains("\"abort\""), "{profil}");
+}
+
 /* ---------- Fehler ---------- */
 
 #[test]
@@ -771,7 +1039,31 @@ fn fehler_sind_lesbar() {
     fall(&|d| d.gestaltung.akzent = "#12345g".into(), "Akzentfarbe");
     fall(&|d| d.gestaltung.girocode_mm = 5, "GiroCode muss");
     fall(&|d| d.dokument.zahlungsweg = "scheck".into(), "Zahlungsweg");
-    fall(&|d| d.version = 2, "Version");
+    fall(&|d| d.version = 1, "Version");
+    fall(
+        &|d| d.abschnitte.push(ab("zauber", "")),
+        "Unbekannter Abschnitt",
+    );
+    fall(
+        &|d| d.abschnitte.push(ab("zahlung", "Bitte zahlen")),
+        "gibt es für die Belegart",
+    );
+    fall(
+        &|d| d.abschnitte.push(ab("eigenbelegangaben", "")),
+        "gibt es für die Belegart",
+    );
+    fall(
+        &|d| d.abschnitte.push(ab("schlusstext", "nochmal")),
+        "mehrfach",
+    );
+    fall(
+        &|d| d.abschnitte = vec![ab("freitext", "x"); MAX_ABSCHNITTE + 1],
+        "Abschnitte",
+    );
+    fall(
+        &|d| d.abschnitte[0].text = vec![Lauf::default(); MAX_LAEUFE + 1],
+        "Textteile",
+    );
     fall(&|d| d.dokument.datum_iso = String::new(), "Belegdatum");
     fall(
         &|d| d.dokument.datum_iso = "2026-02-29".into(),
@@ -821,12 +1113,25 @@ fn json_vertrag() {
     let json = String::from_utf8(daten_json(&d).unwrap()).unwrap();
     assert!(!json.contains("\"logo\":["));
     // Minimalauftrag: fehlende Felder sind leer
+    // Minimalauftrag ohne Abschnitte: die Pflichtabschnitte setzt der Satz selbst
     let d: BelegDruck = serde_json::from_value(serde_json::json!({
-        "version": 1, "art": "quittung", "design": "klassisch",
+        "version": 2, "art": "quittung", "design": "klassisch",
         "gestaltung": { "akzent": "#000000" }, "dokument": { "titel": "Quittung", "datum_iso": "2026-11-30" }
     }))
     .unwrap();
-    pruefe(&d);
+    let t = gesamt_text(&pruefe(&d).0);
+    enthaelt(&t, "Erhalten von");
+    // unbekannte Felder in Abschnitten und Textteilen werden abgelehnt
+    let mut v = serde_json::to_value(muster("rechnung", "klassisch", Steuer::Klein, 1)).unwrap();
+    v["abschnitte"][0]["stil"] = "x".into();
+    assert!(serde_json::from_value::<BelegDruck>(v).is_err());
+    let mut v = serde_json::to_value(muster("rechnung", "klassisch", Steuer::Klein, 1)).unwrap();
+    v["abschnitte"][0]["text"][0]["farbe"] = "rot".into();
+    assert!(serde_json::from_value::<BelegDruck>(v).is_err());
+    // alte Felder der Gestaltung (Version 1) gibt es nicht mehr
+    let mut v = serde_json::to_value(muster("rechnung", "klassisch", Steuer::Klein, 1)).unwrap();
+    v["gestaltung"]["einleitung"] = "x".into();
+    assert!(serde_json::from_value::<BelegDruck>(v).is_err());
 }
 
 #[test]
@@ -891,8 +1196,10 @@ fn satzzeit() {
 
 /* ---------- Muster-PDFs zum Ansehen ---------- */
 
-/// `KLADDY_TYPST_MUSTER=/pfad cargo test muster_pdfs -- --ignored` schreibt je Art × Design ein PDF (ausgestellt und
-/// Entwurf, mit Logo und GiroCode, 1 und 60 Positionen).
+/// `KLADDY_TYPST_MUSTER=/pfad cargo test muster_pdfs -- --ignored` schreibt je Art × Design ein PDF mit den
+/// Standardabschnitten (ausgestellt und Entwurf, mit Logo und GiroCode, 1 und 60 Positionen) und je Art eins mit
+/// umsortierten Abschnitten und zusätzlichem Freitext. Liegen in `/pfad/auftraege/*.json` Druckaufträge (geschrieben
+/// von src/lib/typst/muster.test.ts, z. B. übersetzte alte Vorlagen), wird aus jedem ein PDF gleichen Namens.
 #[test]
 #[ignore]
 fn muster_pdfs() {
@@ -900,6 +1207,11 @@ fn muster_pdfs() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| std::env::temp_dir().join("typst-muster"));
     std::fs::create_dir_all(&ordner).unwrap();
+    let schreibe = |name: &str, d: &BelegDruck| {
+        let datei = ordner.join(format!("{name}.pdf"));
+        std::fs::write(&datei, pdf_erzeugen(d).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap();
+        println!("{}", datei.display());
+    };
     for &(art, design) in KOMBINATIONEN {
         for (name, steuer, n, ist_entwurf, bilder) in [
             ("", Steuer::Klein, 1, false, false),
@@ -913,22 +1225,50 @@ fn muster_pdfs() {
             }
             if bilder {
                 d.gestaltung.logo = true;
-                d.gestaltung.girocode = true;
+                girocode_an(&mut d, true);
                 d.logo = Some(logo_png());
                 d.girocode = Some(girocode_png());
             }
-            let pdf = pdf_erzeugen(&d).unwrap();
-            let datei = ordner.join(format!("{art}-{design}{name}.pdf"));
-            std::fs::write(&datei, pdf).unwrap();
-            println!("{}", datei.display());
+            schreibe(&format!("standard-{art}-{design}{name}"), &d);
         }
+        // umsortiert: letzter Abschnitt nach vorn, Freitext in der Mitte
+        let mut d = muster(art, design, Steuer::Klein, 2);
+        let letzter = d.abschnitte.pop().unwrap();
+        d.abschnitte.insert(0, letzter);
+        let mitte = d.abschnitte.len() / 2;
+        d.abschnitte.insert(
+            mitte,
+            Abschnitt {
+                typ: "freitext".into(),
+                text: vec![
+                    Lauf {
+                        text: "Zusätzlicher Freitext: ".into(),
+                        fett: true,
+                        ..Lauf::default()
+                    },
+                    Lauf {
+                        text: "Termine bitte bis Freitag bestätigen.".into(),
+                        kursiv: true,
+                        ..Lauf::default()
+                    },
+                ],
+                girocode: false,
+            },
+        );
+        schreibe(&format!("umsortiert-{art}-{design}-freitext"), &d);
     }
     let d: BelegDruck = serde_json::from_str(include_str!("beispiel-auftrag.json")).unwrap();
-    std::fs::write(
-        ordner.join("rechnung-aus-frontend.pdf"),
-        pdf_erzeugen(&d).unwrap(),
-    )
-    .unwrap();
+    schreibe("rechnung-aus-frontend", &d);
+    if let Ok(eintraege) = std::fs::read_dir(ordner.join("auftraege")) {
+        let mut dateien: Vec<_> = eintraege.filter_map(Result::ok).map(|e| e.path()).collect();
+        dateien.sort();
+        for datei in dateien.into_iter().filter(|p| p.extension().is_some_and(|e| e == "json")) {
+            let name = datei.file_stem().unwrap().to_string_lossy().into_owned();
+            let d: BelegDruck = serde_json::from_str(&std::fs::read_to_string(&datei).unwrap())
+                .unwrap_or_else(|e| panic!("{name}: {e}"));
+            schreibe(&name, &d);
+        }
+    }
 }
 
 /* ---------- Vertrag mit dem Frontend ---------- */
@@ -939,7 +1279,8 @@ fn beispielauftrag_aus_dem_frontend() {
     let d: BelegDruck =
         serde_json::from_str(include_str!("beispiel-auftrag.json")).expect("Vertrag passt");
     let (doc, _) = pruefe(&d);
-    assert_eq!(doc.pages().len(), 1);
+    // mit Freitext und langem Schlusstext rutscht der Gruß auf Seite 2
+    assert_eq!(doc.pages().len(), 2);
     let t = gesamt_text(&doc);
     for s in [
         "Rechnung RE-2026-014",
@@ -955,6 +1296,9 @@ fn beispielauftrag_aus_dem_frontend() {
         HINWEIS_19,
         "Vielen Dank!",
         "§ 14b UStG",
+        "Leistung: 24.11.–30.11.2026, Kunde Müller & Söhne 100%",
+        "Bitte überweisen Sie 162,98 € bis zum 14.12.2026",
+        "Mit freundlichen Grüßen Max Mustermann",
     ] {
         enthaelt(&t, s);
     }

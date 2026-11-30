@@ -39,6 +39,56 @@
 
 #let leer-text(s) = text(fill: leer, style: "italic", s)
 
+// Aufgelöster Text eines Abschnitts (Liste von Textteilen mit fett, kursiv, unterstrichen, entwurf). Jeder Teil wird
+// nur als Text gesetzt (txt); die Formatierung kommt aus Wahrheitswerten, nie aus dem Text.
+#let laeufe(teile) = teile.map(l => {
+  let t = txt(l.text)
+  if l.fett { t = text(weight: "bold", t) }
+  if l.kursiv { t = text(style: "italic", t) }
+  if l.unterstrichen { t = underline(offset: 1.5pt, stroke: 0.5pt, t) }
+  if l.entwurf { t = leer-text(t) }
+  t
+}).join()
+
+// Abschnitte für den Satz vorbereiten: Zahlung nur auf offenen Rechnungen (nicht Storno), Steuerhinweis als eigener
+// Eintrag direkt nach `nach` (fehlt der, am Ende vor einer letzten Unterschrift), „Betrag in Worten“ direkt nach den Angaben wird mit ihnen gesetzt
+// (`worte`), wenn `worte-einbetten`.
+#let abschnitte-fuer(d, nach: none, worte-einbetten: false) = {
+  let roh = d.abschnitte.filter(a => a.typ != "zahlung" or (d.art == "rechnung" and not d.dokument.storno))
+  let liste = ()
+  let i = 0
+  while i < roh.len() {
+    let a = roh.at(i)
+    let angaben = a.typ == "quittungsangaben" or a.typ == "eigenbelegangaben"
+    if worte-einbetten and angaben and i + 1 < roh.len() and roh.at(i + 1).typ == "betrag_in_worten" {
+      liste.push((..a, worte: true))
+      i += 2
+    } else {
+      liste.push((..a, worte: false))
+      i += 1
+    }
+  }
+  // der Eigenbeleg ist keine Rechnung: kein Steuerhinweis
+  if d.dokument.steuerhinweis != "" and d.art != "eigenbeleg" {
+    let hinweis = (typ: "steuerhinweis", text: (), girocode: false, worte: false)
+    let stelle = liste.position(a => a.typ == nach)
+    if stelle != none { liste.insert(stelle + 1, hinweis) }
+    else if liste.len() > 0 and liste.last().typ == "unterschrift" { liste.insert(liste.len() - 1, hinweis) }
+    else { liste.push(hinweis) }
+  }
+  liste
+}
+
+// Abschnitte nacheinander setzen; `abstand(vorher, typ)` gibt den Abstand davor (vorher = none beim ersten).
+#let fluss(liste, abstand, setze) = {
+  let vorher = none
+  for a in liste {
+    v(abstand(vorher, a.typ))
+    setze(a)
+    vorher = a.typ
+  }
+}
+
 // Nummer im Titel und in den Belegdaten: im Entwurf ein graues „Entwurf“, ohne Nummer ausgestellt nichts.
 #let nummer(d) = {
   if d.dokument.nummer != "" { txt(d.dokument.nummer) } else if d.entwurf { leer-text("Entwurf") } else { none }
@@ -140,6 +190,19 @@
     v(1mm)
   }
 }
+
+// Gesamtbetrag auf A5 (Quittung, Eigenbeleg): Zeilen darüber (Regelbesteuerung), dann fett mit Linie.
+#let summe-kurz(d, akzent) = block(breakable: false, width: 100%, gr(9.5, {
+  for z in d.dokument.summen.zeilen {
+    grid(columns: (1fr, auto), txt(z.label), txt(z.betrag))
+    v(0.8mm)
+  }
+  block(width: 100%, inset: (y: 1.2mm), stroke: (top: 0.25mm + ink), grid(
+    columns: (1fr, auto),
+    text(weight: "bold", "Gesamtbetrag"),
+    text(weight: "bold", fill: akzent, txt(d.dokument.summen.gesamt)),
+  ))
+}))
 
 // Unterschrift mit zwei Linien: links „Ort, Datum“ (vorausgefüllt), rechts die Unterschrift.
 #let unterschrift-zwei(oben-links, unten-links, unten-rechts) = {

@@ -2,6 +2,8 @@
 // Rahmen um das Blatt, Firmenkopf in Großbuchstaben, „QUITTUNG“, „Bezeichnung: Wert“-Zeilen, Zahlungsart zum
 // Ankreuzen, Gesamtbetrag, kleiner Steuerhinweis, eine Unterschriftslinie. Aussehen wie das bisherige Design
 // „Formular“ (src/lib/vorlagen/standard.ts, src/lib/latex/vorlage.ts: rahmen, firmenblock, quittung_felder).
+// Unter „QUITTUNG“ folgen die Abschnitte der Vorlage (ANLEITUNG §7.8), der kleine Steuerhinweis direkt nach den
+// Quittungsangaben.
 
 #import "kladdy.typ": *
 
@@ -59,9 +61,39 @@
   buchungs-nr(d)
 }
 
+#let unterschrift = block(width: 100%, breakable: false, {
+  gr(9, text(weight: "bold", "Unterschrift:"))
+  v(11mm)
+  line(length: 100%, stroke: 0.25mm + ink)
+})
+
+#let abschnitt(d, a, akzent) = {
+  let t = a.typ
+  if t == "quittungsangaben" { formular-felder(d) }
+  else if t == "betrag_in_worten" { form("Betrag in Worten", txt(d.dokument.betrag_in_worten)) }
+  else if t == "steuerhinweis" { gr(6.5, text(fill: grau, txt(d.dokument.steuerhinweis))) }
+  else if t == "positionen" { positionen-mini(d) }
+  else if t == "summe" { summe-kurz(d, akzent) }
+  // eine Unterschriftslinie über die ganze Breite, die Beschriftung darüber
+  else if t == "unterschrift" { unterschrift }
+  else if t == "betreff" { gr(10, text(weight: "bold", laeufe(a.text))) }
+  else if t == "schlusstext" { gr(8, text(fill: grau, laeufe(a.text))) }
+  else if t == "datenschutz" { gr(7, lh: 1.4, text(fill: grau, laeufe(a.text))) }
+  else { gr(9.5, laeufe(a.text)) }
+}
+
+#let abstand(vorher, typ) = {
+  if typ == "unterschrift" { 6mm }
+  else if vorher == none { 3.5mm }
+  else if vorher == "quittungsangaben" { 0mm }
+  else { 3.5mm }
+}
+
 #let formular(d, bilder) = {
   let dok = d.dokument
   let g = d.gestaltung
+  // der Quittungsblock ist schwarz-weiß: keine Akzentfarbe
+  let akzent = ink
   let logo = if g.logo { bilder.logo } else { none }
   show: grundlage.with(d)
   set page(
@@ -76,15 +108,5 @@
   firmenkopf(d, logo)
   v(3.5mm)
   gr(18, lh: 1.2, text(weight: "bold", upper(txt(dok.titel))))
-  v(3.5mm)
-  formular-felder(d)
-  if dok.steuerhinweis != "" { gr(6.5, text(fill: grau, txt(dok.steuerhinweis))) }
-  if g.schlusstext != "" { v(3.5mm); gr(8, text(fill: grau, txt(g.schlusstext))) }
-  // eine Unterschriftslinie über die ganze Breite, die Beschriftung darüber
-  v(6mm)
-  block(width: 100%, breakable: false, {
-    gr(9, text(weight: "bold", "Unterschrift:"))
-    v(11mm)
-    line(length: 100%, stroke: 0.25mm + ink)
-  })
+  fluss(abschnitte-fuer(d, nach: "quittungsangaben"), abstand, a => abschnitt(d, a, akzent))
 }

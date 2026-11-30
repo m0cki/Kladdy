@@ -6,10 +6,13 @@
 //! - Die Vorlagen (`typst/*.typ`) sind fest im Programm und enthalten keine Belegdaten. Der Druckauftrag kommt als
 //!   JSON-Bytes in `sys.inputs.daten`, Logo und GiroCode als Bild-Bytes. Die Vorlagen setzen jeden Wert nur als Text
 //!   (`txt` in kladdy.typ): kein Escaping nötig, ein Wert kann nie Markup oder Code werden.
-//! - Der Druckauftrag wird hier geprüft (Art, Design, Farbe, Größen, Bildformate) und vollständig neu serialisiert;
-//!   die Vorlagen sehen also immer alle Felder mit dem richtigen Typ.
-//!
-//! Das Frontend nutzt in Phase 1 weiter LaTeX; diese Befehle sind registriert, aber noch nicht angebunden.
+//! - Der Druckauftrag wird hier geprüft (Art, Design, Abschnitte, Farbe, Größen, Bildformate) und vollständig neu
+//!   serialisiert; die Vorlagen sehen also immer alle Felder mit dem richtigen Typ.
+//! - Version 2 (Phase 2a): Die Vorlage des Belegs kommt als geordnete Liste sichtbarer Abschnitte (ANLEITUNG §7.8).
+//!   Texte darin sind schon im Frontend aufgelöst (Platzhalter ersetzt) und als formatierte Textteile (`Lauf`)
+//!   zerlegt; Typst setzt sie wie alle Werte nur als Text. Fehlende Pflichtabschnitte hängt `daten_json` an.
+//! - Ein Fehler (auch ein Absturz) im Satz beendet nie das Programm: `geschuetzt` fängt Panics ab und meldet sie als
+//!   Satz (Release-Profil mit `panic = "unwind"`).
 
 use std::sync::LazyLock;
 
@@ -24,7 +27,7 @@ use typst_svg::SvgOptions;
 /* ---------- Druckauftrag (Gegenstück: src/lib/typst/druck.ts) ---------- */
 
 /// Version des Datenvertrags; ändert sich, wenn Felder wegfallen oder ihre Bedeutung wechseln.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 pub const ARTEN: &[&str] = &["rechnung", "quittung", "angebot", "eigenbeleg"];
 pub const DESIGNS: &[&str] = &["klassisch", "formular"];
@@ -35,6 +38,46 @@ const MAX_TEXT: usize = 5_000;
 const MAX_LOGO: usize = 5 * 1024 * 1024;
 const MAX_GIROCODE: usize = 512 * 1024;
 const GIROCODE_MM: std::ops::RangeInclusive<u32> = 18..=45;
+const MAX_ABSCHNITTE: usize = 60;
+const MAX_LAEUFE: usize = 400;
+
+/// Abschnitte der Vorlagen (Gegenstück: ABSCHNITT_TYPEN in src/lib/vorlagen/abschnitte.ts).
+pub const ABSCHNITT_TYPEN: &[&str] = &[
+    "betreff",
+    "einleitung",
+    "quittungsangaben",
+    "eigenbelegangaben",
+    "positionen",
+    "summe",
+    "betrag_in_worten",
+    "zahlung",
+    "freitext",
+    "schlusstext",
+    "gruss",
+    "unterschrift",
+    "datenschutz",
+];
+
+/// Gibt es den Abschnitt für die Art? (ABSCHNITTE[typ].arten in abschnitte.ts)
+fn abschnitt_erlaubt(art: &str, typ: &str) -> bool {
+    match typ {
+        "quittungsangaben" => art == "quittung",
+        "eigenbelegangaben" => art == "eigenbeleg",
+        "zahlung" => art == "rechnung",
+        "datenschutz" => art != "eigenbeleg",
+        t => ABSCHNITT_TYPEN.contains(&t),
+    }
+}
+
+/// Pflichtabschnitte je Art (PFLICHT_ABSCHNITTE in abschnitte.ts): fehlen sie im Auftrag, werden sie angehängt.
+pub fn pflicht_abschnitte(art: &str) -> &'static [&'static str] {
+    match art {
+        "rechnung" | "angebot" => &["positionen", "summe"],
+        "quittung" => &["quittungsangaben"],
+        "eigenbeleg" => &["eigenbelegangaben", "unterschrift"],
+        _ => &[],
+    }
+}
 
 /// Ein Beleg zum Drucken: fertig formatierte Texte (Beträge, Datum, Nummern in de-DE, echtes Minuszeichen), damit
 /// die Vorlagen nichts rechnen oder formatieren. Geld wird nur im Frontend in Integer-Cent gerechnet.
@@ -53,16 +96,19 @@ pub struct BelegDruck {
     #[serde(default)]
     pub storniert: bool,
     pub gestaltung: Gestaltung,
+    /// Sichtbare Abschnitte in Druckreihenfolge (Texte schon aufgelöst); fehlende Pflichtabschnitte ergänzt der Satz
+    #[serde(default)]
+    pub abschnitte: Vec<Abschnitt>,
     pub dokument: Dokument,
     /// Firmenlogo (PNG oder JPEG), nur gedruckt mit `gestaltung.logo`
     #[serde(default, skip_serializing)]
     pub logo: Option<Vec<u8>>,
-    /// GiroCode als PNG (src/lib/girocode/png.ts), nur auf offenen Rechnungen mit `gestaltung.girocode`
+    /// GiroCode als PNG (src/lib/girocode/png.ts), nur auf offenen Rechnungen mit GiroCode im Abschnitt „zahlung“
     #[serde(default, skip_serializing)]
     pub girocode: Option<Vec<u8>>,
 }
 
-/// Die wenigen Einstellungen der festen Designs (Phase 2: je Art ein Design, Logo an/aus, Akzentfarbe, Texte).
+/// Die wenigen Einstellungen der festen Designs (Vorlage: Akzentfarbe, Logo an/aus, eigene Fußzeile).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Gestaltung {
@@ -70,18 +116,37 @@ pub struct Gestaltung {
     pub akzent: String,
     #[serde(default)]
     pub logo: bool,
-    #[serde(default)]
-    pub girocode: bool,
     /// Kantenlänge des GiroCodes in mm (18 bis 45)
     #[serde(default = "girocode_mm_standard")]
     pub girocode_mm: u32,
-    #[serde(default)]
-    pub einleitung: String,
-    #[serde(default)]
-    pub schlusstext: String,
     /// eigene Zeile unter der Fußzeile (A4)
     #[serde(default)]
     pub fusszeile: String,
+}
+
+/// Ein sichtbarer Abschnitt der Vorlage (ANLEITUNG §7.8).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Abschnitt {
+    pub typ: String,
+    /// Aufgelöster Text (Einleitung, Freitext, Gruß …); Zeilenwechsel als „\n“ im Text
+    #[serde(default)]
+    pub text: Vec<Lauf>,
+    /// nur „zahlung“: GiroCode drucken
+    #[serde(default)]
+    pub girocode: bool,
+}
+
+/// Ein Stück Text mit Formatierung (formatierung.ts `Segment`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Lauf {
+    pub text: String,
+    pub fett: bool,
+    pub kursiv: bool,
+    pub unterstrichen: bool,
+    /// fehlende Nummer im Entwurf: grau und kursiv
+    pub entwurf: bool,
 }
 
 const fn girocode_mm_standard() -> u32 {
@@ -334,6 +399,7 @@ pub fn pruefen(d: &BelegDruck) -> Result<(), String> {
             d.dokument.positionen.len()
         ));
     }
+    abschnitte_pruefen(d)?;
     if let Some(logo) = &d.logo {
         if logo.len() > MAX_LOGO {
             return Err("Das Logo ist zu groß (höchstens 5 MB).".into());
@@ -350,9 +416,71 @@ pub fn pruefen(d: &BelegDruck) -> Result<(), String> {
     Ok(())
 }
 
+fn abschnitte_pruefen(d: &BelegDruck) -> Result<(), String> {
+    if d.abschnitte.len() > MAX_ABSCHNITTE {
+        return Err(format!(
+            "Die Vorlage hat {} Abschnitte, gedruckt werden höchstens {MAX_ABSCHNITTE}.",
+            d.abschnitte.len()
+        ));
+    }
+    let mut gesehen: Vec<&str> = Vec::new();
+    for a in &d.abschnitte {
+        let typ = a.typ.as_str();
+        if !ABSCHNITT_TYPEN.contains(&typ) {
+            return Err(format!("Unbekannter Abschnitt „{typ}“ in der Vorlage."));
+        }
+        if !abschnitt_erlaubt(&d.art, typ) {
+            return Err(format!(
+                "Den Abschnitt „{typ}“ gibt es für die Belegart „{}“ nicht.",
+                d.art
+            ));
+        }
+        if typ != "freitext" {
+            if gesehen.contains(&typ) {
+                return Err(format!(
+                    "Der Abschnitt „{typ}“ kommt in der Vorlage mehrfach vor."
+                ));
+            }
+            gesehen.push(typ);
+        }
+        if a.text.len() > MAX_LAEUFE {
+            return Err(format!(
+                "Der Abschnitt „{typ}“ hat zu viele Textteile (höchstens {MAX_LAEUFE})."
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Abschnitte zum Drucken: die des Auftrags, fehlende Pflichtabschnitte hinten angehängt (das Design druckt die
+/// gesetzlichen Angaben immer, ANLEITUNG §7.8).
+fn druck_abschnitte(d: &BelegDruck) -> Vec<Abschnitt> {
+    let mut liste = d.abschnitte.clone();
+    for &typ in pflicht_abschnitte(&d.art) {
+        if !liste.iter().any(|a| a.typ == typ) {
+            liste.push(Abschnitt {
+                typ: typ.into(),
+                ..Abschnitt::default()
+            });
+        }
+    }
+    liste
+}
+
+/// GiroCode drucken? Nur auf Rechnungen mit eingeschaltetem GiroCode im Abschnitt „zahlung“.
+fn mit_girocode(d: &BelegDruck) -> bool {
+    d.art == "rechnung"
+        && !d.dokument.storno
+        && d.abschnitte
+            .iter()
+            .any(|a| a.typ == "zahlung" && a.girocode)
+}
+
 /// Auftrag geprüft und bereinigt als JSON-Bytes für `sys.inputs.daten`.
 fn daten_json(d: &BelegDruck) -> Result<Vec<u8>, String> {
     let mut v = serde_json::to_value(d).map_err(|e| format!("Druckauftrag nicht lesbar: {e}"))?;
+    v["abschnitte"] = serde_json::to_value(druck_abschnitte(d))
+        .map_err(|e| format!("Druckauftrag nicht lesbar: {e}"))?;
     if laengster_text(&v) > MAX_TEXT {
         return Err(format!(
             "Ein Text im Beleg ist länger als {MAX_TEXT} Zeichen und kann nicht gedruckt werden."
@@ -395,20 +523,52 @@ static ENGINE: LazyLock<TypstEngine> = LazyLock::new(|| {
         .build()
 });
 
-/// Beleg setzen (Seiten im Speicher).
-pub fn setzen(d: &BelegDruck) -> Result<PagedDocument, String> {
+/// Arbeit am Satz ausführen; ein Absturz (Panic) in Typst wird ein Fehler als Satz statt eines Programmabbruchs.
+/// Voraussetzung: `panic = "unwind"` im Release-Profil (Cargo.toml).
+pub fn geschuetzt<T>(arbeit: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(arbeit)) {
+        Ok(ergebnis) => ergebnis,
+        Err(fehler) => {
+            let grund = fehler
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_string())
+                .or_else(|| fehler.downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            let grund = if grund.is_empty() {
+                String::new()
+            } else {
+                format!(" ({grund})")
+            };
+            Err(format!(
+                "Beim Setzen des Belegs ist ein interner Fehler aufgetreten. Kladdy läuft weiter; bitte die Eingaben prüfen und erneut versuchen.{grund}"
+            ))
+        }
+    }
+}
+
+/// Eingaben für Typst (`sys.inputs`).
+fn eingaben(d: &BelegDruck) -> Result<Dict, String> {
     pruefen(d)?;
     let json = daten_json(d)?;
     let mut inputs = Dict::new();
     inputs.insert("daten".into(), Bytes::new(json).into_value());
-    if let Some(logo) = &d.logo {
+    if let Some(logo) = &d.logo
+        && d.gestaltung.logo
+    {
         inputs.insert("logo".into(), Bytes::new(logo.clone()).into_value());
     }
-    if let Some(code) = &d.girocode {
+    if let Some(code) = &d.girocode
+        && mit_girocode(d)
+    {
         inputs.insert("girocode".into(), Bytes::new(code.clone()).into_value());
     }
-    ENGINE
-        .compile_with_input::<_, _, PagedDocument>("main.typ", inputs)
+    Ok(inputs)
+}
+
+/// Beleg setzen (Seiten im Speicher).
+pub fn setzen(d: &BelegDruck) -> Result<PagedDocument, String> {
+    let inputs = eingaben(d)?;
+    geschuetzt(|| Ok(ENGINE.compile_with_input::<_, _, PagedDocument>("main.typ", inputs)))?
         .output
         .map_err(|e| {
             let bild = d.logo.is_some() || d.girocode.is_some();
@@ -435,7 +595,7 @@ pub fn pdf_erzeugen(d: &BelegDruck) -> Result<Vec<u8>, String> {
         tagged: true,
         pretty: false,
     };
-    typst_pdf::pdf(&doc, &optionen).map_err(|fehler| {
+    geschuetzt(|| Ok(typst_pdf::pdf(&doc, &optionen)))?.map_err(|fehler| {
         let text: Vec<String> = fehler.iter().map(|f| f.message.to_string()).collect();
         format!(
             "Das PDF konnte nicht geschrieben werden: {}",
@@ -451,11 +611,13 @@ pub fn svg_seiten(d: &BelegDruck) -> Result<Vec<String>, String> {
         render_bleed: false,
         pretty: false,
     };
-    Ok(doc
-        .pages()
-        .iter()
-        .map(|seite| typst_svg::svg(seite, &optionen))
-        .collect())
+    geschuetzt(|| {
+        Ok(doc
+            .pages()
+            .iter()
+            .map(|seite| typst_svg::svg(seite, &optionen))
+            .collect())
+    })
 }
 
 /* ---------- Befehle ---------- */
