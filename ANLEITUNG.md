@@ -95,7 +95,7 @@ Das Menü hat genau fünf Punkte (alle im Prototyp zu sehen):
 | **Belege** | Liste aller Belege nach laufender Nummer (Filter Alle · Offen · Bezahlt, Zeitraum Monat · Quartal · Jahr · Gesamt, Status per Klick aufs Badge), **Eingabemaske mit Live-Vorschau**, Pflichtangaben-Check, **GiroCode (QR)** auf der Rechnung, **Drucken / PDF**; Button **Vorlagen** führt zum **Baukasten** (Bausteine hinzufügen, entfernen, sortieren, einstellen; LaTeX nur als Experten-Ansicht) |
 | **Kunden** | jeder Kunde einer Quittung/Rechnung, mit **Verlauf**: wann man dort war, was gemacht wurde, Betrag, Beleg; Notiz („Hund im Garten“), Kontaktdaten. Keine Lieferanten |
 | **Auswertung** | **großer Umschalter** mit vier Reitern: **Überblick** (Status, Kennzahlen des Zeitraums, Diagramme, angeheftete Kennzahlen) · **Liquidität** (was in 30/60/90 Tagen rein- und rausgeht) · **Kennzahlen** (eigene Formeln, z. B. `TEILEN(GEWINN(); EINNAHMEN(); 0)`) · **Steuer & Export** (EÜR, Wareneingangsbuch, Kleinunternehmer-Check, CSV/PDF-Export) |
-| ⚙ **Einstellungen** (nur oben rechts) | Beleg bei Einnahmen (Quittung oder Rechnung), Firmendaten, Steuerstatus, Nummernkreise, Steuer-Kennwerte pro Jahr, Darstellung (Hell/Dunkel/System, Themes wie PowerAnalytic), Daten & Backup |
+| ⚙ **Einstellungen** (nur oben rechts) | Beleg bei Einnahmen (Quittung oder Rechnung), Firmendaten, Steuerstatus, Belegnummern & Nummernkreise, Steuer-Kennwerte pro Jahr, Darstellung (Hell/Dunkel/System, Themes wie PowerAnalytic), Daten & Backup |
 
 **Verteilung:** als `.dmg` zum Herunterladen für eigene Macs bzw. Bekannte, mit **Updates aus der App heraus**; alle Daten
 bleiben lokal in einer SQLite-Datei auf dem Mac (§3.2).
@@ -1133,12 +1133,12 @@ Unterreiter (wie im Prototyp): **EÜR · Wareneingangsbuch · Kleinunternehmer �
 ### 6.10 Einstellungen (Schublade rechts, wie PowerAnalytic)
 Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quittung; gilt auch als Vorauswahl für vorbereitete
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
-PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Nummernkreise** (Muster
-mit Vorschau) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
+PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Belegnummern & Nummernkreise**
+(Schalter für die automatische Vergabe, Muster mit Vorschau; Bereichs-ID bleibt `nummernkreise`) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Tectonic-Pfad; Demo-Daten
 laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Über Kladdy** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen).
 
-**Nummernkreise:** oben der Schalter **„Belegnummern automatisch vergeben“** (`einstellungen['belegnummern_auto']`,
+**Belegnummern & Nummernkreise:** oben der Schalter **„Belegnummern automatisch vergeben“** (`einstellungen['belegnummern_auto']`,
 Standard aus; Suchbegriff `belegnummern-auto`). Aus: Belegnummern trägt man beim Ausstellen selbst ein, Muster und Zähler
 der Belegkreise dienen nur **für Vorschläge** (Beschriftung „· für Vorschläge“, Chip „Vorschlag“). An: fortlaufend wie
 bisher, einzelne Belege können trotzdem eine eigene Nummer bekommen (§6.6). Darunter der Hinweis „Rechnungsnummern sollten
@@ -1249,8 +1249,8 @@ Firmenkopf mit großem fettem Namen in Versalien, „QUITTUNG“ in Versalien, �
   Klick auf den Firmennamen im Kopf mit Logo und der Hinweis in den Bausteinen mit Firmendaten) öffnet eine Schublade mit
   demselben Formular wie Einstellungen › Firma (`FirmaFormular.tsx`: gleiche Prüfung, Speichern beim Verlassen, Protokoll,
   Logo); die Vorschau zeigt den neuen Stand sofort. Unter den Bausteinen „Nächste Rechnungsnummer: … · Nummernformat
-  ändern …“ (auch im Baustein „Anschrift & Belegdaten“) öffnet den Nummernkreis der Art aus Einstellungen › Nummernkreise
-  in einer Schublade (`NummernkreisEinzeln`). Kein weiterer Menüpunkt.
+  ändern …“ (auch im Baustein „Anschrift & Belegdaten“) öffnet den Nummernkreis der Art aus Einstellungen › Belegnummern &
+  Nummernkreise in einer Schublade (`NummernkreisEinzeln`). Kein weiterer Menüpunkt.
 - **Beleg-Maske und Erfassen-Schublade:** Auswahl „Vorlage“ = Designs und eigene Vorlagen der Art, vorbelegt die aktive.
   Ein Entwurf merkt sich `vorlage_id` (eigene Vorlage, sonst NULL) und das Design (`entwurf_json.vorlage_design`, nur
   wenn ≠ `klassisch`); gesucht wird zuerst über die ID, sonst über das Design. Alte Entwürfe ohne Schlüssel ⇒ `klassisch`.

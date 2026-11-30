@@ -46,7 +46,7 @@ export const BEREICHE: readonly Bereich[] = [
   { id: 'firma', label: 'Firma', icon: Building2 },
   { id: 'belege', label: 'Belege', icon: FileText },
   { id: 'steuern', label: 'Steuern', icon: Landmark },
-  { id: 'nummernkreise', label: 'Nummernkreise', icon: Hash },
+  { id: 'nummernkreise', label: 'Belegnummern & Nummernkreise', icon: Hash },
   { id: 'datensicherung', label: 'Datensicherung', icon: HardDriveDownload, phase: 5, inhalt: 'Sicherungsziel außerhalb des Macs (USB-Stick, iCloud Drive). Die Sicherungen auf diesem Mac stehen unter „Daten“.' },
   { id: 'daten', label: 'Daten', icon: Database },
   { id: 'updates', label: 'Updates & Über Kladdy', icon: Info },
@@ -118,8 +118,8 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
   },
   { id: 'euer-zuordnung', label: 'EÜR-Zuordnung pro Jahr', bereich: 'steuern', keywords: ['EÜR', 'Anlage EÜR', 'Zeile', 'Zeilennummer', 'ELSTER'] },
   { id: 'euer-jahr', label: 'EÜR-Zuordnung: Jahr anlegen', bereich: 'steuern', keywords: ['neues Jahr', 'EÜR', 'kopieren'] },
-  /* Nummernkreise (§5, §6.10) */
-  { id: 'nummernkreise', label: 'Nummernkreise', bereich: 'nummernkreise', keywords: ['Muster', 'Nummer', 'Platzhalter', 'fortlaufend'] },
+  /* Belegnummern & Nummernkreise (§5, §6.10) */
+  { id: 'nummernkreise', label: 'Belegnummern & Nummernkreise', bereich: 'nummernkreise', keywords: ['Nummernkreise', 'Belegnummern', 'Muster', 'Nummer', 'Platzhalter', 'fortlaufend'] },
   {
     id: 'belegnummern-auto',
     label: 'Belegnummern automatisch vergeben',
