@@ -15,6 +15,10 @@
 //!   Meldung, `datenbank_url` gibt die Datei nicht heraus, `sicherung_status` liefert die Meldung fürs Frontend.
 //! - Dazu (src/sicherungen.rs): vorgemerkte Wiederherstellung vor allem anderen, automatische Sicherung bei jedem
 //!   Start (blockiert nie), Sicherungen von Hand und vor Updates.
+//! - Datensicherheit (src/datenpruefung.rs, ANLEITUNG §5): Jede Sicherung vor Migrationen wird nach dem Schreiben
+//!   geprüft (lesbar, `integrity_check`, gleiche Zeilen je Tabelle), sonst gilt sie als fehlgeschlagen. Stammt die
+//!   Datei aus einer neueren Version, ist eine Migration abgebrochen oder weicht eine Prüfsumme ab, wird sie gar
+//!   nicht geöffnet (`SperrStatus`). Nach dem Migrieren vergleicht `migration_pruefen` mit der Sicherung.
 
 #[cfg(any(test, debug_assertions))]
 use std::future::Future;
@@ -33,6 +37,7 @@ use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
 use tauri::{Manager, Runtime};
 use tauri_plugin_sql::{Migration, MigrationKind};
 
+use crate::datenpruefung::{self, SperrStatus, Sperre, VorMigration};
 use crate::sicherungen;
 
 /// Dateiname der Datenbank. Einzige Quelle; das Frontend fragt ihn über `datenbank_url` ab.
@@ -138,9 +143,14 @@ pub struct SicherungsStatus(pub Option<String>);
 
 /// Für das Frontend (src/lib/db.ts): welche Datenbank geladen wird. Muss exakt der URL entsprechen,
 /// unter der die Migrationen registriert sind. Nach fehlgeschlagener Sicherung kommt die Meldung statt der URL.
+/// Ist die Datei gesperrt (`datenpruefung::SperrStatus`: neuere Version, abgebrochene Migration …), ebenso.
 #[tauri::command]
-pub fn datenbank_url(status: tauri::State<'_, SicherungsStatus>) -> Result<String, String> {
-    url_freigeben(db_url(), status.0.as_deref())
+pub fn datenbank_url(
+    status: tauri::State<'_, SicherungsStatus>,
+    sperre: tauri::State<'_, SperrStatus>,
+) -> Result<String, String> {
+    let gesperrt = sperre.text();
+    url_freigeben(db_url(), status.0.as_deref().or(gesperrt.as_deref()))
 }
 
 /// Für das Frontend (src/lib/db.ts): Meldung, wenn die Sicherung vor Migrationen beim Start fehlgeschlagen ist.
@@ -232,11 +242,20 @@ pub fn sicherungs_plugin<R: Runtime>() -> TauriPlugin<R> {
             let jetzt = jetzt_sekunden();
             let wiederherstellung =
                 sicherungen::vorgemerkte_wiederherstellung(&db, &sicherungen, jetzt);
-            let ziel = ordner.join(SICHERUNGS_ORDNER);
-            let versionen: Vec<i64> = MIGRATIONEN.iter().map(|m| m.version).collect();
-            let fehler = sicherung_beim_start(&db, &ziel, &versionen, jetzt);
-            let automatisch = sicherungen::automatisch_beim_start(&db, &sicherungen, jetzt);
+            // Passt die Datei zu dieser Version? Sonst weder sichern noch rotieren noch öffnen: Daten unverändert.
+            let sperre = start_sperre(&db, &sicherungen);
+            let (fehler, kopie, automatisch) = if sperre.is_some() {
+                (None, None, sicherungen::Automatisch::default())
+            } else {
+                let ziel = ordner.join(SICHERUNGS_ORDNER);
+                let versionen: Vec<i64> = MIGRATIONEN.iter().map(|m| m.version).collect();
+                let (fehler, kopie) = sicherung_beim_start(&db, &ziel, &versionen, jetzt);
+                let automatisch = sicherungen::automatisch_beim_start(&db, &sicherungen, jetzt);
+                (fehler, kopie, automatisch)
+            };
             app.manage(SicherungsStatus(fehler));
+            app.manage(SperrStatus(std::sync::Mutex::new(sperre)));
+            app.manage(VorMigration(std::sync::Mutex::new(kopie)));
             app.manage(sicherungen::StartBericht(std::sync::Mutex::new(Some(
                 sicherungen::Bericht::aus(wiederherstellung, automatisch),
             ))));
@@ -245,17 +264,47 @@ pub fn sicherungs_plugin<R: Runtime>() -> TauriPlugin<R> {
         .build()
 }
 
-/// Sicherung beim Start: `None`, wenn gesichert wurde oder nichts zu sichern war, sonst die Meldung fürs Frontend.
-fn sicherung_beim_start(db: &Path, ziel: &Path, bekannt: &[i64], sekunden: u64) -> Option<String> {
+/// Sperre beim Start (`datenpruefung::stand_bewerten`): Daten aus einer neueren Version, abgebrochene Migration
+/// oder abweichende Prüfsumme. Ist die Datei nicht lesbar, wird nicht gesperrt (dann meldet das Laden den Fehler).
+fn start_sperre(db: &Path, sicherungen_ordner: &Path) -> Option<Sperre> {
+    tauri::async_runtime::block_on(async {
+        let angewendet = match datenpruefung::stand_lesen(db).await {
+            Ok(Some(a)) => a,
+            Ok(None) => return None,
+            Err(e) => {
+                eprintln!("Stand der Migrationen nicht lesbar: {e}");
+                return None;
+            }
+        };
+        let stand = datenpruefung::stand_bewerten(&angewendet, MIGRATIONEN);
+        if matches!(stand, datenpruefung::Stand::Bereit { .. }) {
+            return None;
+        }
+        let verweis = datenpruefung::letzte_vor_migration(sicherungen_ordner, None).await;
+        let sperre = datenpruefung::sperre_fuer(&stand, db, verweis);
+        if let Some(s) = &sperre {
+            eprintln!("Datenbank gesperrt: {}", s.text);
+        }
+        sperre
+    })
+}
+
+/// Sicherung beim Start: (Meldung fürs Frontend bei Fehler, Pfad der geprüften Kopie, falls gesichert wurde).
+fn sicherung_beim_start(
+    db: &Path,
+    ziel: &Path,
+    bekannt: &[i64],
+    sekunden: u64,
+) -> (Option<String>, Option<PathBuf>) {
     match sichern_vor_migration(db, ziel, bekannt, sekunden) {
         Ok(Some(kopie)) => {
             eprintln!("Sicherung vor Migration: {}", kopie.display());
-            None
+            (None, Some(kopie))
         }
-        Ok(None) => None,
+        Ok(None) => (None, None),
         Err(e) => {
             eprintln!("Sicherung vor Migration fehlgeschlagen: {e}");
-            Some(sicherungs_meldung(db, &e))
+            (Some(sicherungs_meldung(db, &e)), None)
         }
     }
 }
@@ -422,6 +471,16 @@ async fn sichern_mit(
         .execute(&mut *verbindung)
         .await
         .map_err(|e| format!("Kopie schreiben ({}): {e}", ziel.display()))?;
+    // Kopie prüfen (ANLEITUNG §5): lesbar, integrity_check, jede Tabelle mit so vielen Zeilen wie die Quelle.
+    // Eine fehlerhafte Kopie wird nicht gelöscht, sondern als `.ungueltig` beiseitegelegt (nicht wiederherstellbar).
+    let quelle = datenpruefung::tabellen_zeilen(verbindung)
+        .await
+        .map_err(|e| format!("Datenbank zählen: {e}"))?;
+    if let Err(e) = datenpruefung::kopie_pruefen(&ziel, &quelle).await {
+        let beiseite = ziel.with_extension("db.ungueltig");
+        let _ = std::fs::rename(&ziel, &beiseite);
+        return Err(format!("Kopie prüfen ({}): {e}", ziel.display()));
+    }
     Ok(Some(ziel))
 }
 
@@ -473,11 +532,77 @@ pub(crate) mod testhilfe {
         migrator.run_direct(&mut c).await.unwrap();
         c.close().await.unwrap();
     }
+
+    /// Spalten je Nutztabelle (ohne sqlx- und SQLite-eigene Tabellen).
+    pub type Spalten = std::collections::BTreeMap<String, Vec<String>>;
+    /// Tabelle ⇒ Primärschlüssel ⇒ Spalte ⇒ Wert (als SQL-Literal über `quote()`, so ist NULL von 'NULL' verschieden).
+    pub type Abbild = std::collections::BTreeMap<
+        String,
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    >;
+
+    pub async fn spalten_lesen(c: &mut SqliteConnection) -> Spalten {
+        let tabellen: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY name",
+        )
+        .fetch_all(&mut *c)
+        .await
+        .unwrap();
+        let mut spalten = Spalten::new();
+        for t in tabellen {
+            let namen: Vec<String> =
+                sqlx::query_scalar("SELECT name FROM pragma_table_info(?) ORDER BY cid")
+                    .bind(&t)
+                    .fetch_all(&mut *c)
+                    .await
+                    .unwrap();
+            spalten.insert(t, namen);
+        }
+        spalten
+    }
+
+    /// Liest alle Zeilen der Tabellen in `spalten` (nur diese Spalten), Schlüssel = Primärschlüssel (sonst rowid).
+    pub async fn abbild(c: &mut SqliteConnection, spalten: &Spalten) -> Abbild {
+        use sqlx::Row;
+        let mut abbild = Abbild::new();
+        for (t, namen) in spalten {
+            let pk: Vec<String> = sqlx::query_scalar(
+                "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
+            )
+            .bind(t)
+            .fetch_all(&mut *c)
+            .await
+            .unwrap();
+            let schluessel = if pk.is_empty() {
+                "quote(rowid)".to_string()
+            } else {
+                pk.iter()
+                    .map(|p| format!("quote(\"{p}\")"))
+                    .collect::<Vec<_>>()
+                    .join(" || '|' || ")
+            };
+            let werte: Vec<String> = namen.iter().map(|n| format!("quote(\"{n}\")")).collect();
+            let sql = format!("SELECT {schluessel}, {} FROM \"{t}\"", werte.join(", "));
+            let zeilen = sqlx::query(&sql).fetch_all(&mut *c).await.unwrap();
+            let mut tabelle = std::collections::BTreeMap::new();
+            for z in zeilen {
+                let k: String = z.get(0);
+                let felder = namen
+                    .iter()
+                    .enumerate()
+                    .map(|(i, n)| (n.clone(), z.get::<String, _>(i + 1)))
+                    .collect();
+                tabelle.insert(k, felder);
+            }
+            abbild.insert(t.clone(), tabelle);
+        }
+        abbild
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::testhilfe::{migrieren, testordner, verbinden};
+    use super::testhilfe::{abbild, migrieren, spalten_lesen, testordner, verbinden};
     use super::*;
 
     fn versionen() -> Vec<i64> {
@@ -1461,72 +1586,6 @@ mod tests {
         }
     }
 
-    /// Spalten je Nutztabelle (ohne sqlx- und SQLite-eigene Tabellen).
-    type Spalten = std::collections::BTreeMap<String, Vec<String>>;
-    /// Tabelle ⇒ Primärschlüssel ⇒ Spalte ⇒ Wert (als SQL-Literal über `quote()`, so ist NULL von 'NULL' verschieden).
-    type Abbild = std::collections::BTreeMap<
-        String,
-        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
-    >;
-
-    async fn spalten_lesen(c: &mut SqliteConnection) -> Spalten {
-        let tabellen: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations' ORDER BY name",
-        )
-        .fetch_all(&mut *c)
-        .await
-        .unwrap();
-        let mut spalten = Spalten::new();
-        for t in tabellen {
-            let namen: Vec<String> =
-                sqlx::query_scalar("SELECT name FROM pragma_table_info(?) ORDER BY cid")
-                    .bind(&t)
-                    .fetch_all(&mut *c)
-                    .await
-                    .unwrap();
-            spalten.insert(t, namen);
-        }
-        spalten
-    }
-
-    /// Liest alle Zeilen der Tabellen in `spalten` (nur diese Spalten), Schlüssel = Primärschlüssel (sonst rowid).
-    async fn abbild(c: &mut SqliteConnection, spalten: &Spalten) -> Abbild {
-        use sqlx::Row;
-        let mut abbild = Abbild::new();
-        for (t, namen) in spalten {
-            let pk: Vec<String> = sqlx::query_scalar(
-                "SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk",
-            )
-            .bind(t)
-            .fetch_all(&mut *c)
-            .await
-            .unwrap();
-            let schluessel = if pk.is_empty() {
-                "quote(rowid)".to_string()
-            } else {
-                pk.iter()
-                    .map(|p| format!("quote(\"{p}\")"))
-                    .collect::<Vec<_>>()
-                    .join(" || '|' || ")
-            };
-            let werte: Vec<String> = namen.iter().map(|n| format!("quote(\"{n}\")")).collect();
-            let sql = format!("SELECT {schluessel}, {} FROM \"{t}\"", werte.join(", "));
-            let zeilen = sqlx::query(&sql).fetch_all(&mut *c).await.unwrap();
-            let mut tabelle = std::collections::BTreeMap::new();
-            for z in zeilen {
-                let k: String = z.get(0);
-                let felder = namen
-                    .iter()
-                    .enumerate()
-                    .map(|(i, n)| (n.clone(), z.get::<String, _>(i + 1)))
-                    .collect();
-                tabelle.insert(k, felder);
-            }
-            abbild.insert(t.clone(), tabelle);
-        }
-        abbild
-    }
-
     /// Repräsentative Daten auf Schemastand `k` (nur Tabellen und Spalten, die es dann schon gibt), in der
     /// Reihenfolge, in der die App sie schreibt (Positionen vor der Nummer, Belege vor dem PDF-Verweis).
     async fn fuellen(c: &mut SqliteConnection, k: usize) {
@@ -1937,7 +1996,9 @@ mod tests {
         let ziel = sperre.join("sicherungen");
         tauri::async_runtime::block_on(migrieren(&db, 1));
 
-        let meldung = sicherung_beim_start(&db, &ziel, &versionen(), 0).unwrap();
+        let (meldung, kopie) = sicherung_beim_start(&db, &ziel, &versionen(), 0);
+        assert_eq!(kopie, None);
+        let meldung = meldung.unwrap();
         let teile = [
             format!("fehlgeschlagen: Ordner anlegen ({}): ", ziel.display()),
             "os error".to_string(),
@@ -1965,7 +2026,10 @@ mod tests {
 
         // Platz geschaffen, neu gestartet: jetzt wird gesichert, keine Meldung mehr
         std::fs::remove_file(&sperre).unwrap();
-        assert_eq!(sicherung_beim_start(&db, &ziel, &versionen(), 0), None);
+        assert_eq!(
+            sicherung_beim_start(&db, &ziel, &versionen(), 0),
+            (None, Some(ziel.join(sicherungs_name(DB_DATEI, 2, 0))))
+        );
         assert!(ziel.join(sicherungs_name(DB_DATEI, 2, 0)).is_file());
         let _ = std::fs::remove_dir_all(&ordner);
     }

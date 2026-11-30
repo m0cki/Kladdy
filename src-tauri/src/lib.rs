@@ -4,6 +4,7 @@
 mod belege;
 mod buchungen;
 mod datenbank;
+mod datenpruefung;
 // Demo-Daten nur in der Entwicklung (`npm run tauri dev`): im Release-Build gibt es weder Modul noch Commands.
 #[cfg(debug_assertions)]
 mod demo;
@@ -11,6 +12,8 @@ mod firmenlogo;
 mod kunden;
 mod latex;
 mod liquiditaet;
+#[cfg(test)]
+mod migrationsschutz;
 mod nummern;
 mod rechnungen;
 mod sicherungen;
@@ -140,6 +143,10 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             datenbank::datenbank_url,
             datenbank::sicherung_status,
+            datenpruefung::datenbank_sperre,
+            datenpruefung::datenbank_ladefehler,
+            datenpruefung::migration_pruefen,
+            datenpruefung::belegdateien_pruefen,
             sicherungen::sicherung_anlegen,
             sicherungen::sicherungen_auflisten,
             sicherungen::sicherungen_ordner_zeigen,
