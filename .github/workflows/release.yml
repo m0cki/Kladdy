@@ -1,5 +1,6 @@
 # Manuelles Release (Ablauf in RELEASE.md). Läuft NUR per Hand über „Run workflow“ und nur von main.
-# 1. Vorprüfung (Branch, Signatur-Secret, pubkey, Checks auf main grün)  2. Version erhöhen, Release-Commit + Tag
+# 1. Vorprüfung (Branch, Signatur-Secret, pubkey, Checks auf main grün)  2. Version erhöhen, Hinweis „Neu in Kladdy“
+# sammeln (Eingaben `hinweis_titel`, `hinweis_punkt_1` bis `_3` plus Einträge aus dem vorherigen Tag, scripts/neuigkeiten.mjs), Release-Commit + Tag
 # pushen (nur den Tag, main ist geschützt)  3. Bauen, signieren und als GitHub-Release veröffentlichen
 # (.dmg, .app.tar.gz, .sig, latest.json).
 name: Release
@@ -18,6 +19,26 @@ on:
         default: false
       notes:
         description: 'Was ist neu? (leer = automatisch aus den Änderungen seit dem letzten Tag)'
+        type: string
+        required: false
+        default: ''
+      hinweis_titel:
+        description: 'Neu in Kladdy – Titel (kurz, fett im Popup nach dem Update; leer = kein Popup)'
+        type: string
+        required: false
+        default: ''
+      hinweis_punkt_1:
+        description: 'Neu in Kladdy – Inhalt / Punkt 1 (ein Satz; allein erscheint er als Absatz)'
+        type: string
+        required: false
+        default: ''
+      hinweis_punkt_2:
+        description: 'Neu in Kladdy – Punkt 2 (optional; ab zwei Punkten als Aufzählung)'
+        type: string
+        required: false
+        default: ''
+      hinweis_punkt_3:
+        description: 'Neu in Kladdy – Punkt 3 (optional)'
         type: string
         required: false
         default: ''
@@ -170,6 +191,21 @@ jobs:
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
           echo "Neue Version: ${VERSION}"
 
+      # Hinweis „Neu in Kladdy“ (src/lib/neuigkeiten.json, RELEASE.md). Die Datei auf main kennt die Einträge früherer
+      # Releases nicht (Release-Commits liegen nur im Tag), deshalb übernimmt das Skript sie aus dem vorherigen Tag.
+      # Der neue Tag existiert hier noch nicht, der höchste ist also der vorherige. Eingabe nur über env (keine Injection).
+      - name: Hinweis „Neu in Kladdy“
+        env:
+          TITEL: ${{ inputs.hinweis_titel }}
+          PUNKT_1: ${{ inputs.hinweis_punkt_1 }}
+          PUNKT_2: ${{ inputs.hinweis_punkt_2 }}
+          PUNKT_3: ${{ inputs.hinweis_punkt_3 }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          VORHER="$(git tag -l 'v[0-9]*' --sort=-v:refname | head -n 1)"
+          node scripts/neuigkeiten.mjs sammeln --version="$VERSION" --vorher="$VORHER" --titel="$TITEL" \
+            --punkt="$PUNKT_1" --punkt="$PUNKT_2" --punkt="$PUNKT_3"
+
       - name: Release-Notizen
         id: notes
         env:
@@ -206,7 +242,8 @@ jobs:
           # der Tag hält ihn fest. main behält die alten Versionsdateien, maßgeblich ist der Tag.
           git config user.name "m0cki"
           git config user.email "148272869+m0cki@users.noreply.github.com"
-          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+          git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock \
+            src/lib/neuigkeiten.json
           git commit -m "Release ${TAG}"
           git tag -a "${TAG}" -m "Kladdy ${VERSION}"
           git push origin "refs/tags/${TAG}"

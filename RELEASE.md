@@ -72,7 +72,9 @@ GitHub → **Actions → Release → Run workflow** (Branch: `main`). Eingaben:
 |---|---|
 | `bump` | Wie die Versionsnummer steigt (SemVer): **patch** `1.2.3 → 1.2.4` für Fehlerbehebungen, **minor** `1.2.3 → 1.3.0` für neue Funktionen, **major** `1.2.3 → 2.0.0` für große Umbrüche (z. B. inkompatible Datensicherungen). Standard: patch. |
 | `prerelease` | Markiert das Release als **Vorabversion (Beta)**. Es ist auf der Release-Seite zum Testen herunterladbar, wird aber **nicht** als Update verteilt: Die App fragt `releases/latest/…` ab, und GitHub zählt Vorabversionen nicht als „latest“. |
-| `notes` | „Was ist neu?“ – erscheint auf der Release-Seite und in der App beim Update-Hinweis. Leer lassen = automatisch erzeugt (GitHub-Release-Notes seit dem letzten Tag, notfalls die Commit-Liste). |
+| `notes` | „Was ist neu?“ – erscheint nur auf der Release-Seite (die App zeigt keine Release-Notizen, dafür gibt es `hinweis_titel`/`hinweis_punkt_1…3`). Leer lassen = automatisch erzeugt (GitHub-Release-Notes seit dem letzten Tag, notfalls die Commit-Liste). |
+| `hinweis_titel` | Titel des Hinweises **„Neu in Kladdy“**, den die App nach dem Update einmal zeigt (ANLEITUNG §3.2), fett. Nur bei wichtigen Neuerungen ausfüllen, sonst leer lassen (= kein Hinweis). Kurz halten, z. B. `Rechnungen per E-Mail`. |
+| `hinweis_punkt_1` … `_3` | Inhalt darunter (optional), je Feld ein Satz. Nur Punkt 1 gefüllt: erscheint als Absatz, z. B. `Rechnungen lassen sich jetzt direkt aus dem Beleg verschicken.` Zwei oder drei Felder gefüllt: erscheinen als Aufzählung. Inhalt ohne Titel bricht den Workflow vor dem Tag ab. |
 
 Was der Workflow (`.github/workflows/release.yml`) tut:
 
@@ -88,6 +90,7 @@ Was der Workflow (`.github/workflows/release.yml`) tut:
    des höchsten Tags `vX.Y.Z`. `node scripts/version.mjs bump <bump>` schreibt dann dieselbe neue Version in
    `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` und `src-tauri/Cargo.lock`.
    Existiert der Tag schon, bricht der Workflow ab.
+   Danach sammelt `node scripts/neuigkeiten.mjs sammeln` die Hinweise in `src/lib/neuigkeiten.json` (siehe unten).
 3. **Commit „Release vX.Y.Z“** direkt auf dem geprüften `main`-Commit (`github.sha`) und Tag `vX.Y.Z`; gepusht wird
    **nur der Tag**. `main` ist per Ruleset geschützt, deshalb landet der Release-Commit nicht dort, und die
    Versionsdateien auf `main` bleiben auf dem alten Stand (in Entwicklungs-Builds zeigt die App diese Version). Die
@@ -104,6 +107,25 @@ Was der Workflow (`.github/workflows/release.yml`) tut:
 
 Versionen lokal prüfen: `npm run version:check`. Von Hand setzen (nur im Notfall): `node scripts/version.mjs set X.Y.Z`.
 
+### Hinweis „Neu in Kladdy“
+
+Die Einträge stehen in `src/lib/neuigkeiten.json` (`[{ "version", "titel", "punkte" }]`, neueste zuerst). Weil die
+Release-Commits nicht auf `main` landen, kennt die Datei auf `main` die Einträge früherer Releases nicht; sie stehen nur
+in deren Tags. Deshalb führt `scripts/neuigkeiten.mjs` bei jedem Release zusammen:
+
+1. die Datei aus dem Arbeitsbaum (Stand `main`, mit evtl. von Hand eingetragenen Einträgen),
+2. dieselbe Datei aus dem vorherigen Tag (höchster `vX.Y.Z` vor dem neuen; fehlt sie dort, gilt sie als leer),
+3. den Eintrag aus den Feldern `hinweis_titel`/`hinweis_punkt_1…3` für die neue Version.
+
+Je Version bleibt ein Eintrag: Der Arbeitsbaum geht vor dem Tag, die Felder `hinweis_titel`/`hinweis_punkt_1…3` ersetzen einen vorhandenen Eintrag
+derselben Version. Das Ergebnis kommt in den Release-Commit; das Action-Log zeigt, was übernommen wurde. **Alte
+Einträge muss man nie löschen:** Die App zeigt nur Einträge, die neuer als die zuletzt gesehene Version sind.
+
+Von Hand geht es auch: per PR in `src/lib/neuigkeiten.json` einen Eintrag mit der Version ergänzen, die das Neue
+ausliefert (z. B. vorab für das nächste Minor-Release), Felder `hinweis_titel`/`hinweis_punkt_1…3` dann leer lassen. Der Vitest-Test
+`neuigkeiten.test.ts` meldet ungültige oder doppelte Einträge. Lokal ausprobieren (danach die Datei zurücksetzen):
+`node scripts/neuigkeiten.mjs sammeln --version 1.3.1 --vorher v1.3.0 --titel="Titel" --punkt="Satz 1" --punkt="Satz 2"`.
+
 ### Wenn etwas schiefgeht
 
 - **Abbruch vor Schritt 3:** nichts ist passiert, Fehler beheben und neu starten.
@@ -118,10 +140,12 @@ Versionen lokal prüfen: `npm run version:check`. Von Hand setzen (nur im Notfal
 - Beim Start sucht Kladdy höchstens **einmal täglich** nach Updates (abschaltbar unter ⚙ → Updates & Über Kladdy →
   „Automatisch nach Updates suchen“), von Hand über das Menü „Ablage → Nach Updates suchen …“ oder den Knopf in den
   Einstellungen.
-- Gibt es eine neue Version: Hinweis „Version X ist da“ mit „Was ist neu?“ und „Jetzt aktualisieren“ → Download und
+- Gibt es eine neue Version: Hinweis „Version X ist da“ mit „Jetzt aktualisieren“ → Download und
   Installation mit Fortschritt (man arbeitet weiter) → „Update bereit · Jetzt neu starten · Später“. Neu gestartet wird
   nur auf Klick; bei „Später“ ist die neue Version beim nächsten Start da. Ab Phase 5 legt die App vorher automatisch
   eine Datensicherung an. (Die 1.0.0 hat noch den alten Ablauf: laden und sofort neu starten.)
+- Nach dem Update zeigt die App einmal den Hinweis „Neu in Kladdy“, wenn es für die neue (oder eine übersprungene)
+  Version einen Eintrag gibt (Felder `hinweis_titel`/`hinweis_punkt_1…3`, siehe oben). Abschaltbar im Hinweis selbst oder unter ⚙ → Updates.
 - **Die Dev-App (`npm run tauri dev`) installiert nie**, sie meldet nur „Version X ist da (in der Entwicklerversion wird
   nicht installiert)“. Wer mit einer älteren Dev-App doch installiert hat, startet nicht mehr: Der Updater hat dann
   `src-tauri/target/debug` durch die Release-App ersetzt. Behebung: `rm -rf src-tauri/target/debug` und

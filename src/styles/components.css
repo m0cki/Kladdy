@@ -458,6 +458,13 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 7px; }
 .sperre-dialog .drawer-body p { margin: 0; line-height: 1.5; overflow-wrap: anywhere; }
 .sperre-dialog .drawer-foot { flex-wrap: wrap; }
 .sperre-liste { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--text); }
+/* Hinweis „Neu in Kladdy“ nach einem Update (components/shell/NeuigkeitenDialog.tsx, §3.2) */
+.neu-dialog { --drawer-w: 440px; }
+.neu-dialog .drawer-body > section { gap: 8px; }
+.neu-dialog .drawer-foot { flex-wrap: wrap; }
+.neu-titel { margin: 0; font-size: .95rem; font-weight: 650; line-height: 1.45; color: var(--text); overflow-wrap: anywhere; }
+.neu-text { margin: 0; font-size: .86rem; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
+.neu-liste { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: .86rem; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
 .set-row { display: flex; flex-direction: column; gap: 8px; }
 .set-label { display: flex; justify-content: space-between; align-items: center; font-size: .85rem; font-weight: 600; }
 .set-label output { font-family: var(--font); font-variant-numeric: tabular-nums; font-size: .8rem; color: var(--text-2); font-weight: 600; }
@@ -472,8 +479,8 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 7px; }
 .set-note.ok > .ic { color: var(--pos); }
 .set-version { display: flex; align-items: center; gap: 12px; }
 .set-version .logo { width: 30px; height: 30px; }
-.set-version span { display: flex; flex-direction: column; }
-.set-version small { color: var(--muted); font-size: .74rem; }
+.set-version > span { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.set-version .badge { white-space: normal; }
 /* ⚙ mit Hinweis-Punkt (Datensicherung prüfen) */
 .tb-gear { position: relative; }
 .tb-gear.active { background: var(--accent-soft); color: var(--accent-text); }
@@ -547,7 +554,6 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 7px; }
 .set-card { display: flex; flex-direction: column; gap: 16px; }
 .set-card h3 { font-size: .8rem; color: var(--text-2); font-weight: 650; }
 .set-card .themes { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); }
-.update-notes { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .86rem; line-height: 1.55; color: var(--text-2); }
 /* Sprung aus der Suche: Einstellung kurz hervorheben */
 [data-setting] { border-radius: var(--radius-sm); scroll-margin: calc(var(--topbar-h) + 24px) 0 24px; }
 .set-flash { box-shadow: 0 0 0 6px var(--accent-soft), 0 0 0 7px var(--accent-line); background: var(--accent-soft); animation: setFlash 1.8s var(--ease) forwards; }
@@ -641,7 +647,6 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 7px; }
 .btn.icon-only { padding-left: 11px; padding-right: 11px; }
 .sb-nav .sb-hint.warn { color: color-mix(in oklab, var(--warn) 82%, var(--text)); }
 input[type="range"]:not(.hue) { box-shadow: inset 0 0 0 1px var(--border-strong); }
-#search { max-width: 380px; }
 
 /* Dunkel: Konturen und getönte Flächen aus der (hellen) Akzent-Schrift ableiten – der Flächen-Akzent ist gedeckt */
 :root[data-mode="dark"] {
@@ -649,13 +654,16 @@ input[type="range"]:not(.hue) { box-shadow: inset 0 0 0 1px var(--border-strong)
   --accent-soft: color-mix(in oklab, var(--accent-text) 14%, transparent);
 }
 
-/* Globale Suche als kompakter Befehls-Knopf (⌘K) – breitet sich erst beim Benutzen aus; so steht oben nicht ein
-   zweites großes Suchfeld neben der Suche der Seite */
-#search { max-width: 190px; transition: max-width .25s var(--ease); }
-#search:focus-within, #search.open { max-width: 380px; }
-#search input { height: 38px; padding-right: 56px; font-size: .88rem; background: transparent; }
-#search .search-ic { top: 10px; }
-#search > kbd { top: 7px; }
+/* Globale Suche (⌘K): feste Breite (wird nur bei schmalem Fenster schmaler), Rand und Lupe in Akzentfarbe mit feinem
+   Lichthof, damit sie sich klar von der Suche der Seite abhebt (Wunsch des Nutzers vom 30.11.2026, Variante B) */
+#search { max-width: 560px; justify-self: center; }
+#search input {
+  height: 40px; padding-right: 56px; font-size: .9rem; background: var(--surface); border-color: var(--accent-line);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent-soft) 50%, transparent);
+}
+#search input:focus { box-shadow: 0 0 0 4px var(--accent-soft); }
+#search .search-ic { top: 11px; color: var(--accent-text); }
+#search > kbd { top: 8px; background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
 
 /* Kennzahl-Kacheln: Vergleichszeile darf umbrechen statt abgeschnitten zu werden („ggü. Vormonat (gleich lang)“) */
 .kpi-sub { flex-wrap: wrap; white-space: normal; row-gap: 2px; overflow: visible; }

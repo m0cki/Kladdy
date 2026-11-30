@@ -1,9 +1,11 @@
-/* Einstellungen › Updates & Über Kladdy (§6.10 „Über Kladdy“, §3.2). Auch über das macOS-Menü „Kladdy → Über Kladdy“. */
+/* Einstellungen › Updates (§6.10 „Über Kladdy“, §3.2): Versionsanzeige und Update-Prüfung in einer Karte, darunter die Hinweise.
+ * Schalter „Hinweise zu neuen Versionen anzeigen“ = Hinweis „Neu in Kladdy“ nach einem Update (lib/neuigkeiten.ts).
+ * Auch über das macOS-Menü „Kladdy → Über Kladdy“. */
 import { useEffect, useState } from 'react';
-import { Download, Info, LoaderCircle, Lock, RefreshCw, RotateCw, Sparkles } from 'lucide-react';
+import { CircleCheck, Download, Info, LoaderCircle, Lock, RefreshCw, RotateCw } from 'lucide-react';
 import { inTauri } from '../../lib/menu';
-import { appVersion, checkForUpdate, installUpdate, neuStarten, useUpdates } from '../../lib/updates';
-import { useUi } from '../../store/ui';
+import { appVersion, checkForUpdate, installUpdate, neuStarten, useUpdates, versionsHinweis } from '../../lib/updates';
+import { useNeuigkeiten } from '../../lib/neuigkeiten';
 import { Logo } from '../../components/ui/Logo';
 import { Switch } from '../../components/ui/Switch';
 import { SetCard } from './SetRow';
@@ -19,7 +21,9 @@ export default function UpdatesUeber() {
   const status = useUpdates((s) => s.status);
   const neu = useUpdates((s) => s.version);
   const entwickler = useUpdates((s) => s.entwickler);
-  const openDrawer = useUi((s) => s.openDrawer);
+  const aktuell = useUpdates((s) => s.aktuell);
+  const neuigkeiten = useNeuigkeiten((s) => s.an);
+  const setNeuigkeiten = useNeuigkeiten((s) => s.setAn);
   const nativ = inTauri();
 
   useEffect(() => {
@@ -32,20 +36,23 @@ export default function UpdatesUeber() {
 
   const sucht = status === 'checking';
   const laedt = status === 'downloading' || status === 'restarting';
+  const hinweis = versionsHinweis({ status, version: neu, entwickler, aktuell, nativ });
 
   return (
     <>
-      <SetCard title="Über Kladdy" i={1}>
+      <SetCard title="Updates" i={1}>
         <p className="set-version" data-setting="version">
           <Logo />
           <span>
-            <b>Kladdy</b>
-            <small>Version {version || '…'} · Buchhaltung für das Kleingewerbe</small>
+            <b>Kladdy {version || '…'}</b>
+            {hinweis ? (
+              <span className={`badge ${hinweis.ton === 'neutral' ? '' : hinweis.ton}`} role="status">
+                {hinweis.ton === 'pos' ? <CircleCheck /> : hinweis.ton === 'accent' ? <Download /> : null}
+                {hinweis.text}
+              </span>
+            ) : null}
           </span>
         </p>
-      </SetCard>
-
-      <SetCard title="Updates" i={2}>
         <div className="toggle-row" data-setting="auto-updates">
           <span>
             Automatisch nach Updates suchen
@@ -53,18 +60,19 @@ export default function UpdatesUeber() {
           </span>
           <Switch checked={auto} onChange={setAuto} label="Automatisch nach Updates suchen" />
         </div>
+        <div className="toggle-row" data-setting="neuigkeiten">
+          <span>
+            Hinweise zu neuen Versionen anzeigen
+            <small>Nach einem Update, nur bei wichtigen Neuerungen</small>
+          </span>
+          <Switch checked={neuigkeiten} onChange={setNeuigkeiten} label="Hinweise zu neuen Versionen anzeigen" />
+        </div>
         <div className="set-row" data-setting="nach-updates-suchen">
           <div className="row wrap">
             <button type="button" className="btn subtle" disabled={sucht || laedt} onClick={() => void checkForUpdate({ manual: true })}>
               {sucht ? <LoaderCircle className="ic spin" /> : <RefreshCw />}
               {sucht ? 'Suche …' : 'Nach Updates suchen …'}
             </button>
-            {(status === 'available' || status === 'ready') && neu ? (
-              <button type="button" className="btn ghost" onClick={() => openDrawer('update-notes')}>
-                <Sparkles />
-                Was ist neu?
-              </button>
-            ) : null}
             {status === 'available' && neu && !entwickler ? (
               <button type="button" className="btn-primary sm" onClick={() => void installUpdate()}>
                 <Download />
@@ -81,20 +89,14 @@ export default function UpdatesUeber() {
           <p className="hint">
             {!nativ
               ? 'Die Update-Prüfung gibt es nur in der Mac-App.'
-              : laedt
-                ? 'Update wird geladen …'
-                : status === 'ready' && neu
-                  ? `Version ${neu} ist installiert und startet mit dem nächsten Neustart.`
-                  : status === 'available' && neu && entwickler
-                    ? `Version ${neu} ist da. In der Entwicklerversion wird nicht installiert.`
-                    : lastCheck
-                      ? `Zuletzt geprüft: ${fmtZeit(lastCheck)}`
-                      : 'Noch nie nach Updates gesucht.'}
+              : lastCheck
+                ? `Zuletzt geprüft: ${fmtZeit(lastCheck)}`
+                : 'Noch nie nach Updates gesucht.'}
           </p>
         </div>
       </SetCard>
 
-      <SetCard title="Hinweise" i={3}>
+      <SetCard title="Hinweise" i={2}>
         <div className="set-note" data-setting="haftung">
           <Info />
           <span>

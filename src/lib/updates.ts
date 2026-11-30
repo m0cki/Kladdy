@@ -1,7 +1,7 @@
 /* Updates aus der App heraus (§3.2): tauri-plugin-updater + tauri-plugin-process.
  * - Automatisch beim Start höchstens einmal pro Tag, nur wenn „Automatisch nach Updates suchen“ an ist (Standard: an).
  * - Von Hand über das Menü „Nach Updates suchen …“ und den Knopf in den Einstellungen.
- * - Neue Version ⇒ Toast „Version X ist da“ · „Was ist neu?“ · „Jetzt aktualisieren“ ⇒ Datenbank sichern
+ * - Neue Version ⇒ Toast „Version X ist da“ · „Jetzt aktualisieren“ (keine Release-Notizen in der App) ⇒ Datenbank sichern
  *   (`sicherungen/vor-update/`, lib/sicherungen.ts; scheitert das, wird NICHT installiert) ⇒ laden und installieren mit
  *   Fortschritt (man kann weiterarbeiten) ⇒ Toast „Update bereit“ · „Jetzt neu starten“ · „Später“.
  *   Neu gestartet wird nur auf Klick; „Später“ ⇒ die neue Version ist beim nächsten Start einfach da.
@@ -79,12 +79,32 @@ export function kannInstallieren(status: UpdateStatus, entwickler: boolean): boo
   return !entwickler && status === 'available';
 }
 
+/** Hinweis unter der Versionsnummer (Einstellungen › Updates): ob eine neue Version installiert werden kann. */
+export interface VersionsHinweis {
+  text: string;
+  ton: 'accent' | 'pos' | 'neutral';
+}
+
+export function versionsHinweis(s: { status: UpdateStatus; version?: string; entwickler: boolean; aktuell: boolean; nativ: boolean }): VersionsHinweis | null {
+  if (!s.nativ) return null;
+  if (s.status === 'checking') return { text: 'Suche nach Updates …', ton: 'neutral' };
+  if (s.status === 'downloading' || s.status === 'restarting') return { text: 'Update wird geladen …', ton: 'neutral' };
+  if (s.status === 'ready' && s.version) return { text: `Version ${s.version} startet mit dem nächsten Neustart`, ton: 'accent' };
+  if (s.status === 'available' && s.version) {
+    return s.entwickler
+      ? { text: `Version ${s.version} ist da (Entwicklerversion installiert nicht)`, ton: 'accent' }
+      : { text: `Version ${s.version} kann installiert werden`, ton: 'accent' };
+  }
+  if (s.aktuell) return { text: 'Auf dem neuesten Stand', ton: 'pos' };
+  return { text: 'Seit dem Start nicht geprüft', ton: 'neutral' };
+}
+
 interface UpdateState extends UpdatePrefs {
   status: UpdateStatus;
+  /** In dieser Sitzung geprüft und keine neuere Version gefunden */
+  aktuell: boolean;
   /** gefundene neue Version */
   version?: string;
-  notes?: string;
-  date?: string;
   progress: number | null;
   /** Debug-Build (`npm run tauri dev`): dort wird nie installiert */
   entwickler: boolean;
@@ -102,6 +122,7 @@ const storage = (): Storage | undefined => {
 export const useUpdates = create<UpdateState>((set, get) => ({
   ...loadPrefs(storage()),
   status: 'idle',
+  aktuell: false,
   progress: null,
   entwickler: false,
   setAuto: (auto) => {
@@ -167,12 +188,12 @@ export async function checkForUpdate({ manual }: { manual: boolean }): Promise<v
     const update = await check({ timeout: 20_000 });
     markChecked();
     if (!update) {
-      useUpdates.setState({ status: 'idle', version: undefined, notes: undefined, date: undefined });
+      useUpdates.setState({ status: 'idle', aktuell: true, version: undefined });
       if (manual) ui.toast(`Kladdy ist aktuell (Version ${await appVersion()})`);
       return;
     }
     pending = update;
-    useUpdates.setState({ status: 'available', version: update.version, notes: update.body?.trim() || undefined, date: update.date });
+    useUpdates.setState({ status: 'available', aktuell: false, version: update.version });
     zeigeUpdateToast();
   } catch (err) {
     useUpdates.setState({ status: 'idle' });
@@ -191,8 +212,6 @@ export function autoCheckOnStart(now = Date.now()): void {
   void checkForUpdate({ manual: false });
 }
 
-const notizenAktion = { label: 'Was ist neu?', run: () => useUi.getState().openDrawer('update-notes') };
-
 function zeigeUpdateToast(): void {
   const { version, entwickler } = useUpdates.getState();
   if (!version) return;
@@ -201,7 +220,7 @@ function zeigeUpdateToast(): void {
     text: entwickler ? `Version ${version} ist da (in der Entwicklerversion wird nicht installiert)` : `Version ${version} ist da`,
     icon: entwickler ? 'info' : 'download',
     sticky: true,
-    actions: entwickler ? [notizenAktion] : [notizenAktion, { label: 'Jetzt aktualisieren', run: () => void installUpdate() }],
+    actions: entwickler ? [] : [{ label: 'Jetzt aktualisieren', run: () => void installUpdate() }],
   });
 }
 
@@ -235,8 +254,6 @@ export async function installUpdate(): Promise<void> {
     if (update && entwickler) zeigeUpdateToast();
     return;
   }
-  // Nur die „Was ist neu?“-Schublade schließen – eine andere mit Eingaben bleibt offen, man arbeitet ja weiter.
-  if (ui.drawer === 'update-notes') ui.closeDrawer();
 
   const zeige = (text: string, progress: number | null) =>
     useUi.getState().showToast({ key: UPDATE_TOAST, text, icon: 'download', sticky: true, progress, actions: [] });

@@ -7,7 +7,7 @@ import {
   FileText,
   Hash,
   HardDriveDownload,
-  Info,
+  RefreshCw,
   Landmark,
   Palette,
   type LucideIcon,
@@ -49,7 +49,7 @@ export const BEREICHE: readonly Bereich[] = [
   { id: 'nummernkreise', label: 'Nummernkreise', icon: Hash },
   { id: 'datensicherung', label: 'Datensicherung', icon: HardDriveDownload, phase: 5, inhalt: 'Sicherungsziel außerhalb des Macs (USB-Stick, iCloud Drive). Die Sicherungen auf diesem Mac stehen unter „Daten“.' },
   { id: 'daten', label: 'Daten', icon: Database },
-  { id: 'updates', label: 'Updates & Über Kladdy', icon: Info },
+  { id: 'updates', label: 'Updates', icon: RefreshCw },
 ];
 
 export const isBereichId = (v: string | undefined): v is BereichId => BEREICHE.some((b) => b.id === v);
@@ -76,9 +76,10 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
   { id: 'animationen', label: 'Bewegung', bereich: 'darstellung', keywords: ['Animationen', 'reduziert', 'Effekte', 'Motion'] },
   { id: 'glas', label: 'Glas-Effekt', bereich: 'darstellung', keywords: ['Glas', 'Transparenz', 'Unschärfe', 'Blur'] },
   { id: 'darstellung-zuruecksetzen', label: 'Darstellung zurücksetzen', bereich: 'darstellung', keywords: ['Standard', 'Reset'] },
-  /* Updates & Über Kladdy */
+  /* Updates (mit Versionsanzeige, „Über Kladdy“) */
   { id: 'version', label: 'Version', bereich: 'updates', keywords: ['Über Kladdy', 'Versionsnummer', 'About'] },
   { id: 'auto-updates', label: 'Automatisch nach Updates suchen', bereich: 'updates', keywords: ['Update', 'Aktualisierung', 'automatisch'] },
+  { id: 'neuigkeiten', label: 'Hinweise zu neuen Versionen anzeigen', bereich: 'updates', keywords: ['Neuigkeiten', 'Was ist neu', 'Neu in Kladdy', 'Hinweise', 'Neuerungen'] },
   { id: 'nach-updates-suchen', label: 'Nach Updates suchen …', bereich: 'updates', keywords: ['Update', 'Aktualisieren', 'neue Version'] },
   { id: 'haftung', label: 'Keine Steuerberatung', bereich: 'updates', keywords: ['Haftung', 'Gewähr', 'Hinweis'] },
   { id: 'datenschutz', label: 'Deine Daten bleiben auf diesem Mac', bereich: 'updates', keywords: ['Datenschutz', 'Tracking', 'Cloud', 'Privatsphäre'] },

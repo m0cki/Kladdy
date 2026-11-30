@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TAG_MS, defaultPrefs, fortschritt, kannInstallieren, loadPrefs, ohneSicherungText, savePrefs, shouldAutoCheck, UPDATES_KEY } from './updates';
+import { TAG_MS, defaultPrefs, fortschritt, kannInstallieren, loadPrefs, ohneSicherungText, savePrefs, shouldAutoCheck, UPDATES_KEY, versionsHinweis } from './updates';
 
 const mem = (init: Record<string, string> = {}) => {
   const data = { ...init };
@@ -64,5 +64,29 @@ describe('ohneSicherungText', () => {
     expect(t).toBe(
       'Sicherung vor dem Update fehlgeschlagen: Kopie schreiben (/x/y.db): disk full. Darum wurde das Update nicht installiert. Kladdy läuft in der bisherigen Version weiter, deine Daten sind unberührt.',
     );
+  });
+});
+
+describe('versionsHinweis', () => {
+  const basis = { status: 'idle' as const, entwickler: false, aktuell: false, nativ: true };
+  it('nichts im Browser', () => {
+    expect(versionsHinweis({ ...basis, nativ: false })).toBeNull();
+  });
+  it('neue Version installierbar', () => {
+    expect(versionsHinweis({ ...basis, status: 'available', version: '1.3.0' })).toEqual({ text: 'Version 1.3.0 kann installiert werden', ton: 'accent' });
+  });
+  it('Entwicklerversion installiert nicht', () => {
+    expect(versionsHinweis({ ...basis, status: 'available', version: '1.3.0', entwickler: true })?.text).toContain('Entwicklerversion');
+  });
+  it('bereit nach Neustart', () => {
+    expect(versionsHinweis({ ...basis, status: 'ready', version: '1.3.0' })?.text).toBe('Version 1.3.0 startet mit dem nächsten Neustart');
+  });
+  it('aktuell nur nach erfolgreicher Prüfung in dieser Sitzung', () => {
+    expect(versionsHinweis({ ...basis, aktuell: true })).toEqual({ text: 'Auf dem neuesten Stand', ton: 'pos' });
+    expect(versionsHinweis(basis)).toEqual({ text: 'Seit dem Start nicht geprüft', ton: 'neutral' });
+  });
+  it('während Prüfung und Laden', () => {
+    expect(versionsHinweis({ ...basis, status: 'checking' })?.text).toBe('Suche nach Updates …');
+    expect(versionsHinweis({ ...basis, status: 'downloading', version: '1.3.0' })?.text).toBe('Update wird geladen …');
   });
 });
