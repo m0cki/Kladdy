@@ -20,7 +20,7 @@ import {
   ladeKundenAnschrift,
 } from './queries/rechnungen';
 import { ladeAktiveWahl } from './queries/vorlagen';
-import { istAusgestellt } from './numbering';
+import { istAusgestellt, nummerText } from './numbering';
 import { artWechseln, belegName, formularAusDokument, formularZuDaten, ART_NAME, type BelegZeile } from './rechnungen';
 import type { Zahlungsart } from './buchungen';
 import { HINWEIS_14B, type Belegart } from './vorlagen/dokument';
@@ -105,16 +105,17 @@ export async function dochOffen(z: Ziel): Promise<boolean> {
   }
 }
 
-/** Stornieren: Stornobeleg mit eigener Nummer, Gegenbuchung der Zahlung; danach das PDF des Stornobelegs. */
-export async function stornieren(z: Ziel): Promise<number | null> {
+/** Stornieren: Stornobeleg (Nummer wie beim Ausstellen: `eigeneNummer` aus dem Storno-Dialog, null = automatisch bzw.
+ *  ohne), Gegenbuchung der Zahlung; danach das PDF des Stornobelegs. */
+export async function stornieren(z: Ziel, eigeneNummer: string | null = null): Promise<number | null> {
   try {
-    const r = await belegStornieren(z.id, heuteIso());
+    const r = await belegStornieren(z.id, heuteIso(), eigeneNummer);
     ui().datenGeaendert();
     const was = z.art === 'eigenbeleg' ? 'Ausgabe' : 'Einnahme';
     const gegen = r.gegenbuchung_nummer ? ` · ${was} per ${r.gegenbuchung_nummer} zurückgenommen` : '';
     const stornoId = r.storno_id;
     ui().showToast({
-      text: `${nr(z)} storniert · Stornobeleg ${r.storno_nummer ?? ''}${gegen} (im Protokoll)`,
+      text: `${nr(z)} storniert · Stornobeleg ${nummerText(r.storno_nummer)}${gegen} (im Protokoll)`,
       icon: 'check',
       actions: stornoId ? [{ label: 'Stornobeleg öffnen', run: () => void pdfOeffnenFuer(stornoId) }] : undefined,
     });
@@ -187,8 +188,8 @@ export async function alsEntwurfKopieren(id: number, art?: Belegart): Promise<nu
 }
 
 /** Quittung war ein Versehen: stornieren und dieselben Angaben als Rechnungsentwurf anlegen. */
-export async function alsRechnungNeu(z: Ziel): Promise<number | null> {
-  const storno = await stornieren(z);
+export async function alsRechnungNeu(z: Ziel, eigeneNummer: string | null = null): Promise<number | null> {
+  const storno = await stornieren(z, eigeneNummer);
   if (storno == null) return null;
   const neu = await alsEntwurfKopieren(z.id, 'rechnung');
   if (neu != null) ui().showToast({ text: `${nr(z)} storniert · Rechnung als Entwurf angelegt`, icon: 'check' });

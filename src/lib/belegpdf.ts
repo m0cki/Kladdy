@@ -169,7 +169,8 @@ export function dokumentAusZeile(b: BelegVoll, positionen: readonly PositionZeil
     buchung_nr: art === 'quittung' ? (b.buchung_nummer ?? null) : null,
     firma,
     ust_modus: ustModus,
-    storno_von: storno && b.storno_von_nummer ? { nummer: b.storno_von_nummer, datum: b.storno_von_datum ?? '' } : null,
+    // Original ohne Nummer ('') ist trotzdem das Original: Titel „Stornorechnung“, kein Zahlungsaufruf
+    storno_von: storno && b.storno_von_nummer != null ? { nummer: b.storno_von_nummer, datum: b.storno_von_datum ?? '' } : null,
   };
   return { dokument, bausteine: standardVorlage(art), akzent: null };
 }

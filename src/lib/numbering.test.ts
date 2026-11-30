@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EINSTELLUNG_BELEGNUMMERN_AUTO,
   HINWEIS_OHNE_NUMMER,
+  HINWEIS_STORNO_OHNE_NUMMER,
   HINWEIS_UNUEBLICH,
   KREIS_NAMEN,
   MAX_NUMMER,
@@ -28,6 +29,9 @@ import {
   ohneNummer,
   OHNE_NR,
   standNachEigener,
+  stornoEigeneNummer,
+  stornoNummerPruefen,
+  stornoNummerVorschlag,
   vorschau,
   zaehlerSetzen,
   type NummernkreisId,
@@ -436,5 +440,40 @@ describe('ohne Nummer ausgestellt: Helfer', () => {
     expect(nummerText(null)).toBe('');
     expect(nummerText(null, 'Entwurf')).toBe('Entwurf');
     expect(nummerText(undefined, 'Rechnung')).toBe('Rechnung');
+  });
+});
+
+describe('Nummer des Stornobelegs (Storno-Dialog)', () => {
+  const kreis = { muster: 'QU-{JJJJ}-{NNN}', jahr: 2026, naechste: 5 };
+  const vorhandene = new Map([
+    ['QU-2026-005', { art: 'quittung', datum: '2026-11-03' }],
+    ['QU-2026-001', { art: 'quittung', datum: '2026-01-02' }],
+  ]);
+
+  it('Vorschlag: nächste freie aus dem Kreis des Originals, nie rückwärts', () => {
+    expect(stornoNummerVorschlag(kreis, 2026, vorhandene)).toBe('QU-2026-006');
+    expect(stornoNummerVorschlag(kreis, 2025)).toBe('QU-2026-005');
+    expect(stornoNummerVorschlag({ ...kreis, jahr: 2025 }, 2026)).toBe('QU-2026-001');
+    expect(stornoNummerVorschlag(null, 2026)).toBeNull();
+    expect(stornoNummerVorschlag({ ...kreis, muster: 'kaputt' }, 2026)).toBeNull();
+  });
+
+  it('leer ist nur ein Hinweis (ohne Nummer), doppelt und unübliche Zeichen auch', () => {
+    const leer = stornoNummerPruefen('  ', kreis, 2026, vorhandene);
+    expect(leer).toEqual({ art: 'leer', text: HINWEIS_STORNO_OHNE_NUMMER, hinweise: [] });
+    expect(HINWEIS_STORNO_OHNE_NUMMER).not.toBe(HINWEIS_OHNE_NUMMER);
+    const doppelt = stornoNummerPruefen('QU-2026-005', kreis, 2026, vorhandene);
+    expect(doppelt.art).toBe('sprung');
+    expect(doppelt.hinweise).toEqual(['Diese Nummer gibt es schon: Quittung QU-2026-005 vom 03.11.2026']);
+    expect(stornoNummerPruefen('QU-2026-009', kreis, 2026, vorhandene)).toMatchObject({ art: 'sprung', text: 'Nächster Vorschlag danach: QU-2026-010.' });
+    expect(stornoNummerPruefen('QU-2026-002', kreis, 2026, vorhandene).art).toBe('luecke');
+    expect(stornoNummerPruefen('ST #1', kreis, 2026).hinweise).toEqual([HINWEIS_UNUEBLICH]);
+    expect(stornoNummerPruefen('QU\t1', kreis, 2026).art).toBe('fehler');
+  });
+
+  it('an Rust: mit Automatik nichts, sonst die Eingabe wie getippt', () => {
+    expect(stornoEigeneNummer(true, 'QU-2026-006')).toBeNull();
+    expect(stornoEigeneNummer(false, ' QU-2026-006 ')).toBe(' QU-2026-006 ');
+    expect(stornoEigeneNummer(false, '')).toBe('');
   });
 });

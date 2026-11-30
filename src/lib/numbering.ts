@@ -408,6 +408,48 @@ export function eigeneNummerPruefen(
   return { art: 'fremd', text, hinweise };
 }
 
+/* ---------- Nummer des Stornobelegs (Storno-Dialog, gesetzt in rechnungen.rs stornieren) ---------- */
+
+/** Hinweis im Storno-Dialog, wenn ohne Automatik nichts eingetragen ist (blockiert nicht). */
+export const HINWEIS_STORNO_OHNE_NUMMER = 'Ohne Belegnummer – der Stornobeleg wird ohne Nummer ausgestellt.';
+
+/**
+ * Vorschlag für die Nummer des Stornobelegs: die nächste freie aus dem Kreis des Originals im Jahr von heute (wie
+ * nummer_festlegen in rechnungen.rs, nie rückwärts). null = Kreis unbekannt oder Muster kaputt.
+ */
+export function stornoNummerVorschlag(
+  kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'> | null | undefined,
+  jahrHeute: number,
+  vergebene?: NummernMenge,
+): string | null {
+  if (!kreis) return null;
+  try {
+    return naechsteFreieNummer(kreis, Math.max(jahrHeute, kreis.jahr), vergebene).nummer;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Live-Rückmeldung zur Nummer des Stornobelegs ohne Automatik: wie eigeneNummerPruefen (schon vorhanden, unübliche
+ * Zeichen nur Hinweise), leer ⇒ HINWEIS_STORNO_OHNE_NUMMER.
+ */
+export function stornoNummerPruefen(
+  eingabe: string,
+  kreis: Pick<Nummernkreis, 'muster' | 'jahr' | 'naechste'> | null,
+  jahrHeute: number,
+  vorhandene?: VorhandeneBelege,
+): EigeneNummerPruefung {
+  const p = eigeneNummerPruefen(eingabe, kreis, jahrHeute, vorhandene, false);
+  return p.art === 'leer' ? { ...p, text: HINWEIS_STORNO_OHNE_NUMMER } : p;
+}
+
+/**
+ * Was der Storno-Dialog an Rust schickt (`eigene_nummer`): mit Automatik nichts (null ⇒ nächste freie Nummer), ohne die
+ * Eingabe wie getippt ('' ⇒ ohne Nummer; Rust schneidet Leerraum ab).
+ */
+export const stornoEigeneNummer = (automatisch: boolean, eingabe: string): string | null => (automatisch ? null : eingabe);
+
 /* ---------- Anzeige in Einstellungen › Nummernkreise ---------- */
 
 /**

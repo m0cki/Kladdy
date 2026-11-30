@@ -33,7 +33,7 @@ import { kundeOeffnen } from '../lib/kunden-schublade';
 import { betragInWorten } from '../lib/latex/zahl-in-worten';
 import { inTauri } from '../lib/menu';
 import { formatBetrag, parseBetrag } from '../lib/money';
-import { eigeneNummerPruefen, istAusgestellt, naechsteFreieNummer, nummerText, type EigeneNummerPruefung, type Nummernkreis, type VorhandeneBelege } from '../lib/numbering';
+import { OHNE_NR, eigeneNummerPruefen, istAusgestellt, naechsteFreieNummer, nummerText, type EigeneNummerPruefung, type Nummernkreis, type VorhandeneBelege } from '../lib/numbering';
 import { belegOeffnen, belegZeigen } from '../lib/queries/belege';
 import { ladeKategorienWahl } from '../lib/queries/buchungen';
 import {
@@ -1685,7 +1685,7 @@ function SperrHinweis({ beleg }: { beleg: BelegVoll }) {
           {beleg.art === 'storno'
             ? 'Hebt das Original auf. Endgültig und unverändert archiviert.'
             : storniert
-              ? `Storniert${beleg.storno_nummer ? ` durch ${beleg.storno_nummer}` : ''} – bleibt unverändert archiviert.`
+              ? `Storniert${beleg.storno_nummer != null ? ` durch ${beleg.storno_nummer || `Stornobeleg ${OHNE_NR}`}` : ''} – bleibt unverändert archiviert.`
               : 'Ändern geht nur über „Stornieren …“ und neu ausstellen.'}
         </span>
         {beleg.angebot_nummer != null ? <span>Aus Angebot {nummerText(beleg.angebot_nummer)}.</span> : null}

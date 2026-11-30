@@ -1,5 +1,5 @@
-/* Nummer eines Belegs vor dem Ausstellen (§6.6 „Belegnummer“). Dasselbe Feld in der Beleg-Maske und im Beleg-Kasten
- * der Erfassen-Schublade.
+/* Nummer eines Belegs vor dem Ausstellen (§6.6 „Belegnummer“). Dasselbe Feld in der Beleg-Maske, im Beleg-Kasten
+ * der Erfassen-Schublade und (ohne Automatik) im Storno-Dialog für den Stornobeleg (BelegDialog).
  * - Standard (Einstellung „Belegnummern automatisch vergeben“ aus): Nummer selbst eintragen, daneben der Vorschlag aus
  *   dem Nummernkreis („Vorschlag: RE-2026-007 übernehmen“, ein Klick füllt das Feld). Leer sperrt nicht: Hinweis
  *   (warn) „Ohne Belegnummer …“, der Beleg wird ohne Nummer ausgestellt (rechnungen.nummer '').
@@ -23,9 +23,11 @@ interface Props {
   /** Einstellung „Belegnummern automatisch vergeben“ */
   automatisch: boolean;
   disabled?: boolean;
+  /** Beschriftung (Standard „Belegnummer“) */
+  label?: string;
 }
 
-export function NummerFeld({ id, wert, onChange, naechste, pruefung, automatisch, disabled }: Props) {
+export function NummerFeld({ id, wert, onChange, naechste, pruefung, automatisch, disabled, label = 'Belegnummer' }: Props) {
   const eingeben = !automatisch || wert !== null;
   const text = wert ?? '';
   const hinweisId = `${id}-hint`;
@@ -37,7 +39,7 @@ export function NummerFeld({ id, wert, onChange, naechste, pruefung, automatisch
   return (
     <div className="field full nr-feld">
       <span className="field-label" id={`${id}-label`}>
-        Belegnummer
+        {label}
       </span>
       {automatisch ? (
         <Seg<'auto' | 'eigen'>
