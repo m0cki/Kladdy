@@ -1,5 +1,6 @@
 -- 0013: Belegnummern frei (ANLEITUNG §5, §6.6, Entscheidung vom 29.11.2026): rechnungen.nummer ist nicht mehr eindeutig.
 -- NIE ÄNDERN, sobald sie ausgeliefert ist (Prüfsumme, siehe 0001).
+-- SICHERHEIT: geprüft in migration_0013_hebt_nur_unique_auf
 -- Belegnummern (Quittung, Rechnung, Angebot, Eigenbeleg) trägt man standardmäßig selbst ein; eine schon vorhandene
 -- Nummer ist nur ein Hinweis, keine Sperre (die Verantwortung für eindeutige Rechnungsnummern nach § 14 UStG liegt beim
 -- Nutzer). Belege werden überall per ID verknüpft, nie per Nummer. Buchungs- und Kundennummern bleiben eindeutig.
