@@ -159,8 +159,10 @@ sogar sicher, dass eine abweichende Datei behalten wird. `beleg_oeffnen`/`beleg_
 
 - TOCTOU zwischen Größenprüfung und `fs::read` (`belege.rs` `pdf_lesen`, `firmenlogo.rs` `quelle_lesen`): mit
   `File::open()?.take(MAX + 1)` lesen und abbrechen, wenn mehr als MAX ankam.
-- `pdf_cache.rs` `ablegen` (früher `latex.rs`): Temp-Name `.{name}.tmp` ist nicht eindeutig; zwei gleichzeitige
-  `beleg_pdf` mit gleichem `ablage`-Namen können sich überschreiben ⇒ pid+Zähler wie in `belege.rs` oder `create_new(true)`.
+- **Erledigt (01.12.2026):** `pdf_cache.rs` `ablegen` (früher `latex.rs`): Temp-Name `.{name}.tmp` war nicht eindeutig;
+  zwei gleichzeitige `beleg_pdf` mit gleichem `ablage`-Namen konnten sich überschreiben. Jetzt `atomar::schreiben`:
+  eindeutige Zwischendatei (pid + Zähler + Nanosekunden, `create_new`), `sync_all`, `rename`, Aufräumen bei Fehler.
+  Ebenso `sicherungen::vormerken` (Markierung). Test `pdf_cache::tests::ablegen_gleichzeitig_gleicher_name`.
 - PDF-Cache `~/Library/Caches/<id>/pdf` sammelt Rechnungen mit Kundendaten und wird nie geleert ⇒ beim Start/Ende
   aufräumen oder unter appDataDir mit klarer Aufbewahrung ablegen.
 
@@ -469,8 +471,8 @@ files, dependencies). Ebenso `cargo udeps`/`cargo machete` gelegentlich von Hand
 
 Compare-and-Set-Fehlerpfad in `nummern.rs` („gleichzeitig verändert“), Beleg-Status-Freiheit (I-11), Buchung löschen
 (I-11), Belegdatum im Folgejahr (I-10), `wieder_offen` nach `bezahlt` mit Termin (I-12), `afa`-Zeile verknüpfen
-(I-13), `storno_schnappschuss` ohne Schnappschuss, `eingestellter_pfad` mit `null`/`""`/ungültigem JSON,
-gleichzeitiges `ablegen` (I-06).
+(I-13), `storno_schnappschuss` ohne Schnappschuss, `eingestellter_pfad` mit `null`/`""`/ungültigem JSON.
+Gleichzeitiges `ablegen` (I-06) ist seit 01.12.2026 getestet.
 
 ### I-64 · Abhängigkeiten aktuell halten – Entscheidung Dependabot/Renovate (Prio C · S · `tooling`)
 

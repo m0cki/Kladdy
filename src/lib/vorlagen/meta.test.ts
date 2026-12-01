@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { aufloesen, type Baustein } from './bausteine';
 import { BEISPIEL_FIRMA, testbeleg } from './beispiel';
-import { datumFormat, datumLang, leistungText, type BelegDokument } from './dokument';
+import { datumLang, leistungText, type BelegDokument } from './dokument';
 import { META_REIHENFOLGE, metaStandardLabel } from './meta';
 import { pflichtCheck } from './pflicht';
 import { standardVorlage } from './standard';
@@ -15,8 +15,6 @@ describe('Datumsformat', () => {
     expect(datumLang('2026-03-01')).toBe('1. März 2026');
     expect(datumLang('')).toBe('');
     expect(datumLang(null)).toBe('');
-    expect(datumFormat('2026-11-21', 'kurz')).toBe('21.11.2026');
-    expect(datumFormat('2026-11-21')).toBe('21.11.2026');
   });
 
   it('Leistungszeitraum lang: gleicher Monat, gleiches Jahr, über den Jahreswechsel', () => {

@@ -13,7 +13,6 @@ import {
   standardAbschnitte,
   standardVorlageNeu,
   vorlageAusJson,
-  vorlageMitGirocode,
   vorlagePruefen,
   type Abschnitt,
   type AbschnittTyp,
@@ -22,8 +21,11 @@ import {
 import { BAUSTEINE, BAUSTEIN_TYPEN, DATENSCHUTZ_TEXT, bausteineAusJson, standardWerte, type Baustein, type BausteinTyp } from './bausteine';
 import { BEISPIEL_FIRMA, beispielbeleg } from './beispiel';
 import { BELEGARTEN, type Belegart } from './dokument';
-import { pflichtCheck, pflichtOk } from './pflicht';
+import { pflichtCheck, type Pflichtangabe } from './pflicht';
 import { STANDARD_VORLAGEN, designsFuer, standardVorlage } from './standard';
+
+/** Alle Pflichtangaben erfüllt? */
+const pflichtOk = (liste: readonly Pflichtangabe[]): boolean => liste.every((p) => p.ok);
 
 const HEUTE = '2026-11-30';
 const typen = (l: readonly Abschnitt[]) => l.map((a) => a.typ);
@@ -394,14 +396,12 @@ describe('druckBausteine (Abbild des Designs für den Pflichtangaben-Check)', ()
   });
   it('nur eingeschaltete Abschnitte; GiroCode aus dem Abschnitt Zahlung', () => {
     const v = standardVorlageNeu('rechnung');
-    expect(vorlageMitGirocode(v)).toBe(true);
     const z = druckBausteine('rechnung', v).find((b) => b.typ === 'zahlung');
     expect(z).toEqual({ typ: 'zahlung', text: ZAHLUNG_TEXT, qr: true, bank: true });
     const ohne = { ...v, abschnitte: v.abschnitte.map((a) => (a.typ === 'zahlung' ? { ...a, girocode: false } : a)) };
-    expect(vorlageMitGirocode(ohne)).toBe(false);
+    expect(druckBausteine('rechnung', ohne).find((b) => b.typ === 'zahlung')).toMatchObject({ qr: false });
     const aus = { ...v, abschnitte: v.abschnitte.map((a) => (a.typ === 'zahlung' ? { ...a, an: false } : a)) };
     expect(druckBausteine('rechnung', aus).some((b) => b.typ === 'zahlung')).toBe(false);
-    expect(vorlageMitGirocode(aus)).toBe(false);
   });
   it('Quittung: Stil nach Design, Betrag in Worten nach Abschnitt', () => {
     const k = druckBausteine('quittung', standardVorlageNeu('quittung')).find((b) => b.typ === 'quittung_felder');

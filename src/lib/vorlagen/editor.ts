@@ -186,10 +186,6 @@ export function gestaltungSetzen(art: Belegart, v: BelegVorlage, teil: Partial<V
 /** „Zurücksetzen“: Abschnitte wie im Design der Vorlage; Design und Gestaltung (Logo, Farbe, Fußzeile) bleiben. */
 export const zuruecksetzen = (art: Belegart, v: BelegVorlage): BelegVorlage => mit(v, standardAbschnitte(art, v.design));
 
-/** Gleiche Vorlage? (nach dem Normalisieren; für „nichts geändert“) */
-export const gleicheVorlage = (art: Belegart, a: BelegVorlage, b: BelegVorlage): boolean =>
-  JSON.stringify(vorlageNormalisieren(art, a)) === JSON.stringify(vorlageNormalisieren(art, b));
-
 /* ---------- Einmaliger Hinweis nach dem Umstieg ---------- */
 
 /** Einstellung: Hinweis „in den neuen Baukasten übernommen“ weggeklickt (true) */

@@ -3,7 +3,8 @@
 //!
 //! - Ordner: `<App-Cache>/pdf/`. Namen streng geprüft (`[A-Za-z0-9][A-Za-z0-9_-]*.pdf`, höchstens 100 Zeichen), damit
 //!   nichts außerhalb des Ordners landet.
-//! - Ablegen atomar: erst Temp-Datei, dann umbenennen.
+//! - Ablegen atomar über `atomar::schreiben`: eindeutige Zwischendatei, `sync_all`, dann umbenennen (gleichzeitige
+//!   Aufrufe mit demselben Namen überschreiben sich nicht gegenseitig halb).
 //! - Öffnen ohne Shell: `/usr/bin/open <datei>`.
 
 use std::path::{Path, PathBuf};
@@ -37,16 +38,11 @@ pub fn pdf_ordner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .join("pdf"))
 }
 
-/// PDF atomar in den Cache legen (erst Temp-Datei, dann umbenennen).
+/// PDF atomar in den Cache legen (eindeutige Zwischendatei, dann umbenennen).
 pub fn ablegen(ordner: &Path, name: &str, pdf: &[u8]) -> Result<(), String> {
     ablage_name_pruefen(name)?;
     std::fs::create_dir_all(ordner).map_err(|e| format!("PDF-Ordner anlegen: {e}"))?;
-    let tmp = ordner.join(format!(".{name}.tmp"));
-    std::fs::write(&tmp, pdf).map_err(|e| format!("PDF speichern: {e}"))?;
-    std::fs::rename(&tmp, ordner.join(name)).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("PDF speichern: {e}")
-    })
+    crate::atomar::schreiben(&ordner.join(name), pdf).map_err(|e| format!("PDF speichern: {e}"))
 }
 
 /// Frontend: `invoke('pdf_oeffnen', { name })`: ein mit `ablage` gespeichertes PDF in der Standard-App öffnen.
@@ -120,6 +116,65 @@ mod tests {
         );
         assert!(ablegen(&ziel, "../boese.pdf", b"x").is_err());
         assert_eq!(std::fs::read_dir(&ziel).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&o);
+    }
+
+    /// ROADMAP I-06: gleichzeitige `ablegen` für denselben Namen überschreiben sich nicht halb; am Ende liegt genau
+    /// eine vollständige Fassung da, keine Zwischendatei bleibt übrig.
+    #[test]
+    fn ablegen_gleichzeitig_gleicher_name() {
+        const NAME: &str = "Kladdy-Entwurf-Rechnung.pdf";
+        const N: u8 = 12;
+        let o = testordner("gleichzeitig");
+        let ziel = o.join("pdf");
+        let fassungen: Vec<Vec<u8>> = (0..N)
+            .map(|i| {
+                let mut v = b"%PDF-1.7\n".to_vec();
+                v.extend(std::iter::repeat_n(b'a' + i, 512 * 1024));
+                v.extend_from_slice(b"\n%%EOF\n");
+                v
+            })
+            .collect();
+        let vollstaendig = |da: &[u8]| fassungen.iter().any(|f| f == da);
+        for _runde in 0..20 {
+            let start = std::sync::Barrier::new(usize::from(N));
+            std::thread::scope(|s| {
+                let griffe: Vec<_> = fassungen
+                    .iter()
+                    .map(|pdf| {
+                        let (ziel, start) = (&ziel, &start);
+                        s.spawn(move || {
+                            start.wait();
+                            ablegen(ziel, NAME, pdf)
+                        })
+                    })
+                    .collect();
+                // währenddessen lesen: wenn die Datei da ist, dann vollständig
+                for _ in 0..50 {
+                    if let Ok(da) = std::fs::read(ziel.join(NAME)) {
+                        assert!(
+                            vollstaendig(&da),
+                            "halbe Datei gelesen ({} Bytes)",
+                            da.len()
+                        );
+                    }
+                }
+                for g in griffe {
+                    assert_eq!(g.join().unwrap(), Ok(()));
+                }
+            });
+            let da = std::fs::read(ziel.join(NAME)).unwrap();
+            assert!(
+                vollstaendig(&da),
+                "keine vollständige Fassung ({} Bytes)",
+                da.len()
+            );
+            let namen: Vec<_> = std::fs::read_dir(&ziel)
+                .unwrap()
+                .map(|e| e.unwrap().file_name())
+                .collect();
+            assert_eq!(namen, [NAME]);
+        }
         let _ = std::fs::remove_dir_all(&o);
     }
 }

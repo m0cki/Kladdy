@@ -8,7 +8,6 @@ import {
   datumText,
   empfaenger,
   ersetzen,
-  formatVon,
   istEntwurf,
   leistungLabel,
   leistungText,
@@ -18,8 +17,11 @@ import {
   zerlegen,
 } from './dokument';
 import { belegAkzent } from './farbe';
-import { pflichtCheck, pflichtOk } from './pflicht';
+import { pflichtCheck, type Pflichtangabe } from './pflicht';
 import { STANDARD_VORLAGEN, designFuer, designSchluessel, designsFuer, istDesign, standardVorlage } from './standard';
+
+/** Alle Pflichtangaben erfüllt? */
+const pflichtOk = (liste: readonly Pflichtangabe[]): boolean => liste.every((p) => p.ok);
 
 const rechnung = () => testbeleg('rechnung', BEISPIEL_FIRMA, 'klein', '2026-10-18');
 const quittung = () => testbeleg('quittung', BEISPIEL_FIRMA, 'klein', '2026-10-18');
@@ -129,10 +131,10 @@ describe('Standardvorlagen (im Code)', () => {
   const alle = () => BELEGARTEN.flatMap((art) => STANDARD_VORLAGEN[art].map((d) => ({ art, d })));
   it('für jede Belegart, Format passend', () => {
     for (const art of BELEGARTEN) expect(STANDARD_VORLAGEN[art].length).toBeGreaterThan(0);
-    expect(formatVon('rechnung')).toBe('a4');
-    expect(formatVon('angebot')).toBe('a4');
-    expect(formatVon('quittung')).toBe('a5q');
-    expect(formatVon('eigenbeleg')).toBe('a5q');
+    expect(ARTEN.rechnung.format).toBe('a4');
+    expect(ARTEN.angebot.format).toBe('a4');
+    expect(ARTEN.quittung.format).toBe('a5q');
+    expect(ARTEN.eigenbeleg.format).toBe('a5q');
   });
   it('jede Art hat „Klassisch“ zuerst, die Quittung auch „Formular“; Schlüssel je Art eindeutig', () => {
     for (const art of BELEGARTEN) {

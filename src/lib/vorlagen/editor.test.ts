@@ -10,7 +10,6 @@ import {
   freitextMoeglich,
   gestaltungSetzen,
   girocodeSetzen,
-  gleicheVorlage,
   schalten,
   schieben,
   sperrGrund,
@@ -190,12 +189,6 @@ describe('Design und Gestaltung', () => {
     expect(z.abschnitte).toEqual(standardAbschnitte('quittung', 'formular'));
     expect(z.gestaltung).toEqual(v.gestaltung);
     expect(z.design).toBe('formular');
-  });
-  it('gleicheVorlage vergleicht normalisiert', () => {
-    const v = R();
-    expect(gleicheVorlage('rechnung', v, standardVorlageNeu('rechnung'))).toBe(true);
-    expect(gleicheVorlage('rechnung', v, { ...v, abschnitte: v.abschnitte.filter((a) => a.typ !== 'datenschutz') })).toBe(true);
-    expect(gleicheVorlage('rechnung', v, schalten('rechnung', v, 0, false))).toBe(false);
   });
 });
 

@@ -6,9 +6,12 @@ import type { Baustein } from './bausteine';
 import { BEISPIEL_FIRMA, beispielbeleg, blankobeleg } from './beispiel';
 import { BELEGARTEN, BELEG_PLATZHALTER, istEntwurf, luecken, platzhalterWerte, type Belegart } from './dokument';
 import { ersetzteZeilen } from './formatierung';
-import { pflichtCheck, pflichtOk } from './pflicht';
+import { pflichtCheck, type Pflichtangabe } from './pflicht';
 import { STANDARD_VORLAGEN, standardVorlage } from './standard';
 import { VORSCHAU_KEY, ladeQuellen, speichereQuelle } from './vorschau';
+
+/** Alle Pflichtangaben erfüllt? */
+const pflichtOk = (liste: readonly Pflichtangabe[]): boolean => liste.every((p) => p.ok);
 
 const blanko = (art: Belegart = 'quittung') => blankobeleg(art, BEISPIEL_FIRMA, 'klein');
 

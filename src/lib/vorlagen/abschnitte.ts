@@ -555,6 +555,3 @@ export function druckBausteine(art: Belegart, v: BelegVorlage): Baustein[] {
     { typ: 'absenderzeile', text: AUSGESTELLT_EIGENBELEG, linie: false },
   ];
 }
-
-/** Zeigt die Vorlage den GiroCode (Abschnitt „Zahlung“ an, GiroCode an)? */
-export const vorlageMitGirocode = (v: BelegVorlage): boolean => v.abschnitte.some((a) => a.typ === 'zahlung' && a.an && a.girocode !== false);

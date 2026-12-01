@@ -1,6 +1,7 @@
 //! Kladdy – Tauri-Hülle.
 //! Hier werden Plugins, die native Menüleiste und Commands registriert.
 
+mod atomar;
 mod belege;
 mod buchungen;
 mod datenbank;
