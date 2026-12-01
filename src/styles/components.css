@@ -481,6 +481,18 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 7px; }
 .set-version .logo { width: 30px; height: 30px; }
 .set-version > span { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .set-version .badge { white-space: normal; }
+/* Lizenzen (Einstellungen › Updates, lib/lizenzen.ts) */
+.set-lizenzen { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 14px; }
+.set-lizenzen > li { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.set-lizenz-kopf { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; font-size: .85rem; }
+.set-lizenz-kopf b { font-weight: 650; color: var(--text); }
+.set-lizenz-kopf > span { color: var(--text-2); font-size: .8rem; }
+.set-lizenzen small { font-size: .76rem; line-height: 1.45; color: var(--muted); overflow-wrap: anywhere; }
+.set-lizenz-quelle { user-select: text; }
+.set-lizenz-text summary { cursor: pointer; font-size: .78rem; color: var(--accent); width: fit-content; }
+.set-lizenz-text pre { margin: 6px 0 0; max-height: 260px; overflow: auto; padding: 10px 12px; border-radius: var(--radius-sm);
+  background: var(--surface-2); border: 1px solid var(--border); font-family: var(--mono); font-size: .7rem; line-height: 1.5;
+  color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 /* ⚙ mit Hinweis-Punkt (Datensicherung prüfen) */
 .tb-gear { position: relative; }
 .tb-gear.active { background: var(--accent-soft); color: var(--accent-text); }
