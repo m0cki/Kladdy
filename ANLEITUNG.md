@@ -1071,8 +1071,11 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   Für das PDF erzeugt die App den Code als PNG (`girocode.png`) neben `main.tex`, mit demselben Encoder wie in der Vorschau
   (Prototyp: `prototyp/js/qr.js`, gegen zwei unabhängige Decoder getestet).
 
-### 6.7 Vorlagen (Baukasten) → siehe §7
-Erreichbar über den Button „Vorlagen“ auf Belege (kein eigener Menüpunkt), mit Rücklink. Im Seitenkopf ein Knopf je Art
+### 6.7 Vorlagen (Baukasten) → siehe §7, Editor seit Phase 2b §7.9
+Erreichbar über den Button „Vorlagen“ auf Belege (kein eigener Menüpunkt), mit Rücklink. Seit dem 30.11.2026
+(Entscheidung, §7.9) gibt es dort nur noch den Abschnitte-Editor mit Typst-Vorschau: links Design (Galerie, Logo,
+Akzentfarbe, Fußzeile) und Abschnitte (an/aus, sortieren, Texte), rechts die Vorschau mit Blanko · Beispiel · Letzter
+Beleg. Im Seitenkopf ein Knopf je Art
 („Quittung ausstellen“ · „Rechnung ausstellen“ · „Angebot schreiben“ · „Eigenbeleg ausstellen“), der den Beleg mit der
 gezeigten Vorlage beginnt – auf demselben Weg wie Belege › Neu (Quittung und Rechnung in der Erfassen-Schublade, sonst
 die Maske); ohne Datenbank gesperrt („Nur in der Mac-App“).
@@ -1244,6 +1247,11 @@ Festgehaltene Entscheidungen aus den Bewertungsrunden (Ledger außerhalb des Rep
 ## 7. Vorlagen-Baukasten & PDF-Export
 
 ### 7.0 Grundidee: Bausteine statt LaTeX schreiben
+> **Abgelöst (Entscheidung vom 30.11.2026):** Gedruckt wird mit Typst (§7.7), bearbeitet wird im Abschnitte-Editor
+> (§7.8 Modell, §7.9 Seite). Der Bausteinkasten unten bleibt als Beschreibung von `bloecke_json` (wird beim Lesen
+> übersetzt) und von Schnappschuss Version 1. Weiter gültig aus §7.0: eigene Vorlagen, aktive Vorlage je Art,
+> Umbenennen, Entfernen, Pflichtangaben-Check, Firmendaten- und Nummernformat-Schublade.
+
 Belege (Rechnung, Quittung, Angebot, Eigenbeleg) werden aus **Bausteinen** zusammengesetzt. Niemand muss LaTeX schreiben.
 Eine Vorlage ist eine geordnete Liste von Bausteinen mit Einstellungen, gespeichert als JSON (`vorlagen.bloecke_json`):
 
@@ -1620,9 +1628,9 @@ Guten Tag,\par\smallskip
 **Entscheidung:** Belege werden künftig mit **Typst** gesetzt, eingebunden als Rust-Bibliothek und im Prozess der App
 ausgeführt. Kein Sidecar, kein Netz, keine Paket-Downloads. Phase 2 ersetzt den Baukasten (§7.0) durch **feste Designs**
 mit wenigen Einstellungen (Design je Art, Logo an/aus, Akzentfarbe, Einleitung, Schlusstext, Fußzeile, GiroCode an/aus).
-**Stand Phase 2a (§7.8):** Ausstellen, „PDF nachholen“, Entwürfe und die Live-Vorschau in Beleg-Maske und
-Erfassen-Schublade laufen über Typst. LaTeX/Tectonic (§7.1 bis §7.6) setzt nur noch Blanko-Formulare auf der
-Vorlagen-Seite und den Tectonic-Test unter Einstellungen › Daten; der Code bleibt bis Phase 3 unverändert.
+**Stand Phase 2b (§7.9):** Ausstellen, „PDF nachholen“, Entwürfe, Blanko-Formulare und alle Vorschauen laufen über
+Typst. LaTeX/Tectonic (§7.1 bis §7.6) wird nur noch vom Tectonic-Test unter Einstellungen › Daten benutzt; der Code
+bleibt bis Phase 3 liegen und wird dann entfernt.
 
 **Engine** (`src-tauri/src/typst_beleg.rs`): `typst-as-lib` 0.18.0 ohne Features mit `typst`, `typst-layout`,
 `typst-pdf`, `typst-svg` 0.15.1, alle **exakt** festgelegt (ein Typst-Update kann den Satz verändern; GoBD: ein Nachdruck
@@ -1754,20 +1762,89 @@ Läufe ⇒ deutscher Fehler), die Vorlagen setzen die Abschnitte in Reihenfolge 
 
 **Aufrufer:** Ausstellen (Beleg-Maske, Erfassen-Schublade, Beleg zu einer Buchung) schickt `vorlage`; „PDF nachholen“
 und Storno-PDF setzen mit `belegPdfTypst` aus dem Schnappschuss; Entwürfe gehen über `beleg_pdf` mit `ablage` in den
-Cache (nie in die Belegablage) und werden mit `pdf_oeffnen` geöffnet. Die Vorlagen-Seite setzt ihr PDF mit Typst
-(Bausteine der Seite übersetzt), Blanko-Formulare weiter mit Tectonic.
+Cache (nie in die Belegablage) und werden mit `pdf_oeffnen` geöffnet. Die Vorlagen-Seite setzt ihr PDF und seit
+Phase 2b auch Blanko-Formulare mit Typst (§7.9).
 
 **Live-Vorschau** (`src/components/belege/TypstVorschau.tsx`): SVG je Seite aus `beleg_vorschau`, ~150 ms nach der
 letzten Änderung, als Bild (Blob-URL); veraltete Antworten fallen weg, bei einem Fehler bleibt die letzte gelungene
 Vorschau stehen, darunter die Meldung. Ersetzt das HTML-Blatt in Beleg-Maske (auch für ausgestellte Belege und
-„Groß ansehen“) und Erfassen-Schublade. Die Vorlagen-Seite zeigt bis Phase 2b das HTML-Blatt (Bearbeiten im Blatt).
+„Groß ansehen“) und Erfassen-Schublade; seit Phase 2b auch auf der Vorlagen-Seite (§7.9).
 
 Tests: `abschnitte.test.ts`, `druck.test.ts`, `muster.test.ts` (alte Vorlagen als Auftrag),
 `belegpdf.test.ts`, `belegpdf-typst.test.ts`, `queries/vorlagen.test.ts`, `cargo test typst_beleg`,
 `cargo test rechnungen` (`schnappschuss_vorlage_genau_eins`). Muster: `KLADDY_TYPST_MUSTER=<ordner> npx vitest run
 src/lib/typst/muster.test.ts`, dann `KLADDY_TYPST_MUSTER=<ordner> cargo test muster_pdfs -- --ignored`.
 
+### 7.9 Typst-Umstieg, Phase 2b: Abschnitte-Editor, Blanko mit Typst (Entscheidung vom 30.11.2026)
+
+**Entscheidungen:** (1) Der Abschnitte-Editor ist der **einzige** Editor auf der Vorlagen-Seite. Alter Baustein-Editor,
+HTML-Blatt mit Bearbeiten im Blatt, LaTeX-Ansicht und Tectonic-Hinweis sind von der Seite entfernt
+(`BlattGross.tsx` gelöscht); die Vorschau ist `TypstVorschau`. (2) Die Designs bleiben fest; einstellbar sind nur
+Abschnitte und Gestaltung. (3) Gespeichert wird nur noch `abschnitte_json` (`speichereVorlageAbschnitte`), nie
+`bloecke_json`. Gelesen wird `abschnitte_json`, wenn vorhanden, sonst die Übersetzung von `bloecke_json` (§7.8).
+Übersetzte Vorlagen behalten die Logo-Einstellung der Übersetzung. (4) Blanko-Formulare setzt Typst.
+(5) Einmaliger Hinweis nach dem Umstieg.
+
+**Seite** (`src/pages/Vorlagen.tsx`, Logik `src/lib/vorlagen/editor.ts`, Tests `editor.test.ts`):
+
+- Kopf: Art-Umschalter, „Quittung ausstellen“ usw. (wie §6.7). Leiste: Auswahl der Vorlage (Designs und eigene),
+  „Neue Vorlage …“ (Name, Stand der gezeigten), Umbenennen, Entfernen (archiviert, mit Rückgängig), „Diese verwenden“.
+  Adresse `?art=` und `?design=` (Design-Schlüssel oder `eigen:<id>`), zuletzt gezeigte je Art im localStorage.
+- Karte **Design**: Galerie der Designs der Art als kleine Typst-Bilder (erste Seite mit Beispieldaten, App-Farbe, je
+  Eingabe einmal gesetzt und im Speicher gemerkt). Bei einem mitgelieferten Design zeigt ein Klick das andere Design,
+  bei einer eigenen Vorlage wechselt er deren Design (Abschnitte, Texte und Gestaltung bleiben, `designWechseln`).
+  Darunter **Logo drucken** (mit Hinweis, wenn kein Logo hinterlegt ist), **Eigene Akzentfarbe** (aus = App-Farbe,
+  an = Farbwähler, gespeichert als #rrggbb) und **Eigene Zeile in der Fußzeile** (höchstens 300 Zeichen).
+- Karte **Abschnitte**: geordnete Liste. Je Zeile Griff (Ziehen mit Zeiger-Ereignissen; mit Fokus auf dem Griff
+  verschieben ↑/↓), Name mit Kurzinfo (Platzhalter als ‹Marke›), Knöpfe nach oben/unten, Schalter an/aus.
+  Pflichtabschnitte (§7.8) haben statt des Schalters ein Schloss mit Begründung als Tooltip (Rechnung: § 14 Abs. 4
+  UStG; Angebot: ohne Positionen und Summe kein Angebot; Quittung: Quittungsangaben; Eigenbeleg: Angaben und
+  Unterschrift); verschieben geht. Klick auf die Zeile klappt sie auf: Text mit dem Format-Editor (fett, kursiv,
+  unterstrichen; Betreff einzeilig) und „Daten einfügen“ (Platzhalter), bei der Zahlung der Schalter „GiroCode
+  drucken“, beim Freitext „Freitext entfernen“ (mit Rückgängig an dieselbe Stelle). „Freitext hinzufügen“ setzt einen
+  leeren Freitext unter den aufgeklappten bzw. hinter den letzten eingeschalteten Abschnitt (höchstens 20).
+  „Zurücksetzen“ (nur eigene Vorlagen) holt die Standardabschnitte ihres Designs; Gestaltung bleibt, mit Rückgängig.
+- Darunter nächste Nummer mit Link zum Nummernformat (Schublade) und der Pflichtangaben-Check (`druckBausteine`).
+- Rechts: „Vorschau mit Blanko · Beispiel · Letzter Beleg“ (je Art gemerkt), Firmendaten (Schublade), „Groß ansehen“,
+  „Blanko drucken“ (`Kladdy-Blanko-<Art>.pdf`) bzw. „Drucken / PDF“ (`Kladdy-Vorlage-<Art>.pdf`), beides mit Typst
+  über `entwurfOeffnenAls`, nie in die Belegablage.
+
+**Speichern:** Mitgelieferte Designs bleiben unverändert. Die erste Änderung an einem Design legt sofort eine eigene
+Vorlage an (`vorlageAnlegen(art, vorlage, { aktivieren })`: Name „Meine Quittung“ usw., bei Bedarf mit Nummer; war das
+Design aktiv, wird die neue Vorlage aktiv); der Editor bleibt dabei offen. Danach speichert die Seite entprellt
+(600 ms, beim Verlassen sofort) mit `speichereVorlageAbschnitte`: normalisiert, geprüft, `basis` = Design, protokolliert
+(nur `abschnitte_json` und `basis`). `vorlageAnlegen` schreibt `abschnitte_json` und, weil die Spalte NOT NULL ist,
+in `bloecke_json` einmalig die Bausteine, die das Design druckt (`druckBausteine`); danach wird `bloecke_json` nie
+wieder geschrieben. `VorlagenWahl.design` einer eigenen Vorlage ist das Design ihres Modells. Im Browser ohne
+Datenbank wird nichts gespeichert.
+
+**Hinweis nach dem Umstieg:** Gibt es mindestens eine nicht entfernte eigene Vorlage ohne `abschnitte_json`
+(also nur übersetzt) und ist die Einstellung `vorlagen_umstieg_gesehen` nicht `true`, zeigt die App einmal beim Start
+einen Toast „Deine Vorlagen wurden in den neuen Baukasten übernommen. Bitte einmal kurz ansehen.“ mit „Ansehen“ (öffnet
+die erste betroffene Vorlage) und „Verstanden“; die Vorlagen-Seite zeigt denselben Hinweis mit den Namen als Links.
+„Verstanden“ (Toast oder Seite) schreibt `vorlagen_umstieg_gesehen = true`; danach erscheint er nie wieder. Wer jede
+Vorlage einmal ändert, sieht ihn auch nicht mehr (`ladeUmstiegHinweis`, `umstiegHinweisNoetig`).
+
+**Blanko mit Typst:** `blankobeleg(art, firma, ust)` liefert das Dokument, `belegDruck` setzt daraus mit `blanko: true`
+einen Auftrag ohne Werte: kein Wasserzeichen, keine Nummer, Platzhalter in Texten werden zu Schreiblinien (Lauf
+`luecke: true`), Positionen als leere Zeilen, Zahlungsweg und Quittungsangaben als Ankreuzfelder und Linien, kein
+GiroCode. Firmendaten, Logo, Steuerhinweis und Gestaltung druckt es wie sonst. Alle Arten und Designs.
+
+**Satz-Details aus Phase 2b:** Auf A5 (Quittung, Eigenbeleg) steht die eigene Fußzeile im Seitenfuß. Die Unterschrift
+hält mindestens 3 mm Abstand (Quittung `klassisch` mit zwei Positionen bleibt einseitig). Der Muster-Auftrag rechnet
+den Betrag in Worten aus der Summe.
+
+Tests: `editor.test.ts` (umsortieren, Sperre, Texte, GiroCode, Freitexte, Design, Gestaltung, Zurücksetzen, Hinweis),
+`queries/vorlagen.test.ts` (Anlegen mit Modell, Vorrang `abschnitte_json` vor `bloecke_json`, `bloecke_json` bleibt
+beim Speichern unberührt, Designwechsel setzt `basis`, Hinweis), `eigene.test.ts`, `druck.test.ts` (Blanko),
+`cargo test typst_beleg` (Blanko je Art und Design, Fußzeile A5, Seitenumbruch).
+
+**Offen für Phase 3:** LaTeX/Tectonic samt Einstellungen › Daten › Tectonic entfernen, Bausteinmodell und
+`baukasten.ts`/`Blatt.tsx` aufräumen (`bloecke_json` und `VorlagenWahl.bausteine` nur noch für Schnappschuss Version 1
+und Übersetzung), Quittung `formular` mit zwei Positionen läuft auf eine zweite Seite (nur die Zeile „Unterschrift“).
+
 ---
+
 
 ## 8. Formel-Editor für eigene Kennzahlen
 
