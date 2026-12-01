@@ -10,14 +10,13 @@ mod datenpruefung;
 mod demo;
 mod firmenlogo;
 mod kunden;
-mod latex;
 mod liquiditaet;
 #[cfg(test)]
 mod migrationsschutz;
 mod nummern;
+mod pdf_cache;
 mod rechnungen;
 mod sicherungen;
-mod tectonic;
 mod termine;
 mod typst_beleg;
 
@@ -181,11 +180,7 @@ pub fn run() {
             liquiditaet::wiederkehrend_aendern,
             liquiditaet::wiederkehrend_aktiv,
             liquiditaet::wiederkehrend_loeschen,
-            tectonic::tectonic_suchen,
-            tectonic::tectonic_pfad_pruefen,
-            tectonic::tectonic_pruefen,
-            latex::compile_latex,
-            latex::pdf_oeffnen,
+            pdf_cache::pdf_oeffnen,
             rechnungen::beleg_entwurf_speichern,
             rechnungen::beleg_entwurf_loeschen,
             rechnungen::beleg_ausstellen,
@@ -214,7 +209,7 @@ pub fn run() {
         // Updates aus der App heraus (§3.2): Prüfen/Laden/Installieren und danach Neustart.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        // Dateiauswahl für Belege (⌘O „Beleg importieren“, Klick auf die Dropzone) und den Tectonic-Pfad
+        // Dateiauswahl für Belege (⌘O „Beleg importieren“, Klick auf die Dropzone)
         .plugin(tauri_plugin_dialog::init())
         .menu(build_menu)
         .on_menu_event(|app, event| {

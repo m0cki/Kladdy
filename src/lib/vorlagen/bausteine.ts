@@ -2,8 +2,9 @@
  * Eine Vorlage ist eine geordnete Liste von Bausteinen mit Einstellungen, gespeichert als JSON
  * (`vorlagen.bloecke_json`): [{ "typ": "kopf", "logo": true }, { "typ": "positionen" }, …]. Fehlende Einstellungen
  * nehmen den Standard aus diesem Katalog; `aus: true` blendet einen Baustein aus, ohne ihn zu entfernen.
- * Jeder Baustein hat zwei Darstellungen, die gleich aussehen müssen: HTML (components/beleg/Blatt.tsx) und
- * LaTeX (lib/latex/vorlage.ts). Tests: vorlagen.test.ts */
+ * Seit dem Typst-Satz (§7.7) ist das das alte Modell: gedruckt wird nur noch über Abschnitte (abschnitte.ts). Die
+ * Bausteine bleiben, weil alte Vorlagen (`bloecke_json`) und Schnappschüsse der Version 1 damit gespeichert sind;
+ * `ausBausteinen` übersetzt sie. Tests: vorlagen.test.ts */
 import { HINWEIS_19, type Belegart } from './dokument';
 import { klartext } from './formatierung';
 import { META_ANGABEN, META_NAME, META_REIHENFOLGE, labelKey } from './meta';
@@ -76,7 +77,6 @@ const ALLE: readonly Belegart[] = ['quittung', 'rechnung', 'angebot', 'eigenbele
 
 /* ---------- Logo im Baustein „Kopf mit Logo“ ---------- */
 
-export type LogoPosition = 'links' | 'mitte' | 'rechts';
 const LOGO_POSITIONEN = [['links', 'links, Firmenname rechts'], ['mitte', 'mittig über dem Firmennamen'], ['rechts', 'rechts (Standard)']] as const;
 /** Höhe in mm; „standard“ = bisherige Höhe (A4 16 mm, A5 quer 10 mm) */
 const LOGO_GROESSEN = [
@@ -89,20 +89,6 @@ const LOGO_GROESSEN = [
   ['30', '30 mm'],
   ['40', '40 mm'],
 ] as const;
-export const LOGO_MM_MIN = 8;
-export const LOGO_MM_MAX = 40;
-/** Größte Breite des Logos in mm: links/rechts neben dem Firmennamen 60 mm, mittig 100 mm (Vorschau: blatt.css) */
-export const logoBreiteMm = (pos: LogoPosition): number => (pos === 'mitte' ? 100 : 60);
-
-/** Lage des Logos; Unbekanntes ⇒ rechts (bisher) */
-export const logoPosition = (wert: string): LogoPosition => (wert === 'links' || wert === 'mitte' ? wert : 'rechts');
-
-/** Höhe des Logos in mm: Zahl zwischen 8 und 40, sonst (auch „standard“) die bisherige Höhe je Format */
-export function logoHoeheMm(wert: string, a4: boolean): number {
-  const n = Number(wert);
-  if (wert.trim() && Number.isFinite(n)) return Math.min(LOGO_MM_MAX, Math.max(LOGO_MM_MIN, Math.round(n)));
-  return a4 ? 16 : 10;
-}
 const GROESSE = [['normal', 'Normal'], ['klein', 'Klein'], ['grau', 'Klein, grau'], ['mini', 'Sehr klein, grau']] as const;
 
 /** Informationspflicht (Art. 13 DSGVO) in Kurzform – optionaler Baustein, nicht in den Standardvorlagen (§2.10). */
@@ -323,10 +309,6 @@ export const BAUSTEINE: Readonly<Record<BausteinTyp, BausteinDef>> = {
   },
 };
 
-/** Feld einer Einstellung mit Text (und Formatierung)? */
-export const istTextFeld = (typ: BausteinTyp, key: string): BausteinFeld | null =>
-  BAUSTEINE[typ].felder.find((f) => f.key === key && !f.intern && (f.typ === 'text' || f.typ === 'textarea')) ?? null;
-
 /** Standardwerte eines Bausteins. */
 export function standardWerte(typ: BausteinTyp): Record<string, Einstellung> {
   const o: Record<string, Einstellung> = {};
@@ -390,11 +372,8 @@ export function quittungAngaben(b: Pick<Aufgeloest, 'an' | 'text'>): QuittungAng
   return { ...a, buchungsnr: b.an('buchungsnr'), formular, nr: formular && !leer, leer };
 }
 
-/** Steht der Baustein immer unten (Fußzeile) oder per Einstellung „Am Seitenende“? */
-export const istUnten = (b: Aufgeloest): boolean => !!BAUSTEINE[b.typ].unten || (b.typ === 'unterschrift' && b.an('unten'));
-
-/** Liegt der Baustein um das Blatt (Rahmen) statt im Fluss? */
-export const istUmrandet = (b: Pick<Aufgeloest, 'typ'>): boolean => !!BAUSTEINE[b.typ].umrandet;
+/** Nur Bausteine, die zur Art passen (z. B. keine „Zahlung & GiroCode“ auf der Quittung). */
+export const nurErlaubte = (liste: readonly Baustein[], art: Belegart): Baustein[] => liste.filter((b) => BAUSTEINE[b.typ].arten.includes(art));
 
 /** Sichtbare Bausteine (ohne ausgeblendete), aufgelöst, mit ihrem Index in der Vorlage. */
 export function sichtbare(bausteine: readonly Baustein[]): { index: number; b: Aufgeloest }[] {

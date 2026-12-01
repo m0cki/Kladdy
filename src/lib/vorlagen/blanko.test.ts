@@ -1,11 +1,10 @@
-/* Blanko-Formular zum Ausfüllen von Hand (ANLEITUNG §7.0): Dokument, Platzhalter, Firmenkopf, Pflichtangaben-Check
- * und die gemerkte Vorschau-Quelle. Vorschau (Blatt.tsx) und PDF (latex.test.ts) nutzen dieselbe Logik. */
+/* Blanko-Formular zum Ausfüllen von Hand (ANLEITUNG §7.0, §7.9): Dokument, Platzhalter, Pflichtangaben-Check und
+ * die gemerkte Vorschau-Quelle. Den Typst-Auftrag dazu prüft druck.test.ts. */
 import { describe, expect, it } from 'vitest';
 import type { KeyValueStore } from '../settings';
 import type { Baustein } from './bausteine';
 import { BEISPIEL_FIRMA, beispielbeleg, blankobeleg } from './beispiel';
 import { BELEGARTEN, BELEG_PLATZHALTER, istEntwurf, luecken, platzhalterWerte, type Belegart } from './dokument';
-import { sichtbareZeilen } from './firmenblock';
 import { ersetzteZeilen } from './formatierung';
 import { pflichtCheck, pflichtOk } from './pflicht';
 import { STANDARD_VORLAGEN, standardVorlage } from './standard';
@@ -56,13 +55,6 @@ describe('Blanko-Dokument', () => {
     // nur eine Lücke ⇒ wird trotzdem gedruckt; ohne Lücken bleibt {nr} „Entwurf“
     expect(ersetzteZeilen('{kunde}', platzhalterWerte(d), luecken(d))).not.toBeNull();
     expect(ersetzteZeilen('{nr}', platzhalterWerte(d))?.[0][0]).toMatchObject({ text: 'Entwurf', entwurf: true });
-  });
-
-  it('Firmenkopf: eine Zeile mit Lücke bleibt, leere Firmendaten fallen weiter weg', () => {
-    const d = { ...blanko(), firma: { ...BEISPIEL_FIRMA, telefon: '' } };
-    const zeilen = sichtbareZeilen('Datum: {datum}\nTel. {telefon}\n{email}', platzhalterWerte(d), luecken(d)).map((z) => z.text);
-    expect(zeilen).toEqual(['Datum: {datum}', '{email}']);
-    expect(sichtbareZeilen('Datum: {datum}', platzhalterWerte(d))).toEqual([]);
   });
 });
 

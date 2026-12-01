@@ -614,10 +614,10 @@ fn pruefregeln_erkennen_gefaehrliche_befehle() {
 }
 
 /// Keine Datei der Belegablage oder der Logos wird beim Start, bei Migrationen oder Updates gelöscht oder verschoben:
-/// Ordner rekursiv löschen dürfen nur der LaTeX-Arbeitsordner und die Demo-Daten (nur Debug).
+/// Ordner rekursiv löschen dürfen nur die Demo-Daten (nur Debug).
 #[test]
 fn nur_bekannte_stellen_loeschen_ordner() {
-    let erlaubt = ["latex.rs", "demo.rs", "migrationsschutz.rs"];
+    let erlaubt = ["demo.rs", "migrationsschutz.rs"];
     for e in std::fs::read_dir(manifest().join("src")).unwrap().flatten() {
         let name = e.file_name().to_string_lossy().to_string();
         if !name.ends_with(".rs") || erlaubt.contains(&name.as_str()) {

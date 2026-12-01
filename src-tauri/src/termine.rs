@@ -1012,8 +1012,11 @@ mod tests {
     fn ausstellen_eingabe() -> AusstellenEingabe {
         AusstellenEingabe {
             dokument: serde_json::json!({ "art": "quittung", "nummer": null }),
-            vorlage: None,
-            bausteine: Some(serde_json::json!([{ "typ": "titel" }])),
+            vorlage: serde_json::json!({
+                "design": "klassisch",
+                "gestaltung": { "akzent": null, "logo": false, "fusszeile": "" },
+                "abschnitte": [{ "typ": "quittungsangaben", "an": true }]
+            }),
             kategorie_id: None,
             heute: HEUTE.into(),
             eigene_nummer: None,

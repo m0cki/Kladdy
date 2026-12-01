@@ -36,7 +36,7 @@
 4. Projektstruktur
 5. Datenmodell
 6. Seiten & Funktionen
-7. Vorlagen-Baukasten & PDF-Export (inkl. erzeugter LaTeX-Beispiele)
+7. Vorlagen-Baukasten & PDF-Export (Satz mit Typst seit §7.7; frühere LaTeX-Beispiele als Verlauf)
 8. Formel-Editor für eigene Kennzahlen
 9. Design-System (aus PowerAnalytic übernommen)
 10. Umsetzung in Phasen (fertige Prompts + Abnahme)
@@ -57,7 +57,7 @@
    ```bash
    xcode-select --install                                   # Apple-Entwicklerwerkzeuge
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-   brew install node                                        # Node (LTS ≥ 22); Tectonic holt npm run tectonic (§3.2)
+   brew install node                                        # Node (LTS ≥ 22); der PDF-Satz (Typst) ist eingebaut
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust (für Tauri)
    curl -fsSL https://claude.ai/install.sh | bash           # Claude Code, falls noch nicht installiert
    ```
@@ -76,8 +76,8 @@ Tipp: Nach jeder Phase die App selbst ausprobieren und erst dann die nächste Ph
 
 **In einem Satz:** Eine schöne, schnelle, rein lokale Mac-App, in der ich alle geschäftlichen Ein- und Ausgänge meines
 Kleingewerbes festhalte, Belege per Drag & Drop ablege (Betrag, Datum, Geschäft werden erkannt), Rechnungen und Quittungen
-mit laufender Nummer in einer **Eingabemaske** erstelle und direkt als PDF drucke (Vorlagen per **Baukasten**, LaTeX läuft
-unsichtbar im Hintergrund), sehe, wann ich bei welchem **Kunden** war, eine **Vorschau der nächsten 90 Tage** habe, mir **eigene
+mit laufender Nummer in einer **Eingabemaske** erstelle und direkt als PDF drucke (Vorlagen per **Baukasten**, der Satz mit Typst
+läuft unsichtbar im Hintergrund), sehe, wann ich bei welchem **Kunden** war, eine **Vorschau der nächsten 90 Tage** habe, mir **eigene
 Kennzahlen per Formel** baue und am Jahresende alles für die **EÜR** fertig habe, auch als **Export**.
 Also „Excel-Erfassung, nur in schön und mit Hirn“.
 
@@ -92,7 +92,7 @@ Das Menü hat genau fünf Punkte (alle im Prototyp zu sehen):
 |---|---|
 | **Ein- & Ausgänge** (Startseite) | ruhige Liste aller geschäftlichen Zahlungen (Datum · Beleg-Nr. · Beschreibung + Kunde/Geschäft · Kategorie · Zahlungsweg · Betrag), Filter, Suche. **Beleg-PDF aufs Fenster ziehen ⇒ Erfassen-Schublade öffnet sich vorausgefüllt** |
 | **Termine** | Kundentermine (Agenda), auf Wunsch mit **vorbereiteter Quittung**; nach dem Termin abhaken, dann „Quittung ausstellen“ über die Erfassen-Schublade; bei Absage wird die Vorbereitung verworfen |
-| **Belege** | Liste aller Belege nach laufender Nummer (Filter Alle · Offen · Bezahlt, Zeitraum Monat · Quartal · Jahr · Gesamt, Status per Klick aufs Badge), **Eingabemaske mit Live-Vorschau**, Pflichtangaben-Check, **GiroCode (QR)** auf der Rechnung, **Drucken / PDF**; Button **Vorlagen** führt zum **Baukasten** (Bausteine hinzufügen, entfernen, sortieren, einstellen; LaTeX nur als Experten-Ansicht) |
+| **Belege** | Liste aller Belege nach laufender Nummer (Filter Alle · Offen · Bezahlt, Zeitraum Monat · Quartal · Jahr · Gesamt, Status per Klick aufs Badge), **Eingabemaske mit Live-Vorschau**, Pflichtangaben-Check, **GiroCode (QR)** auf der Rechnung, **Drucken / PDF**; Button **Vorlagen** führt zum **Baukasten** (seit §7.9 Abschnitte-Editor: Design, Abschnitte an/aus, sortieren, Texte; Vorschau mit Typst) |
 | **Kunden** | jeder Kunde einer Quittung/Rechnung, mit **Verlauf**: wann man dort war, was gemacht wurde, Betrag, Beleg; Notiz („Hund im Garten“), Kontaktdaten. Keine Lieferanten |
 | **Auswertung** | **großer Umschalter** mit vier Reitern: **Überblick** (Status, Kennzahlen des Zeitraums, Diagramme, angeheftete Kennzahlen) · **Liquidität** (was in 30/60/90 Tagen rein- und rausgeht) · **Kennzahlen** (eigene Formeln, z. B. `TEILEN(GEWINN(); EINNAHMEN(); 0)`) · **Steuer & Export** (EÜR, Wareneingangsbuch, Kleinunternehmer-Check, CSV/PDF-Export) |
 | ⚙ **Einstellungen** (nur oben rechts) | Beleg bei Einnahmen (Quittung oder Rechnung), Firmendaten, Steuerstatus, Nummernkreise, Steuer-Kennwerte pro Jahr, Darstellung (Hell/Dunkel/System, Themes wie PowerAnalytic), Daten & Backup |
@@ -304,7 +304,8 @@ soll es aber leicht machen (keine Rechtsberatung):
   Übersicht führen (eine Seite: Kundenverwaltung/Rechnungen – Zweck, Datenarten, Fristen, Schutzmaßnahmen). Muster gibt es
   bei den Datenschutz-Aufsichtsbehörden; die App kann es später vorausgefüllt erzeugen (Backlog).
 - **Die App selbst** sendet keine Geschäftsdaten und hat kein Tracking. Ins Internet geht sie nur für die Update-Prüfung
-  (`latest.json` bei GitHub) und beim ersten PDF für die TeX-Pakete von Tectonic.
+  (`latest.json` bei GitHub). PDFs setzt Typst im Programm, ohne Netz (bis zum 30.11.2026 lud Tectonic beim ersten PDF
+  TeX-Pakete, ersetzt durch Typst, Entscheidung vom 30.11.2026).
 
 ---
 
@@ -321,13 +322,13 @@ soll es aber leicht machen (keine Rechtsberatung):
 | Daten | **SQLite** über `@tauri-apps/plugin-sql`, Migrationen in Rust. Kritische Mehrschritt-Vorgänge (Rechnung finalisieren, Storno, Festschreiben, Backup) als **Rust-Command mit Transaktion** | Lokal, robust, eine Datei |
 | Zustand | Zustand (UI) + TanStack Query (Daten-Cache, Invalidierung) | wie PowerAnalytic-Plan |
 | Routing | React Router (HashRouter) | einfach |
-| LaTeX | **Tectonic** (selbstständige XeTeX-Engine, lädt Pakete beim 1. Lauf und cacht sie) | Kein 5-GB-TeX-Live nötig |
-| Vorlagen | **Block-Baukasten** (eigene Komponenten, Sortieren mit `@dnd-kit/sortable`), LaTeX wird daraus erzeugt | Kein LaTeX-Wissen nötig |
+| PDF-Satz | **Typst** als Rust-Bibliothek im Prozess (§7.7; Schrift TeX Gyre Heros eingebettet). Bis 30.11.2026 Tectonic (LaTeX), ersetzt durch Typst (Entscheidung vom 30.11.2026) | Kein Sidecar, kein Netz, keine Paket-Downloads, gleiches PDF auf jedem Mac |
+| Vorlagen | **Abschnitte-Editor** mit festen Designs (§7.8, §7.9); früher Block-Baukasten mit erzeugtem LaTeX, ersetzt durch Typst (Entscheidung vom 30.11.2026) | Kein Satz-Wissen nötig |
 | QR-Code | eigener Encoder wie `prototyp/js/qr.js` (oder `qrcode-generator`), EPC-Inhalt selbst bauen | GiroCode, offline |
 | Formel-Editor | **CodeMirror 6** (einzeilig) + eigene Autovervollständigung | Hervorhebung, Fehlerstellen markieren |
 | PDF-Vorschau | **pdf.js** (`pdfjs-dist`), Seiten auf Canvas | Zoom, Seitenwechsel, Scrollposition halten |
 | Formeln | **Eigener kleiner Parser** (Lexer → Pratt-Parser → AST → Auswertung), **kein `eval`** | Sicher, deutsche Funktionsnamen, gute Fehlermeldungen |
-| Tests | Vitest (TS), `cargo test` (Rust) | Formel-Engine, Geldrechnung, Nummernkreise, LaTeX-Escaping |
+| Tests | Vitest (TS), `cargo test` (Rust) | Formel-Engine, Geldrechnung, Nummernkreise, Typst-Satz mit feindlichen Werten |
 | Verteilung | **`.app` in einer `.dmg`** (Tauri-Bundler), Apple Silicon (`aarch64`), optional Universal | Das macOS-Gegenstück zu einem AppImage: herunterladen, in „Programme“ ziehen, starten (§3.2) |
 | Updates | **`tauri-plugin-updater`** + `tauri-plugin-process`, signierte Update-Pakete, `latest.json` auf GitHub Releases oder eigenem Webspace | Updates aus der App heraus, Daten bleiben unangetastet (§3.2) |
 
@@ -357,10 +358,8 @@ Die **Datenbank nicht in iCloud Drive** legen (Sync kann SQLite beschädigen). B
 - **Menüleiste:** Ablage (Erfassen ⌘N, Quittung/Rechnung schreiben – öffnen dieselbe Erfassen-Schublade, Beleg importieren ⌘O –
   Dateiauswahl, danach dieselbe Schublade wie beim Datei-Drop, Export …, Nach Updates suchen …), **Bearbeiten-Menü
   unbedingt behalten**, sonst funktionieren ⌘C/⌘V/⌘Z in Eingabefeldern nicht. Darstellung (Hell/Dunkel ⇧⌘L, Seitenleiste ⌘\).
-- **Tectonic finden:** Mac-Apps erben den `PATH` der Shell nicht. In dieser Reihenfolge suchen: mitgeliefertes Sidecar
-  (§3.2, liegt als `tectonic` neben der App-Datei: `Kladdy.app/Contents/MacOS/tectonic`, in der Entwicklung
-  `src-tauri/target/debug/tectonic`), `/opt/homebrew/bin/tectonic`, `/usr/local/bin/tectonic`, sonst Pfad in den
-  Einstellungen.
+- **PDF-Satz:** Typst läuft als Bibliothek in der App (§7.7), es gibt kein externes Programm zu suchen. (Früher:
+  Tectonic als Sidecar, Homebrew oder Pfad in den Einstellungen; ersetzt durch Typst, Entscheidung vom 30.11.2026.)
 - **Browser-Features:** Mindestens macOS 14. `color-mix()` geht. `oklch(from …)` (relative Farben) erst ab Safari 18,
   daher den `color-mix`-Fallback für `--accent-2` behalten. `backdrop-filter` zusätzlich mit `-webkit-`-Präfix.
 - **Bauen:** `npm run tauri build` erzeugt `src-tauri/target/release/bundle/macos/Kladdy.app` und eine `.dmg`.
@@ -466,10 +465,14 @@ darum entfällt „Dennoch öffnen“, ohne dass `xattr` nötig ist. Das Skript 
 `Kladdy_<Version>_aarch64.dmg`; wer Ziel oder Namensschema der Release-Action ändert, passt es mit an.
 
 **Lizenz des Repositorys:** **MIT** (Datei `LICENSE` mit „Copyright (c) 2026 <Name>“) – einfach, mit allen Abhängigkeiten
-verträglich (Tauri MIT/Apache-2.0, Tectonic MIT, pdf.js Apache-2.0) und mit Gewährleistungsausschluss. Wer verhindern
+verträglich (Tauri MIT/Apache-2.0, Typst Apache-2.0, typst-as-lib MIT, TeX Gyre Heros GUST Font License, pdf.js Apache-2.0) und mit Gewährleistungsausschluss. Wer verhindern
 will, dass jemand eine veränderte Fassung geschlossen weiterverkauft, nimmt **GPL-3.0**. Die App zeigt unter
 „Über Kladdy“ → „Lizenzen“ die Lizenztexte der mitgelieferten Bibliotheken (z. B. erzeugt mit `cargo about` und
-`license-checker`), denn MIT/Apache verlangen, dass sie mitgeliefert werden.
+`license-checker`), denn MIT/Apache verlangen, dass sie mitgeliefert werden. **Umgesetzt (Grundliste, 30.11.2026):**
+Einstellungen › Updates › Karte „Lizenzen“ (`src/lib/lizenzen.ts`, Test `lizenzen.test.ts` gleicht mit `Cargo.lock` ab):
+TeX Gyre Heros (GUST Font License, Texte aus `src-tauri/schriften/`), Typst 0.15.1 (alle `typst-*`-Crates, Apache-2.0,
+The Typst Project Developers) und typst-as-lib 0.18.0 (MIT); Volltexte aufklappbar (`src/lizenzen/`). Offen: die
+vollständige, erzeugte Liste aller Bibliotheken (`cargo about`, npm, `NOTICE` von typst-assets).
 
 **Datenbank – ist eine bestimmte nötig?** Nein, es braucht **keinen Datenbank-Server** und nichts, was der Nutzer installieren
 muss. Empfohlen ist **SQLite**: eine einzelne Datei in `appDataDir()`, über `tauri-plugin-sql` direkt in die App eingebaut,
@@ -479,7 +482,9 @@ laufen – vorher Backup. Nicht empfohlen: Daten nur im `localStorage`/IndexedDB
 sichern) oder lose JSON-Dateien (keine Transaktionen). Später ist ein Sync (z. B. zweiter Mac) nachrüstbar, ohne die
 lokale Speicherung aufzugeben.
 
-**Tectonic mitliefern.** Auf fremden Macs gibt es kein Homebrew-Tectonic. Für die verteilte App Tectonic als **Sidecar**
+**Tectonic mitliefern** (Verlauf; ersetzt durch Typst im Prozess, Entscheidung vom 30.11.2026, §7.10: Sidecar,
+`scripts/tectonic-holen.sh`, `npm run tectonic` und `externalBin` sind entfernt, das Bundle ist rund 52 MB kleiner).
+Auf fremden Macs gibt es kein Homebrew-Tectonic. Für die verteilte App Tectonic als **Sidecar**
 bündeln (`"bundle": { "externalBin": ["binaries/tectonic"] }`, Datei `src-tauri/binaries/tectonic-aarch64-apple-darwin`);
 Tauri signiert sie mit. **Nicht** einfach die Homebrew-Datei kopieren: Sie lädt Bibliotheken aus `/opt/homebrew`
 (harfbuzz, icu4c, freetype …), die es auf anderen Macs nicht gibt. Ein eigenständiges Binary nehmen (z. B. aus den
@@ -506,7 +511,8 @@ kladdy/
 ├─ src-tauri/
 │  ├─ src/
 │  │  ├─ main.rs / lib.rs       ← Plugins, Menü, Commands registrieren
-│  │  ├─ latex.rs               ← compile_latex (Tectonic aufrufen, Log parsen)
+│  │  ├─ typst_beleg.rs         ← beleg_pdf, beleg_vorschau (Typst im Prozess, §7.7)
+│  │  ├─ pdf_cache.rs           ← PDF-Cache für Entwürfe/Muster, pdf_oeffnen
 │  │  ├─ belege.rs              ← Beleg kopieren, SHA-256, Pfad zurückgeben
 │  │  ├─ buchhaltung.rs         ← finalize_invoice, storno, festschreiben (Transaktionen)
 │  │  └─ backup.rs              ← VACUUM INTO + Belege zippen
@@ -525,10 +531,9 @@ kladdy/
 │  ├─ lib/
 │  │  ├─ db.ts · queries/*.ts
 │  │  ├─ money.ts · format.ts · dates.ts · numbering.ts
-│  │  ├─ latex/ escape.ts · daten-tex.ts · zahl-in-worten.ts
+│  │  ├─ typst/ druck.ts · befehle.ts · zahl-in-worten.ts
 │  │  ├─ formula/ lexer.ts · parser.ts · evaluate.ts · functions.ts · complete.ts
 │  │  └─ euer.ts · kleinunternehmer.ts · prognose.ts (Liquidität) · export.ts · afa.ts · fristen.ts
-│  ├─ templates/ rechnung-kleinunternehmer.tex · quittung.tex
 │  └─ seed/ demo-daten.ts
 └─ package.json
 ```
@@ -541,7 +546,7 @@ kladdy/
 -- Geld immer in Cent (INTEGER). Datum als 'YYYY-MM-DD'.
 CREATE TABLE einstellungen (schluessel TEXT PRIMARY KEY, wert TEXT NOT NULL);  -- JSON-Werte
 -- Firmendaten, ust_modus ('klein'|'regel'), beleg_art ('quittung'|'rechnung' = „Beleg bei Einnahmen“), Darstellung,
--- tectonic_pfad, backup_ordner, firmenlogo (Dateiname in <appDataDir>/assets/, z. B. logo-3f9a…png; leer = App-Symbol) …
+-- backup_ordner, firmenlogo (Dateiname in <appDataDir>/assets/, z. B. logo-3f9a…png; leer = App-Symbol) …
 
 CREATE TABLE steuer_parameter (jahr INTEGER, schluessel TEXT, wert TEXT, PRIMARY KEY (jahr, schluessel));
 
@@ -710,7 +715,7 @@ Regeln:
   dient nur Suche und Hinweis. **Stornobelege folgen derselben Regel** (Entscheidung vom 30.11.2026, `nummer_festlegen`
   in `rechnungen.rs`, gemeinsam mit dem Ausstellen; Kreis des Originals, Jahr von heute): eingetragene Nummer aus dem
   Storno-Dialog (`beleg_stornieren` mit `eigeneNummer`), sonst mit Automatik die nächste freie, sonst ohne Nummer ('');
-  Protokoll des Stornobelegs ebenso mit `nummer_manuell`/`nummer_doppelt`/`nummer_leer`. Jeder Wert ist in LaTeX (escape.ts),
+  Protokoll des Stornobelegs ebenso mit `nummer_manuell`/`nummer_doppelt`/`nummer_leer`. Jeder Wert ist im Typst-Satz (nur JSON-Daten, §7.7),
   Dateinamen (Ablage per sha256), `mailto:` (encodeURIComponent) und GiroCode (einzeilig, Längengrenze) sicher.
 - **Migration 0013** hebt nur das `UNIQUE` auf: Der Neubau der Tabelle wäre hier unsicher (in der Migrations-Transaktion
   bleibt `foreign_keys` an, `RENAME` zöge die Fremdschlüssel von Positionen, Buchungen, Belegen und Storni mit, `DROP`
@@ -819,7 +824,7 @@ Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration 
    wird gesperrt (tauri-plugin-sql nimmt die Migrationen vor dem Lauf aus seiner Liste, ein zweiter Versuch öffnete die
    halb umgestellte Datei sonst ohne Migrationen); ist alles migriert, darf es erneut versucht werden.
 7. **Dateien:** Kein Migrations- oder Update-Weg verschiebt oder löscht die Belegablage oder Logos (Migrationen sind
-   reines SQL; `remove_dir_all` gibt es im Produktionscode nur für den LaTeX-Arbeitsordner und die Demo-Daten, Test
+   reines SQL; `remove_dir_all` gibt es im Produktionscode nur für die Demo-Daten (der LaTeX-Arbeitsordner ist mit Tectonic entfallen), Test
    `nur_bekannte_stellen_loeschen_ordner`). Einstellungen › Daten › „Belegdateien prüfen“ (`belegdateien_pruefen`, nur
    lesend): jede Zeile in `belege` (Datei da? SHA-256 gleich?), das aktuelle Firmenlogo und die Logos in den
    Schnappschüssen ausgestellter Belege; Funde werden aufgelistet, nichts repariert. Eine Sicherung der Dateien selbst
@@ -1027,7 +1032,7 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
 - **Eine Maske für alles** (`#/beleg/…`): Art-Umschalter (Quittung · Rechnung · Angebot · Eigenbeleg), Vorlagen-Auswahl, links
   das Formular (Kunde mit Vorschlägen aus den Kunden, Datum, Leistungszeitraum, Zahlungsziel ⇒ Fälligkeit, Betreff, Einleitung,
   **Positionen** mit Ziehen zum Umsortieren, Schlusstext), rechts die **Live-Papiervorschau** (skaliert auf die Spaltenbreite).
-  „Drucken / PDF“ druckt **nur** das Blatt in Originalgröße (A4 hochkant bzw. A5 quer); in der Mac-App erzeugt Tectonic das
+  „Drucken / PDF“ druckt **nur** das Blatt in Originalgröße (A4 hochkant bzw. A5 quer); in der Mac-App erzeugt Typst das
   PDF, danach der macOS-Druckdialog mit „Als PDF sichern“. ⌘P in der Maske druckt den Beleg.
 - **Pflichtangaben-Check** vor dem Finalisieren (§2.3): Fehlendes wird rot markiert.
 - **Finalisieren** (= Ausstellen; Knopf in der Maske, bei Quittung „Finalisieren & buchen“): vergibt die Nummer, erzeugt das
@@ -1068,7 +1073,7 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
 - **GiroCode (EPC-QR) auf der Rechnung**, ein-/ausschaltbar: Inhalt nach EPC069-12 Version 002, UTF-8, `SCT`, BIC,
   Name, IBAN, `EUR<Betrag>`, Verwendungszweck = Rechnungsnummer, max. 331 Byte, Fehlerkorrektur **M**. Darunter
   „Mit der Banking-App scannen und bezahlen“ und die IBAN. Fehler (z. B. IBAN-Prüfsumme) stehen im Formular, nie auf dem Blatt.
-  Für das PDF erzeugt die App den Code als PNG (`girocode.png`) neben `main.tex`, mit demselben Encoder wie in der Vorschau
+  Für das PDF erzeugt die App den Code als PNG (`girocode` im Typst-Auftrag, §7.7), mit demselben Encoder wie in der Vorschau
   (Prototyp: `prototyp/js/qr.js`, gegen zwei unabhängige Decoder getestet).
 
 ### 6.7 Vorlagen (Baukasten) → siehe §7, Editor seit Phase 2b §7.9
@@ -1167,8 +1172,8 @@ Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quitt
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
 PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Nummernkreise**
 (Schalter für die automatische Vergabe, Muster mit Vorschau; Suche findet auch „Belegnummern“. Entscheidung vom 30.11.2026: kurzer Name wie in Lexware Office und sevDesk, „Belegnummern & Nummernkreise“ wurde in der Seitenleiste abgeschnitten) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
-Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. Kein Tectonic mehr: es gehört zu Kladdy, fehlt es, sagt die Meldung „Bitte Kladdy neu installieren“; PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
-laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen).
+Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. kein Tectonic mehr: der Satz mit Typst ist eingebaut, PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
+laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen: §3.2).
 
 **Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
 automatisch gespeichert“ (Entscheidung vom 30.11.2026).
@@ -1411,6 +1416,10 @@ Danach geht es wie unten weiter mit `daten.tex` + Tectonic. Beispiel für das Er
 regelmäßig vergleichen (Test: dieselbe Rechnung als HTML-Screenshot und als PDF-Rendering nebeneinander).
 
 ### 7.1 Prinzip: erzeugte Vorlage + erzeugte Datendatei
+> **Ersetzt durch Typst (Entscheidung vom 30.11.2026):** §7.1 bis §7.6 beschreiben den früheren LaTeX-Satz mit
+> Tectonic. Er ist seit Phase 3 des Umstiegs entfernt (§7.10); gesetzt wird mit Typst (§7.7). Die Abschnitte bleiben
+> als Verlauf und als Beschreibung der alten Vorlagen und Schnappschüsse der Version 1 (deren Inhalt `ausBausteinen`
+> für Typst übersetzt).
 
 Die App schreibt bei jedem Erzeugen in einen temporären Ordner:
 - `main.tex` = **aus den Bausteinen erzeugt** (§7.0)
@@ -1620,7 +1629,7 @@ Guten Tag,\par\smallskip
 \end{document}
 ```
 
-`\BetragInWorten` erzeugt die App (`lib/latex/zahl-in-worten.ts`, mit Tests: 0, 1, 16, 21, 100, 101, 1.000, 1.001, 153,50 €
+`\BetragInWorten` erzeugt die App (heute `src/lib/zahl-in-worten.ts`, im Typst-Auftrag `betrag_in_worten`; mit Tests: 0, 1, 16, 21, 100, 101, 1.000, 1.001, 153,50 €
 ⇒ „einhundertdreiundfünfzig Euro und fünfzig Cent“).
 
 ### 7.7 Typst-Umstieg, Phase 1 (Entscheidung vom 30.11.2026)
@@ -1629,8 +1638,7 @@ Guten Tag,\par\smallskip
 ausgeführt. Kein Sidecar, kein Netz, keine Paket-Downloads. Phase 2 ersetzt den Baukasten (§7.0) durch **feste Designs**
 mit wenigen Einstellungen (Design je Art, Logo an/aus, Akzentfarbe, Einleitung, Schlusstext, Fußzeile, GiroCode an/aus).
 **Stand Phase 2b (§7.9):** Ausstellen, „PDF nachholen“, Entwürfe, Blanko-Formulare und alle Vorschauen laufen über
-Typst. LaTeX/Tectonic (§7.1 bis §7.6) wird nur noch vom Tectonic-Test unter Einstellungen › Daten benutzt; der Code
-bleibt bis Phase 3 liegen und wird dann entfernt.
+Typst. LaTeX/Tectonic (§7.1 bis §7.6) ist seit Phase 3 entfernt (§7.10).
 
 **Engine** (`src-tauri/src/typst_beleg.rs`): `typst-as-lib` 0.18.0 ohne Features mit `typst`, `typst-layout`,
 `typst-pdf`, `typst-svg` 0.15.1, alle **exakt** festgelegt (ein Typst-Update kann den Satz verändern; GoBD: ein Nachdruck
@@ -1846,9 +1854,41 @@ Tests: `editor.test.ts` (umsortieren, Sperre, Texte, GiroCode, Freitexte, Design
 beim Speichern unberührt, Designwechsel setzt `basis`, Hinweis), `eigene.test.ts`, `druck.test.ts` (Blanko),
 `cargo test typst_beleg` (Blanko je Art und Design, Fußzeile A5, Seitenumbruch).
 
-**Offen für Phase 3:** LaTeX/Tectonic samt Einstellungen › Daten › Tectonic entfernen, Bausteinmodell und
-`baukasten.ts`/`Blatt.tsx` aufräumen (`bloecke_json` und `VorlagenWahl.bausteine` nur noch für Schnappschuss Version 1
-und Übersetzung).
+**Phase 3:** erledigt, siehe §7.10.
+
+### 7.10 Typst-Umstieg, Phase 3: LaTeX und Tectonic entfernt (Entscheidung vom 30.11.2026)
+
+**Entscheidung:** Typst ist der einzige Satz. LaTeX, Tectonic und das alte Editor-Modell sind aus App, Build und CI
+entfernt. Keine Migration, keine Schemaänderung: Spalten und gespeicherte Daten bleiben, wie sie sind.
+
+**Entfernt:**
+- Build: Tectonic-Sidecar (`bundle.externalBin`, `src-tauri/binaries/`, `scripts/tectonic-holen.sh`,
+  `npm run tectonic`, `beforeDevCommand`/`beforeBuildCommand` ohne Tectonic-Schritt, `.gitignore`-Einträge),
+  Tectonic-Schritte in CI und Release. Das Bundle wird dadurch rund 52 MB kleiner.
+- Rust: `tectonic.rs`, `latex.rs` (`compile_latex` und die `tectonic_*`-Commands). Was davon gebraucht wird, steht in
+  `pdf_cache.rs`: PDF-Cache `<App-Cache>/pdf/` mit geprüften Namen, atomarem Ablegen und `pdf_oeffnen`.
+  `demo.rs` setzt keinen `tectonic_pfad` mehr.
+- Frontend: `src/lib/latex/` (Escaping, `daten.tex`, `main.tex`, Hervorhebung, Kompilieren), das HTML-Blatt
+  `Blatt.tsx`, `baukasten.ts`, `firmenblock.ts`, Logo- und Feldhilfen nur für LaTeX/Blatt, die schwebende
+  Formatleiste des Blatts (`FormatEditor` hat nur noch die feste Leiste), das GiroCode-SVG fürs Blatt,
+  `VorlagenWahl.bausteine` und der `bausteine`-Weg von `AusstellenEingabe` (Rust lehnt ihn ab, `vorlage` ist Pflicht).
+  `zahl-in-worten.ts` liegt jetzt unter `src/lib/`.
+
+**Bleibt (mit Grund):**
+- Bausteinmodell zum Lesen: `bausteine.ts` (Katalog, `bausteineAusJson`, `aufloesen`, `nurErlaubte`), `standard.ts`,
+  `meta.ts` (Beschriftungen), `ausBausteinen` und `druckBausteine` in `abschnitte.ts`. Alte eigene Vorlagen stehen in
+  `bloecke_json`, ausgestellte Belege vor Phase 2a in Schnappschüssen der Version 1; beides wird beim Lesen für Typst
+  übersetzt und muss genauso nachdruckbar bleiben (GoBD). Der Pflichtangaben-Check arbeitet weiter auf
+  `druckBausteine`. `EigeneVorlage.bausteine` bleibt für die Übersetzung.
+- Datenbank: Spalten `bloecke_json` (NOT NULL, `vorlageAnlegen` schreibt sie einmalig) und alte Einstellung
+  `tectonic_pfad` in bestehenden Datenbanken (wird nie mehr gelesen; ausgelieferte Migrationen und Fixtures bleiben).
+- `qr.ts` (`qrSvg`/`qrPfad`) als getestete Bibliothek.
+
+**Lizenzen:** Tectonic ist nicht mehr in der Liste; neu sind TeX Gyre Heros, Typst und typst-as-lib (§3.2).
+
+Tests: `rechnungen::tests::schnappschuss_vorlage_nur_version_2` (alter Aufruf mit `bausteine` wird abgelehnt),
+`storno_behaelt_schnappschuss_version_1`, `belegpdf-typst.test.ts` („Version 1“ setzt über Typst),
+`pdf_cache::tests`, `lizenzen.test.ts`, Fixture-Leiter `fixtures_ueberleben_alle_migrationen`.
 
 ---
 
@@ -2304,6 +2344,9 @@ Petrol-Verlauf `#0b6a77` → `#435e8b` (Standard-Schema, fest – folgt nicht de
 Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nennt die Abnahme-Punkte → du startest die App (`npm run tauri dev`) und prüfst → Commit.
 
 ### Stand (04.11.2026)
+> Einträge zu LaTeX, Tectonic, `Blatt.tsx` und `baukasten.ts` beschreiben den Stand vor dem Umstieg auf Typst; ersetzt
+> durch Typst (Entscheidung vom 30.11.2026, §7.7 bis §7.10).
+
 - **Veröffentlicht:** v1.0.0 (13.10.2026) mit Phase 0, Einstellungs-Seite, Updater, CI und Release-Action
   (Ablauf: `RELEASE.md`; nur von Hand, Release-Commits liegen nur auf den Tags, `main` behält 0.1.0).
 - **Phase 1 in Teilen (je ein PR):**
@@ -2637,7 +2680,7 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
   Ziehen in der Bausteinliste geht weiter; „PDF“ zeigt fett/kursiv/unterstrichen wie die Vorschau (auch Quittung
   „Formular“); ein Kunde „<b>Test</b>“ erscheint wörtlich; ⌘K und ⌘N funktionieren weiter, auch während ein Text bearbeitet
   wird; Einfügen von formatiertem Text aus einer anderen App kommt als reiner Text an.
-- **Tectonic mitgeliefert** (§3.1, §3.2) – **erledigt (Branch `tectonic-mitgeliefert`)**: Sidecar über
+- **Tectonic mitgeliefert** (§3.1, §3.2) – **erledigt (Branch `tectonic-mitgeliefert`), später ersetzt durch Typst (Entscheidung vom 30.11.2026, §7.10)**: Sidecar über
   `bundle.externalBin` (`binaries/tectonic`), geholt von `scripts/tectonic-holen.sh` (Tectonic 0.17.0, feste SHA-256,
   idempotent). `tectonic.rs`: `mitgeliefert()` = `tectonic` neben `current_exe()` (`sidecar_neben`, getestet), eine
   gemeinsame Meldung `NICHT_GEFUNDEN` für Einstellungen und `compile_latex` ohne Terminal-Anleitung (neu installieren
@@ -2749,6 +2792,7 @@ KU-Status springt bei Demo-Daten korrekt um · Liquidität: Regler wirken sofort
 und Planposten überein · keine Statistik außerhalb der Auswertung.
 
 ### Phase 3 – Belege, Baukasten-Vorlagen, PDF, GiroCode
+(Verlauf: LaTeX/Tectonic im Prompt ist ersetzt durch Typst, Entscheidung vom 30.11.2026, §7.7 bis §7.10.)
 > Setze Phase 3 um: Rust-Command `compile_latex` (§7.2, Tectonic-Suche aus §3.1); `daten.tex`-Erzeugung + LaTeX-Escaping +
 > Zahl-in-Worten mit Tests; Bausteine nach §7.0 mit je HTML-Darstellung (Vorschau) und LaTeX-Schnipsel (PDF), Standardvorlagen
 > für Rechnung/Quittung/Angebot/Eigenbeleg (Aussehen wie §7.5/§7.6 und Prototyp) – erzeugte Vorlagen **kompilieren und reparieren**;
@@ -2777,7 +2821,7 @@ vorausgefüllt.
 Zeitraumwechsel aktualisiert alle Kennzahlen.
 
 ### Phase 5 – Steuer & Export, Backup, GoBD
-> Setze Phase 5 um: Reiter „Steuer & Export“ nach §6.9.4 (EÜR-Tabelle mit Monatsspalten, PDF über eine LaTeX-Vorlage „EÜR-Bericht“,
+> Setze Phase 5 um: Reiter „Steuer & Export“ nach §6.9.4 (EÜR-Tabelle mit Monatsspalten, PDF über eine Typst-Vorlage „EÜR-Bericht“,
 > CSV; ELSTER-Ausfüllhilfe mit Kopier-Knöpfen nach §2.9; Wareneingangsbuch; Kleinunternehmer-, Gewerbesteuer- und IHK-Check mit
 > nächster Frist aus §2.7; ZIP-Export; Anlagen & AfA mit automatischen AfA-Buchungen; Jahresabschluss-Assistent);
 > Festschreiben mit SQLite-Triggern; Storno-Buchungen; Backup nach §6.10 (VACUUM INTO + Belege als ZIP, täglich automatisch,
@@ -2791,7 +2835,7 @@ am ⚙, auf einem USB-Stick ⇒ keine Warnung · Kunde mit Buchung von 2014 läs
 
 ### Phase 6 – Download & Updates
 > Setze Phase 6 nach §3.2 um: Bundle-Identifier festlegen, Ad-hoc-Signatur (`signingIdentity: "-"`), `.dmg` bauen;
-> Tectonic als Sidecar bündeln; `tauri-plugin-updater` + `tauri-plugin-process` mit Update-Schlüssel, `createUpdaterArtifacts`,
+> (Tectonic als Sidecar: entfallen, Typst ist eingebaut, §7.10); `tauri-plugin-updater` + `tauri-plugin-process` mit Update-Schlüssel, `createUpdaterArtifacts`,
 > Endpoint auf `latest.json`; Update-Prüfung beim Start (max. 1×/Tag) und im Menü „Nach Updates suchen …“, Toast mit
 > „Was ist neu“, Backup vor dem Update, Fortschritt, Neustart; GitHub-Action `tauri-action`, die bei einem Versions-Tag
 > `.dmg`, Update-Paket und `latest.json` als Release veröffentlicht; `minimumSystemVersion` 14.0; Installationsbefehl im `README.md` (`scripts/installieren.sh`, §3.2, erledigt);
@@ -2843,7 +2887,7 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
   nur Zahlungsweg (bar/bank/paypal). Logo = Startseite; Einstellungen nur über ⚙.
 - Diagramme: eigene SVG-Komponenten nach §9.6. Plus/Minus nie nur über Farbe.
 - Formeln: eigener Parser, niemals eval/new Function.
-- LaTeX: Nutzerwerte immer über lib/latex/escape.ts. Tectonic nur mit --untrusted aufrufen.
+- Typst: Nutzerwerte nur als JSON-Eingabedaten, nie in Typst-Quelltext einsetzen. Schriften eingebettet, keine Systemschriften.
 - Kunden immer per ID verknüpfen, nie per Name. Kundenfelder: Vorschläge „Name · K-0012“, bei gleichem Namen nachfragen.
 - GoBD: Festgeschriebene/finalisierte Daten nie ändern oder löschen → Storno. Jede Änderung ins Protokoll.
   Belegnummern trägt standardmäßig der Nutzer ein; doppelte Nummern und unübliche Zeichen sind nur Hinweise
@@ -2859,7 +2903,7 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
 - Jede Migration: Fixture-Leiter-Test muss grün sein; ausgelieferte Migrationen nie ändern; gefährliche Statements nur mit
   Marker und eigenem Test (§5 „Datensicherheit bei Migrationen und Updates“).
 - Updates: Update-Schlüssel nie ins Repository; Version in tauri.conf.json und package.json gleich halten.
-- Datenschutz: kein Tracking, keine Telemetrie, keine externen Schriften. Netz nur für Update-Prüfung und Tectonic-Pakete.
+- Datenschutz: kein Tracking, keine Telemetrie, keine externen Schriften. Netz nur für Update-Prüfung.
   Kunden mit Buchungen/Belegen erst nach Fristablauf anonymisieren (§2.10), nie vorher löschen.
 - Tests: Vitest für lib/*, cargo test für Rust. Vor jedem Commit: npm run typecheck && npm test.
 - Nach jeder Phase: App mit `npm run tauri dev` starten und Prüfpunkte nennen.
@@ -2910,7 +2954,7 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
 - Tauri 2 Konfiguration (`trafficLightPosition`, `createUpdaterArtifacts`, `externalBin`): https://v2.tauri.app/reference/config/
 - Tauri 2 Updater (Schlüssel, `latest.json`, Berechtigungen): https://v2.tauri.app/plugin/updater/
 - Tauri-CLI 2.6.0 (Warnung bei Identifier mit Endung `.app`): https://v2.tauri.app/release/tauri-cli/v2.6.0/
-- Homebrew-Formel Tectonic (Abhängigkeiten): https://formulae.brew.sh/formula/tectonic
+- Homebrew-Formel Tectonic (Abhängigkeiten; Verlauf, ersetzt durch Typst 30.11.2026): https://formulae.brew.sh/formula/tectonic
 - Kleinunternehmerregelung 2026, Grenzen 25.000/100.000 €: https://kostenlose-erechnung.de/ratgeber/kleinunternehmerregelung-2026/
 - Kleinunternehmer 2026 Pflichten: https://pandotax.de/gruender/kleinunternehmerregelung-2026-umsatzgrenze-pflichten/
 - Kleinunternehmer Steuer, Kleingewerbe vs. Kleinunternehmer: https://selbststaendigkeit.de/buchhaltung-fuer-gruender/kleinunternehmer-steuer/

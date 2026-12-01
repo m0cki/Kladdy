@@ -30,14 +30,14 @@
  * Ohne Datenbank (Browser, npm run dev) gibt es nur die Designs, aktiv ist 'klassisch'. Tests: vorlagen.test.ts */
 import { abfrage, ausfuehren, datenbankVerfuegbar, nacheinander, zeitstempel } from '../db';
 import { druckBausteine, vorlageAusJson, vorlageNormalisieren, vorlagePruefen, type BelegVorlage } from '../vorlagen/abschnitte';
-import { bausteineAusJson } from '../vorlagen/bausteine';
-import { eigenerName, nurErlaubte } from '../vorlagen/baukasten';
+import { bausteineAusJson, nurErlaubte } from '../vorlagen/bausteine';
 import { BELEGARTEN, istBelegart, type Belegart } from '../vorlagen/dokument';
 import { UMSTIEG_EINSTELLUNG, uebernommeneVorlagen, umstiegHinweisNoetig } from '../vorlagen/editor';
 import {
   aktiverSchluessel,
   eigeneId,
   eigenSchluessel,
+  eigenerName,
   freierName,
   istWaehlbar,
   nameBereinigen,

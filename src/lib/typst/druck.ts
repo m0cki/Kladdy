@@ -11,7 +11,7 @@
 import { ibanFormat } from '../firma';
 import { girocodePng, QR_STANDARD_MM } from '../girocode/girocode';
 import { formatBetrag } from '../money';
-import { betragInWorten } from '../latex/zahl-in-worten';
+import { betragInWorten } from '../zahl-in-worten';
 import {
   HINWEIS_19,
   belegSumme,
@@ -162,7 +162,7 @@ export interface BelegDruck {
 /** Was nicht in der Vorlage steht: Akzentfarbe der App (gilt, wenn die Vorlage keine eigene hat), Logo-Bytes
  *  (firmenlogo_lesen), Größe des GiroCodes. */
 export interface DruckOptionen {
-  /** '#rrggbb' (wird wie in Vorschau und LaTeX abgedunkelt) */
+  /** '#rrggbb' (wird für den Druck abgedunkelt, belegAkzent) */
   akzent: string;
   logo?: Uint8Array | null;
   girocodeMm?: number;

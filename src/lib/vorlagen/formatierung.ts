@@ -4,7 +4,7 @@
  * `<b>…</b>` (fett), `<i>…</i>` (kursiv), `<u>…</u>` (unterstrichen), verschachtelbar. Sonst nichts.
  * - Alte Texte ohne Tags bleiben, wie sie sind. Unbekannte oder unausgeglichene Tags sind einfach Text (nie ein Fehler).
  * - Das Markup gilt nur im Vorlagentext, nie in Werten: Es wird VOR dem Ersetzen der Platzhalter gelesen. Ein Kunde
- *   „<b>Müller</b> & Co“ bleibt Text (HTML: React maskiert, LaTeX: escape.ts).
+ *   „<b>Müller</b> & Co“ bleibt Text (HTML: React maskiert, Typst: Werte kommen als JSON-Daten, nie als Quelltext).
  * - `serialisieren` schreibt immer dieselbe Form (`normalisieren`): leere Tags fallen weg, gleiche Nachbarn verschmelzen,
  *   Reihenfolge b › i › u, Zeilenumbrüche stehen außerhalb der Tags (jede Zeile ist für sich vollständig). So bleiben
  *   gespeicherte Texte stabil und Protokoll-Einträge klein.

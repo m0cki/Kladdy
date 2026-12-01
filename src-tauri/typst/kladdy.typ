@@ -4,8 +4,8 @@
 // Sie werden ausschließlich als Text gesetzt (Funktion `txt`), nie als Markup gelesen, nie ausgewertet. Diese
 // Dateien enthalten keine Daten eines Belegs und werden nie aus Nutzerwerten zusammengesetzt.
 //
-// Maße und Farben wie das Papierblatt der Vorschau (src/styles/blatt.css) und der bisherige LaTeX-Satz
-// (src/lib/latex/vorlage.ts).
+// Maße und Farben wie das frühere HTML-Blatt der Vorschau und der frühere LaTeX-Satz (beide ersetzt durch Typst,
+// Entscheidung vom 30.11.2026).
 
 #let ink = rgb("#16181d")
 #let grau = rgb("#6b7280")
@@ -20,7 +20,7 @@
 
 // Zeilenhöhe wie LaTeX mit \strut bzw. CSS `line-height`: jede Zeile ist genau lh × Schriftgröße hoch (70 % über,
 // 30 % unter der Grundlinie), ohne Durchschuss dazwischen. So haben Absätze, Raster und Tabellenzellen dieselben
-// Abstände wie das Blatt der Vorschau und der bisherige LaTeX-Satz.
+// Abstände wie das frühere Blatt der Vorschau und der frühere LaTeX-Satz.
 #let zeile-oben(lh) = 0.7 * lh * 1em
 #let zeile-unten(lh) = -0.3 * lh * 1em
 

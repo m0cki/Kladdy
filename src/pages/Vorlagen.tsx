@@ -1472,7 +1472,6 @@ function TextFeld({
         wert={wert}
         onChange={setze}
         mehrzeilig={mehrzeilig}
-        leiste="fest"
         als="div"
         label={label}
         labelledBy={`${id}-label`}

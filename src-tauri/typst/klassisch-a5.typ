@@ -1,6 +1,6 @@
 // Design „Klassisch“ für Quittung und Eigenbeleg: A5 quer, Titel in Akzentfarbe mit Linie, Angaben als Kacheln,
 // zwei Unterschriftslinien am Seitenende. Aussehen wie das bisherige klassische Design (src/lib/vorlagen/standard.ts,
-// src/lib/latex/vorlage.ts: quittung_felder, eigenbeleg_felder, unterschrift). Unter dem Titel folgen die
+// früherer LaTeX-Satz: quittung_felder, eigenbeleg_felder, unterschrift). Unter dem Titel folgen die
 // Abschnitte der Vorlage (ANLEITUNG §7.8); Steuerhinweis direkt nach den Quittungsangaben, „Ausgestellt von“
 // (§ 33 UStDV) nach dem letzten Abschnitt, eine Unterschrift am Ende steht am Seitenende.
 

@@ -14,7 +14,7 @@
   nur Zahlungsweg (bar/bank/paypal). Logo = Startseite; Einstellungen nur über ⚙.
 - Diagramme: eigene SVG-Komponenten nach §9.6. Plus/Minus nie nur über Farbe.
 - Formeln: eigener Parser, niemals eval/new Function.
-- LaTeX: Nutzerwerte immer über lib/latex/escape.ts. Tectonic nur mit --untrusted aufrufen.
+- Typst: Nutzerwerte nur als JSON-Eingabedaten, nie in Typst-Quelltext einsetzen. Schriften eingebettet, keine Systemschriften.
 - Kunden immer per ID verknüpfen, nie per Name. Kundenfelder: Vorschläge „Name · K-0012“, bei gleichem Namen nachfragen.
 - GoBD: Festgeschriebene/finalisierte Daten nie ändern oder löschen → Storno. Jede Änderung ins Protokoll.
   Belegnummern trägt standardmäßig der Nutzer ein; doppelte Nummern und unübliche Zeichen sind nur Hinweise
@@ -30,7 +30,7 @@
 - Jede Migration: Fixture-Leiter-Test muss grün sein; ausgelieferte Migrationen nie ändern; gefährliche Statements nur mit
   Marker und eigenem Test (ANLEITUNG §5 „Datensicherheit bei Migrationen und Updates“).
 - Updates: Update-Schlüssel nie ins Repository; Version in tauri.conf.json und package.json gleich halten.
-- Datenschutz: kein Tracking, keine Telemetrie, keine externen Schriften. Netz nur für Update-Prüfung und Tectonic-Pakete.
+- Datenschutz: kein Tracking, keine Telemetrie, keine externen Schriften. Netz nur für Update-Prüfung.
   Kunden mit Buchungen/Belegen erst nach Fristablauf anonymisieren (§2.10), nie vorher löschen.
 - Tests: Vitest für lib/*, cargo test für Rust. Vor jedem Commit: npm run typecheck && npm test.
 - Nach jeder Phase: Prüfpunkte nennen. Die App startet der Nutzer selbst (`npm run tauri dev`), Claude startet keine Dev-Server.

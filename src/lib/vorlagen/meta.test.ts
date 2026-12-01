@@ -1,18 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { aufloesen, logoHoeheMm, logoPosition, type Baustein } from './bausteine';
-import { zusammenfassung } from './baukasten';
-import { BEISPIEL_FIRMA, blankobeleg, testbeleg } from './beispiel';
+import { aufloesen, type Baustein } from './bausteine';
+import { BEISPIEL_FIRMA, testbeleg } from './beispiel';
 import { datumFormat, datumLang, leistungText, type BelegDokument } from './dokument';
-import { META_REIHENFOLGE, metaAngaben, metaReihenfolge, metaVerschieben, metaZeilen } from './meta';
+import { META_REIHENFOLGE, metaStandardLabel } from './meta';
 import { pflichtCheck } from './pflicht';
 import { standardVorlage } from './standard';
 
 const rechnung = (): BelegDokument => ({ ...testbeleg('rechnung', BEISPIEL_FIRMA, 'klein', '2026-10-18'), nummer: 'RE-2026-007' });
 const meta = (b: Partial<Baustein> = {}) => aufloesen({ typ: 'anschrift_meta', ...b });
-const metaAusVorlage = (art: 'rechnung' | 'angebot') => standardVorlage(art).find((b) => b.typ === 'anschrift_meta')!;
-/** Zeilen als [Beschriftung, Wert] zum Vergleichen */
-const zeilen = (b: ReturnType<typeof meta>, doc: BelegDokument) =>
-  metaZeilen(b, doc).map((z) => [z.label, z.wert.art === 'text' || z.wert.art === 'nummer' ? z.wert.text : z.wert.art]);
 
 describe('Datumsformat', () => {
   it('lang: Tag ohne Null, Monat ausgeschrieben', () => {
@@ -34,87 +29,12 @@ describe('Datumsformat', () => {
   });
 });
 
-describe('Belegdaten: Reihenfolge', () => {
-  it('Standard, eigene Folge, doppelte und unbekannte Schlüssel, fehlende hinten', () => {
-    expect(metaReihenfolge('')).toEqual(['nr', 'datum', 'leistung', 'kundennr', 'steuernr', 'faellig']);
-    expect(metaReihenfolge(META_REIHENFOLGE).join(',')).toBe(META_REIHENFOLGE);
-    expect(metaReihenfolge('datum, nr,datum,quatsch')).toEqual(['datum', 'nr', 'leistung', 'kundennr', 'steuernr', 'faellig']);
-  });
-
-  it('↑/↓ tauscht mit dem Nachbarn, am Rand unverändert', () => {
-    expect(metaVerschieben('', 'datum', -1)).toBe('datum,nr,leistung,kundennr,steuernr,faellig');
-    expect(metaVerschieben('', 'nr', -1)).toBe(META_REIHENFOLGE);
-    expect(metaVerschieben('', 'faellig', 1)).toBe(META_REIHENFOLGE);
-    expect(metaVerschieben('datum,nr', 'nr', 1)).toBe('datum,leistung,nr,kundennr,steuernr,faellig');
-  });
-});
-
-describe('Belegdaten: Vorschau-Daten (metaZeilen)', () => {
-  it('ältere Vorlage ohne neue Felder: wie bisher (Beschriftung je Art, Reihenfolge, kurzes Datum)', () => {
-    const b = aufloesen(metaAusVorlage('rechnung'));
-    expect(zeilen(b, rechnung())).toEqual([
-      ['Rechnungs-Nr.', 'RE-2026-007'],
-      ['Datum', '18.10.2026'],
-      ['Leistungszeitraum', '12.10.–18.10.2026'],
-      ['Kunden-Nr.', 'K-0042'],
-      ['Steuernummer', BEISPIEL_FIRMA.steuernummer],
-    ]);
-    expect(metaZeilen(b, rechnung()).every((z) => !z.eigen)).toBe(true);
-    // Entwurf ohne Nummer
-    expect(metaZeilen(b, { ...rechnung(), nummer: null })[0].wert).toEqual({ art: 'entwurf' });
-    // ohne Nummer ausgestellt: die Zeile fällt weg (kein „Entwurf“)
-    expect(zeilen(b, { ...rechnung(), nummer: '' })[0]).toEqual(['Datum', '18.10.2026']);
-  });
-
-  it('eigene Reihenfolge, Beschriftungen und langes Datum', () => {
-    const b = meta({
-      reihenfolge: 'faellig,datum,nr',
-      faellig: true,
-      kundennr: false,
-      nr_label: 'Rechnungsnummer',
-      leistung_label: 'Leistung erbracht',
-      datumsformat: 'lang',
-    });
-    expect(zeilen(b, rechnung())).toEqual([
-      ['Fällig am', '1. November 2026'],
-      ['Datum', '18. Oktober 2026'],
-      ['Rechnungsnummer', 'RE-2026-007'],
-      ['Leistung erbracht', '12.–18. Oktober 2026'],
-    ]);
-    expect(metaZeilen(b, rechnung()).map((z) => z.eigen)).toEqual([false, false, true, true]);
-  });
-
-  it('Beschriftung nur aus Leerzeichen oder leeren Tags = Standard', () => {
-    expect(zeilen(meta({ nr_label: '  ', datum_label: '<b></b>' }), rechnung()).slice(0, 2)).toEqual([
-      ['Rechnungs-Nr.', 'RE-2026-007'],
-      ['Datum', '18.10.2026'],
-    ]);
-  });
-
-  it('Angebot: nie Leistungsdatum, „Gültig bis“; leere Werte fallen weg', () => {
-    const doc: BelegDokument = { ...rechnung(), art: 'angebot', kunde: null };
-    const b = meta({ faellig: true });
-    expect(metaAngaben(b, 'angebot').map((a) => a.key)).toEqual(['nr', 'datum', 'kundennr', 'faellig']);
-    expect(zeilen(b, doc).map(([l]) => l)).toEqual(['Angebots-Nr.', 'Datum', 'Gültig bis']);
-  });
-
-  it('Blanko: Schreiblinien, Steuernummer aus den Firmendaten, eigene Beschriftung bleibt', () => {
-    const doc = blankobeleg('rechnung', BEISPIEL_FIRMA, 'klein');
-    const b = meta({ steuernr: true, reihenfolge: 'steuernr', nr_label: 'Nr.' });
-    expect(zeilen(b, doc)).toEqual([
-      ['Steuernummer', BEISPIEL_FIRMA.steuernummer],
-      ['Nr.', 'luecke'],
-      ['Datum', 'luecke'],
-      ['Leistungsdatum', 'luecke'],
-      ['Kunden-Nr.', 'luecke'],
-    ]);
-  });
-
-  it('Kurzinfo in der Bausteinliste: Angaben in Reihenfolge mit eigenen Beschriftungen', () => {
-    expect(zusammenfassung({ typ: 'anschrift_meta' })).toBe('Empfänger · Nr. · Datum · Leistungsdatum · Kunden-Nr.');
-    expect(zusammenfassung({ typ: 'anschrift_meta', reihenfolge: 'datum', nr_label: '<b>Rechnung</b>', datumsformat: 'lang' })).toBe(
-      'Empfänger · Datum · Rechnung · Leistungsdatum · Kunden-Nr. · Datum ausgeschrieben',
-    );
+describe('Belegdaten (alte Bausteine)', () => {
+  it('Standard-Beschriftung je Art', () => {
+    expect(metaStandardLabel('nr', 'rechnung')).toBe('Rechnungs-Nr.');
+    expect(metaStandardLabel('nr', 'angebot')).toBe('Angebots-Nr.');
+    expect(metaStandardLabel('faellig', 'rechnung')).toBe('Fällig am');
+    expect(metaStandardLabel('faellig', 'angebot')).toBe('Gültig bis');
   });
 
   it('Reihenfolge zählt nicht als Text (Pflichtangaben-Check, Platzhalter)', () => {
@@ -140,20 +60,7 @@ describe('Belegdaten: Pflichtangaben-Check', () => {
   });
 });
 
-describe('Kopf mit Logo: Lage und Höhe', () => {
-  it('Standard = bisher (rechts, A4 16 mm, A5 10 mm), Grenzen 8 bis 40 mm', () => {
-    const k = aufloesen({ typ: 'kopf' });
-    expect(logoPosition(k.text('logopos'))).toBe('rechts');
-    expect(logoHoeheMm(k.text('logogroesse'), true)).toBe(16);
-    expect(logoHoeheMm(k.text('logogroesse'), false)).toBe(10);
-    expect(logoHoeheMm('25', false)).toBe(25);
-    expect(logoHoeheMm('2', true)).toBe(8);
-    expect(logoHoeheMm('99', true)).toBe(40);
-    expect(logoHoeheMm('', true)).toBe(16);
-    expect(logoPosition('mitte')).toBe('mitte');
-    expect(logoPosition('oben')).toBe('rechts');
-  });
-
+describe('Kopf mit Logo: alte Daten', () => {
   it('falscher Typ in alten Daten ⇒ Standard', () => {
     const k = aufloesen({ typ: 'kopf', logopos: true, logogroesse: false });
     expect(k.text('logopos')).toBe('rechts');

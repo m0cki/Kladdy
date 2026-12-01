@@ -1,7 +1,7 @@
 // Design „Klassisch“ für Rechnung und Angebot: A4 hochkant, Anschrift für den Fensterumschlag (DIN 5008 Form B:
 // Anschriftfeld ab 45 mm von oben, 85 mm breit), Belegdaten rechts, Positionen mit wiederholtem Tabellenkopf,
 // Summe, Steuerhinweis, Zahlung mit GiroCode, Fußzeile mit Firmen-, Kontakt- und Bankdaten auf jeder Seite.
-// Aussehen wie das bisherige klassische Design (src/lib/vorlagen/standard.ts, src/lib/latex/vorlage.ts).
+// Aussehen wie das bisherige klassische Design (src/lib/vorlagen/standard.ts, früherer LaTeX-Satz).
 // Der Rahmen (Kopf, Anschrift, Belegdaten, Titel, Fußzeile) ist fest; darunter folgen die Abschnitte der Vorlage in
 // ihrer Reihenfolge (ANLEITUNG §7.8), der Steuerhinweis immer direkt nach dem Gesamtbetrag.
 
@@ -116,7 +116,7 @@
     let bank = {
       gr(9, text(weight: "bold", "Bankverbindung"))
       v(1.2mm)
-      // Zeilen wie \arraystretch 1,12 im LaTeX-Satz
+      // Zeilen wie \arraystretch 1,12 im früheren LaTeX-Satz
       gr(8.5, lh: 1.59, grid(
         columns: (auto, 1fr),
         column-gutter: 5mm,

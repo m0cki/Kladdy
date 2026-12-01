@@ -1,6 +1,7 @@
 /* Beispieldaten für Vorschau und „Testbeleg erzeugen“ (Einstellungen › Daten) sowie die Vorlagen-Seite.
  * Der Testbeleg ist absichtlich unbequem: Kunde „Müller & Söhne 100%“ (§7.1, Abnahme Phase 3) und Positionen mit allen
- * LaTeX-Sonderzeichen, damit ein Fehler im Escaping sofort beim Kompilieren auffällt. Er bleibt ein Entwurf ohne Nummer –
+ * Sonderzeichen aus Typst- und LaTeX-Markup (# $ \ { } ~ ^ "), damit sofort auffällt, wenn ein Wert als Markup statt als
+ * Text gesetzt wird. Er bleibt ein Entwurf ohne Nummer –
  * Testbelege verbrauchen nie eine echte Nummer (GoBD). Der Beispielbeleg der Vorlagen-Seite ist freundlich (wie
  * mitBeispiel() im Prototyp), gibt es für alle vier Arten und ist ebenfalls ein Entwurf ohne Nummer.
  * Das Blanko-Formular (`blankobeleg`, alle vier Arten) hat nur Firmendaten und die Standardtexte der Art, alle Werte

@@ -1,7 +1,7 @@
 // Design „Formular“ für die Quittung: wie ein Quittungsblock aus dem Schreibwarenladen. A5 quer, gestrichelter
 // Rahmen um das Blatt, Firmenkopf in Großbuchstaben, „QUITTUNG“, „Bezeichnung: Wert“-Zeilen, Zahlungsart zum
 // Ankreuzen, Gesamtbetrag, kleiner Steuerhinweis, eine Unterschriftslinie. Aussehen wie das bisherige Design
-// „Formular“ (src/lib/vorlagen/standard.ts, src/lib/latex/vorlage.ts: rahmen, firmenblock, quittung_felder).
+// „Formular“ (src/lib/vorlagen/standard.ts, früherer LaTeX-Satz: rahmen, firmenblock, quittung_felder).
 // Unter „QUITTUNG“ folgen die Abschnitte der Vorlage (ANLEITUNG §7.8), der kleine Steuerhinweis direkt nach den
 // Quittungsangaben.
 

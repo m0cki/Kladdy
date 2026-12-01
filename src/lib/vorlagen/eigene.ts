@@ -7,10 +7,24 @@
  * sonst NULL) und `entwurf_json.vorlage_design` (Design bzw. Basis der eigenen Vorlage).
  * Reine Funktionen: Liste bauen, aktive Vorlage auflösen, Auswahl finden, Namen prüfen. Tests: eigene.test.ts */
 import { ausBausteinen, standardVorlageNeu, type BelegVorlage } from './abschnitte';
-import { STANDARD_NAME } from './baukasten';
 import type { Baustein } from './bausteine';
 import type { Belegart } from './dokument';
-import { STANDARD_DESIGN, designSchluessel, designsFuer, istDesign, standardVorlage } from './standard';
+import { STANDARD_DESIGN, designFuer, designSchluessel, designsFuer, istDesign } from './standard';
+
+/** Name der eigenen Kopie je Art (Tabelle `vorlagen`, lib/queries/vorlagen.ts). */
+export const EIGENER_NAME: Readonly<Record<Belegart, string>> = {
+  rechnung: 'Meine Rechnung',
+  quittung: 'Meine Quittung',
+  angebot: 'Mein Angebot',
+  eigenbeleg: 'Mein Eigenbeleg',
+};
+
+// wie das erste mitgelieferte Design jeder Art – einheitlich „Klassisch“ (Quittung hat dazu „Formular“)
+export const STANDARD_NAME = 'Klassisch';
+
+/** Name der eigenen Kopie eines Designs: „Meine Quittung“ (klassisch), „Meine Quittung (Formular)“ (andere). */
+export const eigenerName = (art: Belegart, design: string = STANDARD_DESIGN): string =>
+  design === STANDARD_DESIGN ? EIGENER_NAME[art] : `${EIGENER_NAME[art]} (${designFuer(art, design).name})`;
 
 /** Eigene Vorlage einer Belegart (Zeile der Tabelle `vorlagen`). */
 export interface EigeneVorlage {
@@ -35,8 +49,6 @@ export interface VorlagenWahl {
   /** Schlüssel des Designs bzw. das Design, mit dem die eigene Vorlage druckt (entwurf_json.vorlage_design) */
   design: string;
   name: string;
-  /** Bausteine aus `bloecke_json` (alter Baukasten; seit Phase 2b nur noch gelesen, entfällt mit Phase 3) */
-  bausteine: Baustein[];
   /** Vorlage für den Typst-Satz: Design aus dem Code bzw. `abschnitte_json`, sonst aus den Bausteinen übersetzt */
   vorlage: BelegVorlage;
   /** die Vorlage, die neue Belege der Art nehmen (Einstellung 'vorlagen_design'); genau eine je Art */
@@ -86,7 +98,6 @@ export function wahlListe(art: Belegart, eigene: readonly EigeneVorlage[], aktiv
     id: null,
     design: d.schluessel,
     name: designName(art, d.schluessel),
-    bausteine: standardVorlage(art, d.schluessel),
     vorlage: standardVorlageNeu(art, d.schluessel),
     aktiv: d.schluessel === aktiv,
   }));
@@ -102,7 +113,6 @@ export function wahlListe(art: Belegart, eigene: readonly EigeneVorlage[], aktiv
       // das Design, mit dem sie druckt (gespeichertes Modell bzw. Übersetzung der Bausteine)
       design: designSchluessel(art, vorlage.design),
       name: v.name,
-      bausteine: v.bausteine,
       vorlage,
       aktiv: !v.archiviert && eigenSchluessel(v.id) === aktiv,
       ...(v.archiviert ? { archiviert: true } : {}),

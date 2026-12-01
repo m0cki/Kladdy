@@ -160,7 +160,10 @@ fn ab(typ: &str, text: &str) -> Abschnitt {
 fn standard_abschnitte(art: &str, design: &str, gesamt: &str) -> Vec<Abschnitt> {
     let einleitung =
         "Guten Tag,\nvielen Dank für Ihren Auftrag. Wir berechnen Ihnen folgende Leistungen:";
-    let schluss = ab("schlusstext", "Bei Fragen erreichen Sie uns unter 0123 456789.");
+    let schluss = ab(
+        "schlusstext",
+        "Bei Fragen erreichen Sie uns unter 0123 456789.",
+    );
     let gruss = ab("gruss", "Mit freundlichen Grüßen\nMax Mustermann");
     match (art, design) {
         ("rechnung", _) => vec![
@@ -186,11 +189,9 @@ fn standard_abschnitte(art: &str, design: &str, gesamt: &str) -> Vec<Abschnitt> 
             schluss,
             gruss,
         ],
-        ("quittung", "formular") => vec![
-            ab("quittungsangaben", ""),
-            schluss,
-            ab("unterschrift", ""),
-        ],
+        ("quittung", "formular") => {
+            vec![ab("quittungsangaben", ""), schluss, ab("unterschrift", "")]
+        }
         ("quittung", _) => vec![
             ab("quittungsangaben", ""),
             ab("betrag_in_worten", ""),
@@ -222,26 +223,53 @@ fn text_setzen(d: &mut BelegDruck, typ: &str, text: &str) {
     }
 }
 
-/// Betrag in Worten wie `betragInWorten` im Frontend (src/lib/latex/zahl-in-worten.ts), für die Musterdaten bis
+/// Betrag in Worten wie `betragInWorten` im Frontend (src/lib/zahl-in-worten.ts), für die Musterdaten bis
 /// 999.999 Euro: „einhundertfünfunddreißig Euro“, „dreihunderteinundzwanzig Euro und dreißig Cent“.
 fn betrag_in_worten(cent: i64) -> String {
     const EINS: [&str; 20] = [
-        "", "ein", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf",
-        "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn",
+        "",
+        "ein",
+        "zwei",
+        "drei",
+        "vier",
+        "fünf",
+        "sechs",
+        "sieben",
+        "acht",
+        "neun",
+        "zehn",
+        "elf",
+        "zwölf",
+        "dreizehn",
+        "vierzehn",
+        "fünfzehn",
+        "sechzehn",
+        "siebzehn",
+        "achtzehn",
+        "neunzehn",
     ];
     const ZEHNER: [&str; 10] = [
-        "", "", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig",
+        "", "", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig",
+        "neunzig",
     ];
     let unter100 = |n: usize| {
         if n < 20 {
             EINS[n].to_string()
         } else {
-            let einer = if n % 10 > 0 { format!("{}und", EINS[n % 10]) } else { String::new() };
+            let einer = if !n.is_multiple_of(10) {
+                format!("{}und", EINS[n % 10])
+            } else {
+                String::new()
+            };
             format!("{einer}{}", ZEHNER[n / 10])
         }
     };
     let unter1000 = |n: usize| {
-        let h = if n >= 100 { format!("{}hundert", EINS[n / 100]) } else { String::new() };
+        let h = if n >= 100 {
+            format!("{}hundert", EINS[n / 100])
+        } else {
+            String::new()
+        };
         format!("{h}{}", unter100(n % 100))
     };
     let zahl = |n: usize, vor_nomen: bool| {
@@ -250,7 +278,11 @@ fn betrag_in_worten(cent: i64) -> String {
             return "null".to_string();
         }
         let tsd = n / 1000;
-        let mut s = if tsd > 0 { format!("{}tausend", unter1000(tsd)) } else { String::new() };
+        let mut s = if tsd > 0 {
+            format!("{}tausend", unter1000(tsd))
+        } else {
+            String::new()
+        };
         s.push_str(&unter1000(n % 1000));
         if n % 100 == 1 && !(vor_nomen && n == 1) && s.ends_with("ein") {
             s.push('s');
@@ -262,7 +294,11 @@ fn betrag_in_worten(cent: i64) -> String {
     if euro == 0 && rest > 0 {
         return format!("{} Cent", zahl(rest, true));
     }
-    let cent_text = if rest > 0 { format!(" und {} Cent", zahl(rest, true)) } else { String::new() };
+    let cent_text = if rest > 0 {
+        format!(" und {} Cent", zahl(rest, true))
+    } else {
+        String::new()
+    };
     format!("{} Euro{cent_text}", zahl(euro, true))
 }
 
@@ -270,8 +306,14 @@ fn betrag_in_worten(cent: i64) -> String {
 fn musterbetraege_in_worten() {
     assert_eq!(betrag_in_worten(13_500), "einhundertfünfunddreißig Euro");
     assert_eq!(betrag_in_worten(27_000), "zweihundertsiebzig Euro");
-    assert_eq!(betrag_in_worten(32_130), "dreihunderteinundzwanzig Euro und dreißig Cent");
-    assert_eq!(betrag_in_worten(963_900), "neuntausendsechshundertneununddreißig Euro");
+    assert_eq!(
+        betrag_in_worten(32_130),
+        "dreihunderteinundzwanzig Euro und dreißig Cent"
+    );
+    assert_eq!(
+        betrag_in_worten(963_900),
+        "neuntausendsechshundertneununddreißig Euro"
+    );
     assert_eq!(betrag_in_worten(10_100), "einhunderteins Euro");
     assert_eq!(betrag_in_worten(100), "ein Euro");
     assert_eq!(betrag_in_worten(1), "ein Cent");
@@ -295,7 +337,11 @@ fn muster(art: &str, design: &str, steuer: Steuer, positionen: usize) -> BelegDr
         }
         format!("{s},{:02} €", cent % 100)
     };
-    let ust = if steuer == Steuer::Regel { summe_cent * 19 / 100 } else { 0 };
+    let ust = if steuer == Steuer::Regel {
+        summe_cent * 19 / 100
+    } else {
+        0
+    };
     let summen = if steuer == Steuer::Regel {
         Summen {
             zeilen: vec![
@@ -417,21 +463,48 @@ fn blanko(mut d: BelegDruck) -> BelegDruck {
     for a in &mut d.abschnitte {
         if a.typ == "zahlung" {
             a.text = vec![
-                Lauf { text: "Bitte überweisen Sie ".into(), ..Lauf::default() },
-                Lauf { luecke: true, ..Lauf::default() },
-                Lauf { text: " bis zum ".into(), ..Lauf::default() },
-                Lauf { luecke: true, ..Lauf::default() },
-                Lauf { text: " unter Angabe der Rechnungsnummer.".into(), ..Lauf::default() },
+                Lauf {
+                    text: "Bitte überweisen Sie ".into(),
+                    ..Lauf::default()
+                },
+                Lauf {
+                    luecke: true,
+                    ..Lauf::default()
+                },
+                Lauf {
+                    text: " bis zum ".into(),
+                    ..Lauf::default()
+                },
+                Lauf {
+                    luecke: true,
+                    ..Lauf::default()
+                },
+                Lauf {
+                    text: " unter Angabe der Rechnungsnummer.".into(),
+                    ..Lauf::default()
+                },
             ];
         }
         if a.typ == "betreff" {
-            a.text = vec![Lauf { luecke: true, ..Lauf::default() }];
+            a.text = vec![Lauf {
+                luecke: true,
+                ..Lauf::default()
+            }];
         }
         if a.typ == "freitext" && d.art == "angebot" {
             a.text = vec![
-                Lauf { text: "Dieses Angebot ist gültig bis zum ".into(), ..Lauf::default() },
-                Lauf { luecke: true, ..Lauf::default() },
-                Lauf { text: ".".into(), ..Lauf::default() },
+                Lauf {
+                    text: "Dieses Angebot ist gültig bis zum ".into(),
+                    ..Lauf::default()
+                },
+                Lauf {
+                    luecke: true,
+                    ..Lauf::default()
+                },
+                Lauf {
+                    text: ".".into(),
+                    ..Lauf::default()
+                },
             ];
         }
     }
@@ -739,7 +812,10 @@ fn bezahlte_rechnung_und_storno() {
     girocode_an(&mut s, true);
     s.girocode = Some(girocode_png());
     let (doc, _) = pruefe(&s);
-    assert_eq!(seiten_inhalt(&doc).iter().map(|i| i.bilder).sum::<usize>(), 0);
+    assert_eq!(
+        seiten_inhalt(&doc).iter().map(|i| i.bilder).sum::<usize>(),
+        0
+    );
     let t = gesamt_text(&doc);
     enthaelt(&t, "Stornorechnung");
     enthaelt(&t, "−135,00 €");
@@ -819,7 +895,10 @@ fn quittung_mit_zwei_positionen_auf_einer_seite() {
     let (doc, _) = pruefe(&oben);
     assert_eq!(doc.pages().len(), 1, "Unterschrift oben");
     let t = gesamt_text(&doc);
-    assert!(stelle(&t, "Ort, Datum") < stelle(&t, "Erhalten von"), "Unterschrift steht oben");
+    assert!(
+        stelle(&t, "Ort, Datum") < stelle(&t, "Erhalten von"),
+        "Unterschrift steht oben"
+    );
 }
 
 /// Kurzer Freitext wie in den Mustern (fett und kursiv).
@@ -872,15 +951,25 @@ fn quittung_a5_passt_auf_eine_seite() {
                         if extras {
                             d.gestaltung.logo = true;
                             d.logo = Some(logo_png());
-                            d.gestaltung.fusszeile = "Termine nach Vereinbarung · Mo bis Fr 8 bis 17 Uhr".into();
+                            d.gestaltung.fusszeile =
+                                "Termine nach Vereinbarung · Mo bis Fr 8 bis 17 Uhr".into();
                         }
-                        let fall = format!("{design}, {n} Positionen, umsortiert {umsortiert}, {steuer:?}, Logo/Fußzeile {extras}");
+                        let fall = format!(
+                            "{design}, {n} Positionen, umsortiert {umsortiert}, {steuer:?}, Logo/Fußzeile {extras}"
+                        );
                         let (doc, _) = pruefe(&d);
                         assert_eq!(doc.pages().len(), 1, "{fall}: eine Seite");
                         let t = gesamt_text(&doc);
                         enthaelt(&t, "Termine bitte bis Freitag bestätigen.");
                         // § 33 UStDV: Name und Anschrift des Ausstellers (Formular: im Firmenkopf)
-                        enthaelt(&t, if design == "klassisch" { "Ausgestellt von" } else { "Lindenweg 12" });
+                        enthaelt(
+                            &t,
+                            if design == "klassisch" {
+                                "Ausgestellt von"
+                            } else {
+                                "Lindenweg 12"
+                            },
+                        );
                         fehlt(&t, "Seite 1 von");
                     }
                 }
@@ -904,7 +993,14 @@ fn lange_quittung_auf_mehreren_seiten() {
             let t = gesamt_text(&doc);
             enthaelt(&t, "Heckenschnitt Abschnitt 20");
             enthaelt(&t, "Termine bitte bis Freitag bestätigen.");
-            enthaelt(&t, if design == "klassisch" { "Ausgestellt von" } else { "Lindenweg 12" });
+            enthaelt(
+                &t,
+                if design == "klassisch" {
+                    "Ausgestellt von"
+                } else {
+                    "Lindenweg 12"
+                },
+            );
         }
     }
 }
@@ -935,7 +1031,17 @@ fn blanko_formulare() {
         assert_eq!(doc.pages().len(), 1, "{fall}: eine Seite");
         let t = gesamt_text(&doc);
         // kein Beleg: kein Wasserzeichen, keine Nummer, keine Werte des Belegs
-        for s in ["ENTWURF", "Entwurf", "STORNIERT", "Erika Beispiel", "Gartenstraße 5", "K-0012", "B-2026-0042", "Banking-App", "Gebucht als"] {
+        for s in [
+            "ENTWURF",
+            "Entwurf",
+            "STORNIERT",
+            "Erika Beispiel",
+            "Gartenstraße 5",
+            "K-0012",
+            "B-2026-0042",
+            "Banking-App",
+            "Gebucht als",
+        ] {
             fehlt(&t, s);
         }
         fehlt(&t, &voll.dokument.nummer);
@@ -947,19 +1053,79 @@ fn blanko_formulare() {
             enthaelt(&t, HINWEIS_19);
         }
         let erwartet: &[&str] = match (art, design) {
-            ("rechnung", _) => &["Rechnung", "Rechnungsnr.", "Datum", "Leistungsdatum", "Kunden-Nr.", "Steuernummer", "Gesamtbetrag", "Bankverbindung", "Verwendungszweck", "Bitte überweisen Sie", "bis zum", "DE89 3704 0044 0532 0130 00"],
-            ("angebot", _) => &["Angebot", "Angebotsnr.", "Gültig bis", "Angebotssumme", "Dieses Angebot ist gültig bis zum"],
-            ("quittung", "formular") => &["QUITTUNG", "Datum:", "Nr.:", "Erhalten von:", "Für:", "Zahlungsart:", "Bar", "Überweisung", "PayPal", "Gesamtbetrag:", "€", "Unterschrift:"],
-            ("quittung", _) => &["Quittung", "Nr.", "Betrag", "€", "Datum", "Zahlungsart", "Bar", "Überweisung", "PayPal", "Erhalten von", "Für", "Ausgestellt von Mustermann", "Ort, Datum"],
-            _ => &["Eigenbeleg", "Ersatzbeleg für eine Betriebsausgabe", "Datum der Zahlung", "Zahlungsempfänger", "Grund für den Eigenbeleg", "Gegenstand / Zweck der Ausgabe", "Unterschrift Max Mustermann"],
+            ("rechnung", _) => &[
+                "Rechnung",
+                "Rechnungsnr.",
+                "Datum",
+                "Leistungsdatum",
+                "Kunden-Nr.",
+                "Steuernummer",
+                "Gesamtbetrag",
+                "Bankverbindung",
+                "Verwendungszweck",
+                "Bitte überweisen Sie",
+                "bis zum",
+                "DE89 3704 0044 0532 0130 00",
+            ],
+            ("angebot", _) => &[
+                "Angebot",
+                "Angebotsnr.",
+                "Gültig bis",
+                "Angebotssumme",
+                "Dieses Angebot ist gültig bis zum",
+            ],
+            ("quittung", "formular") => &[
+                "QUITTUNG",
+                "Datum:",
+                "Nr.:",
+                "Erhalten von:",
+                "Für:",
+                "Zahlungsart:",
+                "Bar",
+                "Überweisung",
+                "PayPal",
+                "Gesamtbetrag:",
+                "€",
+                "Unterschrift:",
+            ],
+            ("quittung", _) => &[
+                "Quittung",
+                "Nr.",
+                "Betrag",
+                "€",
+                "Datum",
+                "Zahlungsart",
+                "Bar",
+                "Überweisung",
+                "PayPal",
+                "Erhalten von",
+                "Für",
+                "Ausgestellt von Mustermann",
+                "Ort, Datum",
+            ],
+            _ => &[
+                "Eigenbeleg",
+                "Ersatzbeleg für eine Betriebsausgabe",
+                "Datum der Zahlung",
+                "Zahlungsempfänger",
+                "Grund für den Eigenbeleg",
+                "Gegenstand / Zweck der Ausgabe",
+                "Unterschrift Max Mustermann",
+            ],
         };
         for s in erwartet {
             enthaelt(&t, s);
         }
         // Schreiblinien: mehr Linien als der ausgefüllte Beleg
-        let formen = |doc: &PagedDocument| seiten_inhalt(doc).iter().map(|i| i.formen).sum::<usize>();
+        let formen =
+            |doc: &PagedDocument| seiten_inhalt(doc).iter().map(|i| i.formen).sum::<usize>();
         let (normal, _) = pruefe(&muster(art, design, Steuer::Klein, 1));
-        assert!(formen(&doc) > formen(&normal), "{fall}: Schreiblinien fehlen ({} ≤ {})", formen(&doc), formen(&normal));
+        assert!(
+            formen(&doc) > formen(&normal),
+            "{fall}: Schreiblinien fehlen ({} ≤ {})",
+            formen(&doc),
+            formen(&normal)
+        );
         assert_eq!(seiten_inhalt(&doc)[0].bilder, 0, "{fall}: kein GiroCode");
     }
 }
@@ -1138,7 +1304,10 @@ fn abschnitte_in_ihrer_reihenfolge() {
         ab("summe", ""),
         ab("freitext", "Freitext zwei"),
         ab("betreff", "Betreff unten"),
-        ab("datenschutz", "Ihre Daten speichern wir nur für die Buchhaltung."),
+        ab(
+            "datenschutz",
+            "Ihre Daten speichern wir nur für die Buchhaltung.",
+        ),
     ];
     let t = gesamt_text(&pruefe(&d).0);
     let folge = [
@@ -1152,7 +1321,10 @@ fn abschnitte_in_ihrer_reihenfolge() {
         "Ihre Daten speichern wir",
     ];
     let stellen: Vec<usize> = folge.iter().map(|f| stelle(&t, f)).collect();
-    assert!(stellen.windows(2).all(|w| w[0] < w[1]), "Reihenfolge {stellen:?}:\n{t}");
+    assert!(
+        stellen.windows(2).all(|w| w[0] < w[1]),
+        "Reihenfolge {stellen:?}:\n{t}"
+    );
     fehlt(&t, "Bitte überweisen");
     fehlt(&t, "Bankverbindung");
 
@@ -1165,11 +1337,21 @@ fn abschnitte_in_ihrer_reihenfolge() {
         ab("freitext", "Freitext unten"),
     ];
     let t = gesamt_text(&pruefe(&q).0);
-    let stellen: Vec<usize> = ["Schlusstext oben", "Ort, Datum", "Erhalten von", HINWEIS_19, "Freitext unten", "Ausgestellt von"]
-        .iter()
-        .map(|f| stelle(&t, f))
-        .collect();
-    assert!(stellen.windows(2).all(|w| w[0] < w[1]), "Reihenfolge {stellen:?}:\n{t}");
+    let stellen: Vec<usize> = [
+        "Schlusstext oben",
+        "Ort, Datum",
+        "Erhalten von",
+        HINWEIS_19,
+        "Freitext unten",
+        "Ausgestellt von",
+    ]
+    .iter()
+    .map(|f| stelle(&t, f))
+    .collect();
+    assert!(
+        stellen.windows(2).all(|w| w[0] < w[1]),
+        "Reihenfolge {stellen:?}:\n{t}"
+    );
     fehlt(&t, "Betrag in Worten");
 }
 
@@ -1181,10 +1363,20 @@ fn pflichtabschnitte_werden_ergaenzt() {
             d.abschnitte = liste;
             let t = gesamt_text(&pruefe(&d).0);
             let pflicht: &[&str] = match art {
-                "rechnung" => &["Beschreibung", "Gesamtbetrag", HINWEIS_19, "Rechnungsnr.", "Steuernummer"],
+                "rechnung" => &[
+                    "Beschreibung",
+                    "Gesamtbetrag",
+                    HINWEIS_19,
+                    "Rechnungsnr.",
+                    "Steuernummer",
+                ],
                 "angebot" => &["Beschreibung", "Angebotssumme"],
                 "quittung" => &["Erhalten von", HINWEIS_19],
-                _ => &["Zahlungsempfänger", "Grund für den Eigenbeleg", "Unterschrift Max Mustermann"],
+                _ => &[
+                    "Zahlungsempfänger",
+                    "Grund für den Eigenbeleg",
+                    "Unterschrift Max Mustermann",
+                ],
             };
             for p in pflicht {
                 enthaelt(&t, p);
@@ -1213,13 +1405,27 @@ fn jeder_abschnitt_auf_jeder_art() {
         let (doc, _) = pruefe(&d);
         let t = gesamt_text(&doc);
         for a in &d.abschnitte {
-            if a.typ == "freitext" || a.typ == "schlusstext" || a.typ == "einleitung" || a.typ == "gruss" {
+            if a.typ == "freitext"
+                || a.typ == "schlusstext"
+                || a.typ == "einleitung"
+                || a.typ == "gruss"
+            {
                 enthaelt(&t, &format!("Text {}", a.typ));
             }
         }
-        assert_eq!(d.dokument.betrag_in_worten, "dreihunderteinundzwanzig Euro und dreißig Cent");
+        assert_eq!(
+            d.dokument.betrag_in_worten,
+            "dreihunderteinundzwanzig Euro und dreißig Cent"
+        );
         enthaelt(&t, &d.dokument.betrag_in_worten);
-        enthaelt(&t, if design == "formular" { "Unterschrift:" } else { "Ort, Datum" });
+        enthaelt(
+            &t,
+            if design == "formular" {
+                "Unterschrift:"
+            } else {
+                "Ort, Datum"
+            },
+        );
         if art != "eigenbeleg" {
             enthaelt(&t, "Text datenschutz");
         }
@@ -1255,7 +1461,10 @@ fn entwurf_im_text_grau() {
             girocode: false,
         },
     );
-    enthaelt(&gesamt_text(&pruefe(&d).0), "Bitte geben Sie bei Zahlung die Nummer Entwurf an.");
+    enthaelt(
+        &gesamt_text(&pruefe(&d).0),
+        "Bitte geben Sie bei Zahlung die Nummer Entwurf an.",
+    );
 }
 
 /* ---------- Abstürze ---------- */
@@ -1265,7 +1474,10 @@ fn absturz_wird_fehler() {
     assert_eq!(geschuetzt(|| Ok(5)), Ok(5));
     assert_eq!(geschuetzt::<()>(|| Err("nein".into())), Err("nein".into()));
     let e = geschuetzt::<()>(|| panic!("Typst kaputt")).unwrap_err();
-    assert!(e.contains("interner Fehler") && e.contains("Typst kaputt"), "{e}");
+    assert!(
+        e.contains("interner Fehler") && e.contains("Typst kaputt"),
+        "{e}"
+    );
     let e = geschuetzt::<()>(|| std::panic::panic_any(42u8)).unwrap_err();
     assert!(e.contains("interner Fehler"), "{e}");
     // der Satz funktioniert danach weiter
@@ -1276,7 +1488,10 @@ fn absturz_wird_fehler() {
 fn release_profil_faengt_abstuerze_ab() {
     // mit panic = "abort" würde ein Absturz im Satz das Programm beenden, statt einen Fehler zu melden
     let cargo = include_str!("../../Cargo.toml");
-    let profil = cargo.split("[profile.release]").nth(1).expect("Release-Profil");
+    let profil = cargo
+        .split("[profile.release]")
+        .nth(1)
+        .expect("Release-Profil");
     let profil = profil.split("\n[").next().unwrap();
     assert!(profil.contains("panic = \"unwind\""), "{profil}");
     assert!(!profil.contains("\"abort\""), "{profil}");
@@ -1476,7 +1691,11 @@ fn muster_pdfs() {
     std::fs::create_dir_all(&ordner).unwrap();
     let schreibe = |name: &str, d: &BelegDruck| {
         let datei = ordner.join(format!("{name}.pdf"));
-        std::fs::write(&datei, pdf_erzeugen(d).unwrap_or_else(|e| panic!("{name}: {e}"))).unwrap();
+        std::fs::write(
+            &datei,
+            pdf_erzeugen(d).unwrap_or_else(|e| panic!("{name}: {e}")),
+        )
+        .unwrap();
         println!("{}", datei.display());
     };
     for &(art, design) in KOMBINATIONEN {
@@ -1532,16 +1751,28 @@ fn muster_pdfs() {
     }
     // A5: normale Quittung (drei Positionen, kurzer Freitext) auf einer Seite, lange (20 Positionen) auf mehreren
     for design in ["klassisch", "formular"] {
-        schreibe(&format!("quittung-{design}-3-freitext"), &quittung_mit_freitext(design, Steuer::Klein, 3, false));
-        schreibe(&format!("quittung-{design}-3-freitext-umsortiert"), &quittung_mit_freitext(design, Steuer::Klein, 3, true));
-        schreibe(&format!("quittung-{design}-20-positionen"), &quittung_mit_freitext(design, Steuer::Klein, 20, false));
+        schreibe(
+            &format!("quittung-{design}-3-freitext"),
+            &quittung_mit_freitext(design, Steuer::Klein, 3, false),
+        );
+        schreibe(
+            &format!("quittung-{design}-3-freitext-umsortiert"),
+            &quittung_mit_freitext(design, Steuer::Klein, 3, true),
+        );
+        schreibe(
+            &format!("quittung-{design}-20-positionen"),
+            &quittung_mit_freitext(design, Steuer::Klein, 20, false),
+        );
     }
     let d: BelegDruck = serde_json::from_str(include_str!("beispiel-auftrag.json")).unwrap();
     schreibe("rechnung-aus-frontend", &d);
     if let Ok(eintraege) = std::fs::read_dir(ordner.join("auftraege")) {
         let mut dateien: Vec<_> = eintraege.filter_map(Result::ok).map(|e| e.path()).collect();
         dateien.sort();
-        for datei in dateien.into_iter().filter(|p| p.extension().is_some_and(|e| e == "json")) {
+        for datei in dateien
+            .into_iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+        {
             let name = datei.file_stem().unwrap().to_string_lossy().into_owned();
             let d: BelegDruck = serde_json::from_str(&std::fs::read_to_string(&datei).unwrap())
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
@@ -1582,4 +1813,3 @@ fn beispielauftrag_aus_dem_frontend() {
         enthaelt(&t, s);
     }
 }
-

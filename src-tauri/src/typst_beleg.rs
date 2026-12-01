@@ -639,15 +639,15 @@ pub async fn beleg_pdf(
 ) -> Result<tauri::ipc::Response, String> {
     let ziel = match ablage {
         Some(name) => {
-            crate::latex::ablage_name_pruefen(&name)?;
-            Some((crate::latex::pdf_ordner(&app)?, name))
+            crate::pdf_cache::ablage_name_pruefen(&name)?;
+            Some((crate::pdf_cache::pdf_ordner(&app)?, name))
         }
         None => None,
     };
     let pdf = tauri::async_runtime::spawn_blocking(move || {
         let pdf = pdf_erzeugen(&druck)?;
         if let Some((ordner, name)) = ziel {
-            crate::latex::ablegen(&ordner, &name, &pdf)?;
+            crate::pdf_cache::ablegen(&ordner, &name, &pdf)?;
         }
         Ok::<_, String>(pdf)
     })

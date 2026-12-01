@@ -1,4 +1,4 @@
-/* Beleg-Dokument: die eine Eingabe für Vorschau (components/beleg/Blatt.tsx), LaTeX (lib/latex/) und
+/* Beleg-Dokument: die eine Eingabe für den Typst-Satz (Vorschau und PDF, lib/typst/druck.ts) und den
  * Pflichtangaben-Check (pflicht.ts). ANLEITUNG §5 (rechnungen, rechnungspositionen), §6.6, §7.
  *
  * - Die Beleg-Maske (Phase 3 Teil 2) baut es aus dem Formular, das Finalisieren friert es als `snapshot_json` ein:
@@ -15,7 +15,7 @@ import type { Firma } from '../firma';
 import { ibanFormat } from '../firma';
 import { formatBetrag, pruefeCent, summe } from '../money';
 import type { UstModus } from '../queries/einstellungen';
-import { betragInWorten } from '../latex/zahl-in-worten';
+import { betragInWorten } from '../zahl-in-worten';
 
 export type Belegart = 'rechnung' | 'quittung' | 'angebot' | 'eigenbeleg';
 /** a4 = A4 hochkant, a5q = A5 quer */

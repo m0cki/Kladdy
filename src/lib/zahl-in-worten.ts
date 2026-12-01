@@ -1,7 +1,7 @@
-/* Betrag in Worten (ANLEITUNG §6.6 Quittung, §7.4 Makro \BetragInWorten, §7.6), wie im Prototyp
+/* Betrag in Worten (ANLEITUNG §6.6 Quittung, §7.7 Datenvertrag `betrag_in_worten`), wie im Prototyp
  * (pages/belege.js → wortBetrag): 0 … 999.999.999 Euro, „ein Euro“, „einhunderteins Euro“, „eintausend“, „eine Million“.
  * Nur Ganzzahlen (Cent), kein Float. Tests: zahl-in-worten.test.ts */
-import { formatBetrag, pruefeCent } from '../money';
+import { formatBetrag, pruefeCent } from './money';
 
 const EINS = ['', 'ein', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf', 'dreizehn',
   'vierzehn', 'fünfzehn', 'sechzehn', 'siebzehn', 'achtzehn', 'neunzehn'];

@@ -45,9 +45,8 @@ Dialog **Öffnen** wählen. Ab macOS 15 Sequoia ist nur noch der Weg über die S
 
 ## PDFs
 
-Kladdy bringt die Satz-Engine [Tectonic](https://tectonic-typesetting.github.io) mit, es muss nichts zusätzlich
-installiert werden. Beim ersten PDF lädt Tectonic einmalig die nötigen TeX-Pakete aus dem Internet, das kann einige
-Minuten dauern.
+Kladdy setzt PDFs mit der eingebauten Satz-Engine [Typst](https://typst.app). Es muss nichts zusätzlich installiert
+werden, und PDFs entstehen ohne Internet; die Schrift (TeX Gyre Heros) ist in die App eingebaut.
 
 ## Updates
 

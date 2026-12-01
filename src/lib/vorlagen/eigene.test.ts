@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { standardVorlageNeu } from './abschnitte';
-import { STANDARD_NAME } from './baukasten';
 import {
   type EigeneVorlage,
+  EIGENER_NAME,
   NAME_MAX,
+  STANDARD_NAME,
   aktiverSchluessel,
   designName,
   eigeneId,
+  eigenerName,
   eigenSchluessel,
   freierName,
   istWaehlbar,
@@ -27,6 +29,15 @@ const v = (id: number, name: string, extra: Partial<EigeneVorlage> = {}): Eigene
   bausteine: [{ typ: 'quittung_felder' }],
   archiviert: false,
   ...extra,
+});
+
+describe('Namen der eigenen Kopie', () => {
+  it('je Art, andere Designs mit ihrem Namen', () => {
+    expect(EIGENER_NAME.rechnung).toBe('Meine Rechnung');
+    expect(EIGENER_NAME.angebot).toBe('Mein Angebot');
+    expect(eigenerName('quittung')).toBe('Meine Quittung');
+    expect(eigenerName('quittung', 'formular')).toBe('Meine Quittung (Formular)');
+  });
 });
 
 describe('Schlüssel', () => {
@@ -73,7 +84,7 @@ describe('Liste der Vorlagen', () => {
     expect(l.find((x) => x.id === 3)?.design).toBe('klassisch');
     expect(l.find((x) => x.id === 4)?.archiviert).toBe(true);
     expect(l[0].id).toBeNull();
-    expect(l[0].bausteine.length).toBeGreaterThan(0);
+    expect(l[0].vorlage.abschnitte.length).toBeGreaterThan(0);
   });
 
   it('Name eines Designs: „Standardvorlage“, wenn die Art nur eins hat', () => {

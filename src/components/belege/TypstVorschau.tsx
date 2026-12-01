@@ -1,6 +1,6 @@
 /* Live-Vorschau eines Belegs mit dem Typst-Satz (ANLEITUNG §7.8): dieselbe Engine und dieselben Vorlagen wie das PDF,
- * also genau das, was gedruckt wird. Ersetzt in Beleg-Maske und Erfassen-Schublade das HTML-Blatt (Blatt.tsx; die
- * Vorlagen-Seite zeigt bis Phase 2b weiter das HTML-Blatt).
+ * also genau das, was gedruckt wird: in Beleg-Maske, Erfassen-Schublade und auf der Vorlagen-Seite (das frühere
+ * HTML-Blatt ist entfallen, Entscheidung vom 30.11.2026).
  * - Rust setzt eine SVG je Seite (`beleg_vorschau`); gezeigt als <img> aus einer Blob-URL (kein HTML aus dem Satz im
  *   DOM, Skripte in SVG laufen in <img> nie).
  * - Eingaben werden ~150 ms gesammelt (Tippen setzt nicht bei jedem Zeichen neu); veraltete Antworten fallen weg.

@@ -12,13 +12,13 @@
 import { istZahlungsart, type Zahlungsart } from './buchungen';
 import { firmaAusJson, type Firma } from './firma';
 import { logoAusWert } from './firmenlogo';
-import { KompilierFehler, belegLogo, fehlerZeilen, pdfOeffnen } from './latex/kompilieren';
 import { formatBetrag } from './money';
 import type { UstModus } from './queries/einstellungen';
 import { belegOeffnen } from './queries/belege';
+import { belegLogo } from './queries/firmenlogo';
 import { belegPdfAblegen, type BelegVoll } from './queries/rechnungen';
 import { anschriftLesen, type PositionZeile } from './rechnungen';
-import { belegPdfTypst } from './typst/befehle';
+import { belegPdfTypst, pdfOeffnen } from './typst/befehle';
 import { belegDruck } from './typst/druck';
 import { ausBausteinen, druckBausteine, standardVorlageNeu, vorlageAusJson, type BelegVorlage } from './vorlagen/abschnitte';
 import { bausteineAusJson, type Baustein } from './vorlagen/bausteine';
@@ -196,15 +196,6 @@ export function ausgestellterBeleg(b: BelegVoll, positionen: readonly PositionZe
   const s = schnappschussLesen(b.snapshot_json) ?? dokumentAusZeile(b, positionen, firma, ustModus);
   const storniert = b.status === 'storniert' && b.art !== 'storno';
   return { ...s, dokument: { ...s.dokument, storniert } };
-}
-
-/** Meldung zu einem Satzfehler (mit Baustein und Zeile, wenn bekannt). */
-export function satzFehlerText(e: unknown, main?: Parameters<typeof fehlerZeilen>[1]): string {
-  if (e instanceof KompilierFehler) {
-    const zeilen = fehlerZeilen(e, main);
-    return zeilen.length ? `${e.message} ${zeilen.slice(0, 2).join(' · ')}` : e.message;
-  }
-  return e instanceof Error ? e.message : String(e);
 }
 
 /** Logo-Bytes nur, wenn die Vorlage das Logo zeigt (sonst stört ein fehlendes Logo nicht). */

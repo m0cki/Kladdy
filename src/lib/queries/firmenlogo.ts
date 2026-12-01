@@ -2,7 +2,9 @@
  * aus src-tauri/src/firmenlogo.rs. Abgelegte Logos ändern sich nie (Name = Prüfsumme): ihre Bytes werden je Name
  * einmal gelesen und gemerkt (Seitenleiste, Vorschau, PDF). */
 import { invoke } from '@tauri-apps/api/core';
+import { fehlerText } from '../fehler';
 import { logoAusWert } from '../firmenlogo';
+import type { BelegDokument } from '../vorlagen/dokument';
 import { einstellungLesen, einstellungSchreiben } from './einstellungen';
 
 /** Aktuelles Logo: Dateiname oder '' (App-Symbol). */
@@ -27,4 +29,16 @@ export function logoBytes(name: string): Promise<Uint8Array> {
   gelesen.set(name, neu);
   neu.catch(() => gelesen.delete(name));
   return neu;
+}
+
+/** Bytes des Firmenlogos eines Belegs für den PDF-Satz (null = keins). Fehlt die Datei, scheitert das bei einem
+ * ausgestellten Beleg (sein PDF muss aussehen wie ausgestellt); Entwürfe und Vorschauen setzen dann ohne Logo. */
+export async function belegLogo(doc: Pick<BelegDokument, 'logo' | 'nummer'>): Promise<Uint8Array | null> {
+  if (!doc.logo) return null;
+  try {
+    return await logoBytes(doc.logo);
+  } catch (e) {
+    if (doc.nummer != null) throw new Error(`Das Firmenlogo des Belegs (${doc.logo}) fehlt: ${fehlerText(e)}`);
+    return null;
+  }
 }

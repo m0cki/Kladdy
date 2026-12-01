@@ -46,7 +46,7 @@ import { istBausteinTyp, sichtbare, type Baustein } from './vorlagen/bausteine';
 import { bausteineFuer, belegSumme, type BelegDokument, type Belegart } from './vorlagen/dokument';
 import { KLEINBETRAG_STANDARD_CENT, pflichtCheck } from './vorlagen/pflicht';
 import { wahlFinden } from './vorlagen/eigene';
-import { STANDARD_DESIGN, standardVorlage } from './vorlagen/standard';
+import { STANDARD_DESIGN } from './vorlagen/standard';
 import { istDatum } from './zeitraum';
 
 /** Die drei Wege (Beschriftung wie im Prototyp). */
@@ -338,7 +338,6 @@ export function vorlageFuer(e: Pick<Ertrag, 'art' | 'vorlage'>, vorlagen: Ertrag
       id: null,
       design: STANDARD_DESIGN,
       name: e.art === 'rechnung' ? 'Standard-Rechnung' : 'Standard-Quittung',
-      bausteine: standardVorlage(e.art),
       vorlage: standardVorlageNeu(e.art),
       aktiv: true,
     }

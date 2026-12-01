@@ -7,13 +7,12 @@ vi.mock('./typst/befehle', () => ({
     aufrufe.pdf.push({ druck, ablage });
     return new TextEncoder().encode('%PDF-1.7');
   }),
+  pdfOeffnen: vi.fn(async (name: string) => void aufrufe.geoeffnet.push(name)),
 }));
 vi.mock('./queries/rechnungen', () => ({ belegPdfAblegen: vi.fn(async (id: number) => (aufrufe.abgelegt.push(id), 99)) }));
 vi.mock('./queries/belege', () => ({ belegOeffnen: vi.fn() }));
-vi.mock('./latex/kompilieren', async (original) => ({
-  ...(await original<typeof import('./latex/kompilieren')>()),
+vi.mock('./queries/firmenlogo', () => ({
   belegLogo: vi.fn(async () => (aufrufe.logo++, new Uint8Array([1, 2, 3]))),
-  pdfOeffnen: vi.fn(async (name: string) => void aufrufe.geoeffnet.push(name)),
 }));
 
 import { entwurfOeffnen, pdfErzeugenUndAblegen, schnappschussLesen } from './belegpdf';

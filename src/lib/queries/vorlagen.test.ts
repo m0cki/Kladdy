@@ -125,7 +125,7 @@ describe('ohne eigene Vorlage gilt das Design', () => {
   it('Datenbank leer', async () => {
     expect((await ladeAktiveWahl('rechnung')).vorlage).toEqual(standardVorlageNeu('rechnung'));
     expect(await ladeVorlagenFuerArt('rechnung')).toEqual([
-      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('rechnung'), vorlage: standardVorlageNeu('rechnung'), aktiv: true },
+      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', vorlage: standardVorlageNeu('rechnung'), aktiv: true },
     ]);
   });
   it('ohne Datenbank (Browser) ganz ohne SQL', async () => {
@@ -226,23 +226,21 @@ describe('Liste und aktive Vorlage', () => {
     alteZeile('quittung', [{ typ: 'titel' }], 'Garten');
     expect(await speichereAktiveVorlage('quittung', 'eigen:1')).toBe(true);
     expect(await ladeVorlagenFuerArt('quittung')).toEqual([
-      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('quittung'), vorlage: standardVorlageNeu('quittung'), aktiv: false },
+      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', vorlage: standardVorlageNeu('quittung'), aktiv: false },
       {
         schluessel: 'formular',
         id: null,
         design: 'formular',
         name: 'Formular',
-        bausteine: standardVorlage('quittung', 'formular'),
         vorlage: standardVorlageNeu('quittung', 'formular'),
         aktiv: false,
       },
-      { schluessel: 'eigen:2', id: 2, design: 'klassisch', name: 'Garten', bausteine: [{ typ: 'titel' }], vorlage: ausBausteinen('quittung', [{ typ: 'titel' }]), aktiv: false },
+      { schluessel: 'eigen:2', id: 2, design: 'klassisch', name: 'Garten', vorlage: ausBausteinen('quittung', [{ typ: 'titel' }]), aktiv: false },
       {
         schluessel: 'eigen:1',
         id: 1,
         design: 'formular',
         name: 'Zelt',
-        bausteine: druckBausteine('quittung', formular()),
         vorlage: formular(),
         aktiv: true,
       },
@@ -366,7 +364,6 @@ describe('Lesen: abschnitte_json vor bloecke_json (Migration 0014)', () => {
     expect(protokoll()).toEqual([{ tabelle: 'vorlagen', id: 1, aktion: 'geaendert', alt: { abschnitte_json: null }, neu: { abschnitte_json: db.zeilen[0].abschnitte_json } }]);
     const [w] = (await ladeVorlagenFuerArt('rechnung')).filter((x) => x.id === 1);
     expect(w.vorlage).toEqual(v.modell);
-    expect(w.bausteine).toEqual(alt());
     // nochmal dasselbe ⇒ weder geschrieben noch protokolliert
     await speichereVorlageAbschnitte(1, v.modell!);
     expect(db.protokoll).toHaveLength(1);

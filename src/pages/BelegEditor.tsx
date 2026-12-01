@@ -10,8 +10,8 @@
  *   vorhanden und unübliche Zeichen nur als Hinweis), gesetzt beim Ausstellen in Rust (passt sie zum Muster und liegt
  *   nicht darunter, läuft der Zähler dahinter weiter).
  * - Ausstellen = Finalisieren (bei Quittung „Finalisieren & buchen“, Eigenbeleg „Buchen“): Rust vergibt die Nummer,
- *   legt ggf. den Kunden an, friert Dokument und Bausteine ein und bucht die Zahlung – eine Transaktion; danach setzt
- *   Tectonic das PDF aus dem Schnappschuss und Rust legt es ab. Vorher Pflichtangaben-Check (§2.3) und Kundenklärung.
+ *   legt ggf. den Kunden an, friert Dokument und Vorlage ein und bucht die Zahlung – eine Transaktion; danach setzt
+ *   Typst das PDF aus dem Schnappschuss und Rust legt es ab. Vorher Pflichtangaben-Check (§2.3) und Kundenklärung.
  * - Kunde per ID („Name · K-0012“), bei gleichem Namen wird nachgefragt (wie in der Erfassen-Schublade).
  * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js (renderBeleg); Logik in lib/rechnungen.ts. */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -30,7 +30,7 @@ import type { Firma } from '../lib/firma';
 import { ibanFormat } from '../lib/firma';
 import { girocodeFuer, girocodeMoeglich, vorlageZeigtGirocode } from '../lib/girocode/girocode';
 import { kundeOeffnen } from '../lib/kunden-schublade';
-import { betragInWorten } from '../lib/latex/zahl-in-worten';
+import { betragInWorten } from '../lib/zahl-in-worten';
 import { inTauri } from '../lib/menu';
 import { formatBetrag, parseBetrag } from '../lib/money';
 import { OHNE_NR, eigeneNummerPruefen, istAusgestellt, naechsteFreieNummer, nummerText, type EigeneNummerPruefung, type Nummernkreis, type VorhandeneBelege } from '../lib/numbering';

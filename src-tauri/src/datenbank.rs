@@ -2357,7 +2357,12 @@ mod tests {
                 .await
                 .is_err()
             );
-            assert!(crate::datenpruefung::integritaet(&mut c).await.unwrap().is_empty());
+            assert!(
+                crate::datenpruefung::integritaet(&mut c)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
             c.close().await.unwrap();
         });
         let _ = std::fs::remove_dir_all(&ordner);

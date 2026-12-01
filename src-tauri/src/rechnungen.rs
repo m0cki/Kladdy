@@ -138,12 +138,9 @@ pub struct EntwurfEingabe {
 pub struct AusstellenEingabe {
     /// Belegdokument wie in der Vorschau (src/lib/vorlagen/dokument.ts `BelegDokument`)
     pub dokument: Value,
-    /// Vorlage zum Einfrieren (Schnappschuss Version 2): { design, gestaltung, abschnitte } (src/lib/vorlagen/abschnitte.ts)
-    #[serde(default)]
-    pub vorlage: Option<Value>,
-    /// Bausteine einer Vorlage des alten Baukastens (Schnappschuss Version 1; nur noch für Tests und ältere Aufrufer)
-    #[serde(default)]
-    pub bausteine: Option<Value>,
+    /// Vorlage zum Einfrieren (Schnappschuss Version 2): { design, gestaltung, abschnitte } (src/lib/vorlagen/abschnitte.ts).
+    /// Version 1 (Bausteine des alten Baukastens) wird seit dem Typst-Satz nicht mehr geschrieben, nur noch gelesen.
+    pub vorlage: Value,
     /// Einnahme-Kategorie (Quittung, Rechnung); sonst die der ersten Position bzw. die erste aktive
     #[serde(default)]
     pub kategorie_id: Option<i64>,
@@ -1542,12 +1539,11 @@ fn nummer_vermerken(
     }
 }
 
-/// Was von der Vorlage in den Schnappschuss kommt (ohne Dokument): Version 2 mit { design, gestaltung, abschnitte },
-/// sonst (alter Baukasten) Version 1 mit den Bausteinen. Genau eins von beiden muss da sein.
+/// Was von der Vorlage in den Schnappschuss kommt (ohne Dokument): Version 2 mit { design, gestaltung, abschnitte }.
 fn schnappschuss_vorlage(a: &AusstellenEingabe) -> Result<Map<String, Value>, String> {
     let mut snap = Map::new();
-    match (&a.vorlage, &a.bausteine) {
-        (Some(Value::Object(v)), None) => {
+    match &a.vorlage {
+        Value::Object(v) => {
             let design = v.get("design").and_then(Value::as_str).unwrap_or("");
             if design.is_empty() || design.len() > 40 {
                 return Err("Das Design der Vorlage fehlt.".into());
@@ -1569,11 +1565,6 @@ fn schnappschuss_vorlage(a: &AusstellenEingabe) -> Result<Map<String, Value>, St
             snap.insert("gestaltung".into(), Value::Object(gestaltung.clone()));
             snap.insert("abschnitte".into(), Value::Array(abschnitte.clone()));
         }
-        (None, Some(b @ Value::Array(_))) => {
-            snap.insert("version".into(), 1.into());
-            snap.insert("bausteine".into(), b.clone());
-        }
-        (Some(_), Some(_)) => return Err("Vorlage und Bausteine zugleich: bitte nur eins schicken.".into()),
         _ => return Err("Die Vorlage des Belegs fehlt.".into()),
     }
     Ok(snap)
@@ -2588,9 +2579,9 @@ mod tests {
         }
     }
 
-    /// Dokument und Bausteine, wie das Frontend sie schickt (nur das Nötigste).
+    /// Vorlage, wie das Frontend sie schickt: immer Version 2; Bausteine (Version 1) nimmt Rust nicht mehr an.
     #[test]
-    fn schnappschuss_vorlage_genau_eins() {
+    fn schnappschuss_vorlage_nur_version_2() {
         let mut a = frontend("rechnung");
         let v2 = schnappschuss_vorlage(&a).unwrap();
         assert_eq!(v2["version"], 2);
@@ -2598,20 +2589,18 @@ mod tests {
         assert!(v2.get("bausteine").is_none());
         assert!(v2.get("dokument").is_none());
 
-        a.bausteine = Some(serde_json::json!([{ "typ": "titel" }]));
-        assert!(schnappschuss_vorlage(&a).unwrap_err().contains("nur eins"));
-
-        a.vorlage = None;
-        let v1 = schnappschuss_vorlage(&a).unwrap();
-        assert_eq!(v1["version"], 1);
-        assert_eq!(v1["bausteine"][0]["typ"], "titel");
-
-        a.bausteine = None;
+        a.vorlage = Value::Null;
         assert!(schnappschuss_vorlage(&a).unwrap_err().contains("fehlt"));
-        a.bausteine = Some(serde_json::json!({ "typ": "titel" }));
+        a.vorlage = serde_json::json!([{ "typ": "titel" }]);
         assert!(schnappschuss_vorlage(&a).is_err());
+        // alter Aufrufer mit Bausteinen: unbekanntes Feld ⇒ abgelehnt
+        let alt = serde_json::json!({
+            "dokument": { "art": "quittung" },
+            "bausteine": [{ "typ": "titel" }],
+            "heute": HEUTE
+        });
+        assert!(serde_json::from_value::<AusstellenEingabe>(alt).is_err());
 
-        a.bausteine = None;
         for kaputt in [
             serde_json::json!({ "gestaltung": {}, "abschnitte": [] }),
             serde_json::json!({ "design": "klassisch", "abschnitte": [] }),
@@ -2619,9 +2608,40 @@ mod tests {
             serde_json::json!({ "design": "klassisch", "gestaltung": {}, "abschnitte": [{ "an": true }] }),
             serde_json::json!(["klassisch"]),
         ] {
-            a.vorlage = Some(kaputt.clone());
+            a.vorlage = kaputt.clone();
             assert!(schnappschuss_vorlage(&a).is_err(), "{kaputt}");
         }
+    }
+
+    /// Ältere Belege (Schnappschuss Version 1 mit Bausteinen) bleibt stornierbar: der Storno übernimmt Version und
+    /// Bausteine unverändert und ändert nur das Dokument.
+    #[test]
+    fn storno_behaelt_schnappschuss_version_1() {
+        let alt_snap = serde_json::json!({
+            "version": 1,
+            "dokument": { "art": "rechnung", "nummer": "RE-2026-001", "datum": "2026-10-01" },
+            "bausteine": [{ "typ": "titel" }, { "typ": "positionen" }]
+        });
+        let mut alt = Map::new();
+        alt.insert("snapshot_json".into(), alt_snap.to_string().into());
+        alt.insert("nummer".into(), "RE-2026-001".into());
+        alt.insert("datum".into(), "2026-10-01".into());
+        let positionen = [Position {
+            beschreibung: "Rasen".into(),
+            menge: 1.0,
+            einheit: None,
+            einzelpreis_cent: -4_500,
+            kategorie_id: None,
+        }];
+        let neu: Value = serde_json::from_str(
+            &storno_schnappschuss(&alt, "ST-1", HEUTE, &positionen, "Storno").unwrap(),
+        )
+        .unwrap();
+        assert_eq!(neu["version"], 1);
+        assert_eq!(neu["bausteine"], alt_snap["bausteine"]);
+        assert_eq!(neu["dokument"]["nummer"], "ST-1");
+        assert_eq!(neu["dokument"]["storno_von"]["nummer"], "RE-2026-001");
+        assert_eq!(neu["dokument"]["positionen"][0]["einzelpreis_cent"], -4_500);
     }
 
     fn frontend(art: &str) -> AusstellenEingabe {
@@ -2633,13 +2653,12 @@ mod tests {
                 "ust_modus": "klein",
                 "eigenbeleg": { "grund": "kein", "grund_text": "", "gebucht": null }
             }),
-            vorlage: Some(serde_json::json!({
+            vorlage: serde_json::json!({
                 "version": 1,
                 "design": "klassisch",
                 "gestaltung": { "akzent": null, "logo": false, "fusszeile": "" },
                 "abschnitte": [{ "typ": "betreff", "an": true, "text": "{betreff}" }, { "typ": "positionen", "an": true }]
-            })),
-            bausteine: None,
+            }),
             kategorie_id: None,
             heute: HEUTE.into(),
             eigene_nummer: None,
@@ -3733,7 +3752,7 @@ mod tests {
             assert!(neu.get("nummernkreis").is_none());
             assert_eq!(zaehler(&mut c, "rechnung").await, (2026, 14));
             assert_eq!(zaehler(&mut c, "quittung").await, (0, 1));
-            // ungewöhnliche Zeichen ⇒ erlaubt (Hinweis im Frontend), auch fürs Blatt (LaTeX escaped das Frontend)
+            // ungewöhnliche Zeichen ⇒ erlaubt (Hinweis im Frontend); Typst setzt sie wörtlich (Daten als JSON)
             let r = mit_eigener(&mut c, &rechnung(), " RE 2026 #1 & 100% ")
                 .await
                 .unwrap();

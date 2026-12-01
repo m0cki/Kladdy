@@ -60,10 +60,10 @@ const ctx: ErtragKontext = {
   kennwerte: new Map([[2026, { kleinbetragsrechnung_cent: 25_000 }]]),
   vorlagen: {
     quittung: [
-      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('quittung'), vorlage: standardVorlageNeu('quittung'), aktiv: true },
-      { schluessel: 'formular', id: null, design: 'formular', name: 'Formular', bausteine: standardVorlage('quittung', 'formular'), vorlage: standardVorlageNeu('quittung', 'formular'), aktiv: false },
+      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', vorlage: standardVorlageNeu('quittung'), aktiv: true },
+      { schluessel: 'formular', id: null, design: 'formular', name: 'Formular', vorlage: standardVorlageNeu('quittung', 'formular'), aktiv: false },
     ],
-    rechnung: [{ schluessel: 'eigen:7', id: 7, design: 'klassisch', name: 'Meine Rechnung', bausteine: standardVorlage('rechnung'), vorlage: standardVorlageNeu('rechnung'), aktiv: true }],
+    rechnung: [{ schluessel: 'eigen:7', id: 7, design: 'klassisch', name: 'Meine Rechnung', vorlage: standardVorlageNeu('rechnung'), aktiv: true }],
   },
   zahlungszielTage: 14,
   heute: HEUTE,
