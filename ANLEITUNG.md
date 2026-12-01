@@ -1620,7 +1620,9 @@ Guten Tag,\par\smallskip
 **Entscheidung:** Belege werden künftig mit **Typst** gesetzt, eingebunden als Rust-Bibliothek und im Prozess der App
 ausgeführt. Kein Sidecar, kein Netz, keine Paket-Downloads. Phase 2 ersetzt den Baukasten (§7.0) durch **feste Designs**
 mit wenigen Einstellungen (Design je Art, Logo an/aus, Akzentfarbe, Einleitung, Schlusstext, Fußzeile, GiroCode an/aus).
-**Bis Phase 2 druckt die Oberfläche weiter mit LaTeX** (§7.1 bis §7.6); der LaTeX/Tectonic-Code bleibt unverändert.
+**Stand Phase 2a (§7.8):** Ausstellen, „PDF nachholen“, Entwürfe und die Live-Vorschau in Beleg-Maske und
+Erfassen-Schublade laufen über Typst. LaTeX/Tectonic (§7.1 bis §7.6) setzt nur noch Blanko-Formulare auf der
+Vorlagen-Seite und den Tectonic-Test unter Einstellungen › Daten; der Code bleibt bis Phase 3 unverändert.
 
 **Engine** (`src-tauri/src/typst_beleg.rs`): `typst-as-lib` 0.18.0 ohne Features mit `typst`, `typst-layout`,
 `typst-pdf`, `typst-svg` 0.15.1, alle **exakt** festgelegt (ein Typst-Update kann den Satz verändern; GoBD: ein Nachdruck
@@ -1635,10 +1637,10 @@ jedem Mac gleich aus. Lizenz: GUST Font License (= LPPL 1.3c), Texte liegen dane
 „Lizenzen“** (§3.2): „TeX Gyre Heros, © 2006, 2009 B. Jackowski und J. M. Nowacki (im Auftrag der TeX-Nutzergruppen),
 GUST Font License, unverändert“.
 
-**Datenvertrag** (`BelegDruck`, TS-Gegenstück `src/lib/typst/druck.ts`, Abbildung `belegDruck(doc, gestaltung, logo)`):
-`version` (1), `art`, `design` (`klassisch` je Art, `formular` nur Quittung), `entwurf`, `storniert`,
-`gestaltung` {`akzent` '#rrggbb' (schon abgedunkelt wie §7.5), `logo`, `girocode`, `girocode_mm` (18 bis 45),
-`einleitung`, `schlusstext`, `fusszeile`} und `dokument` mit **fertig formatierten Texten** (de-DE, echtes Minus, IBAN in
+**Datenvertrag** (`BelegDruck`, TS-Gegenstück `src/lib/typst/druck.ts`, Abbildung `belegDruck(doc, vorlage, optionen)`):
+`version` (2, seit Phase 2a), `art`, `design` (`klassisch` je Art, `formular` nur Quittung), `entwurf`, `storniert`,
+`gestaltung` {`akzent` '#rrggbb' (schon abgedunkelt wie §7.5), `logo`, `girocode_mm` (18 bis 45), `fusszeile`},
+`abschnitte` (geordnet, Texte schon aufgelöst, §7.8) und `dokument` mit **fertig formatierten Texten** (de-DE, echtes Minus, IBAN in
 Vierergruppen): Titel, Nummer und Beschriftung, Datum (`datum` und `datum_iso`), Leistung, Fälligkeit, Betreff, `storno`,
 Firma, Kunde (Schnappschuss, `anzeige` „Barverkauf“), Positionen (Menge, Einheit, Einzelpreis, Gesamt, `ust`), Summen
 (`zeilen` für Netto/USt, `gesamt`), Betrag in Worten, Steuerhinweis, Zahlung (`quittiert`, `verwendungszweck`),
@@ -1665,6 +1667,105 @@ STORNIERT und Logo wie bisher.
 Tests: `cargo test typst_beleg` (jede Art × Design, Kleinunternehmer/Regelbesteuerung, mit/ohne Logo und GiroCode,
 Entwurf/ausgestellt, 1 und 60 Positionen, Seitenzahlen, Texte, nur Heros, keine fehlenden Zeichen, feindliche Werte,
 Fehler), `src/lib/typst/druck.test.ts`. Muster-PDFs: `KLADDY_TYPST_MUSTER=<ordner> cargo test muster_pdfs -- --ignored`.
+
+### 7.8 Typst-Umstieg, Phase 2a: Abschnitte statt Bausteine (Entscheidung vom 30.11.2026)
+
+**Entscheidungen:** (1) Feste Designs: Rechnung und Angebot `klassisch`, Quittung `klassisch` und `formular`,
+Eigenbeleg `klassisch`. (2) Statt des Bausteinkastens ein einfacher Baukasten aus **geordneten Abschnitten**, die man
+ein- und ausschaltet und umsortiert; Pflichtabschnitte sind je Art gesperrt. Je Vorlage dazu: Design, Akzentfarbe
+(optional, sonst die der App), Logo an/aus, eigene Zeile in der Fußzeile. (3) Bestehende Vorlagen bleiben:
+`bloecke_json` wird nie gelöscht oder überschrieben, sondern beim Lesen übersetzt; das neue Modell steht in der neuen
+Spalte `vorlagen.abschnitte_json` (Migration 0014). (4) Ausgestellte Belege ändern sich nie: Neue Belege frieren
+Schnappschuss Version 2 ein, „PDF nachholen“ für ältere Belege (Version 1) übersetzt deren Bausteine beim Lesen.
+
+**Modell** (`src/lib/vorlagen/abschnitte.ts`, Tests `abschnitte.test.ts`):
+`BelegVorlage` = { `version` 1, `design`, `gestaltung` { `akzent` '#rrggbb' | null, `logo`, `fusszeile` },
+`abschnitte`: `Abschnitt[]` }, `Abschnitt` = { `typ`, `an`, `text`? (Markup mit Platzhaltern und `<b>`, `<i>`, `<u>`),
+`girocode`? (nur Zahlung) }. Typen: `betreff`, `einleitung`, `quittungsangaben` (nur Quittung), `eigenbelegangaben`
+(nur Eigenbeleg), `positionen`, `summe`, `betrag_in_worten`, `zahlung` (nur Rechnung, nie auf dem Storno),
+`freitext` (als einziger mehrfach, höchstens 20), `schlusstext`, `gruss`, `unterschrift`, `datenschutz` (nicht auf dem
+Eigenbeleg). `normalisieren` bringt jede Liste in die gültige Form (Unbekanntes weg, jeder Typ außer Freitext genau
+einmal, Pflicht an, Fehlendes nach fester Reihenfolge ergänzt); `vorlagePruefen` prüft vor dem Speichern (höchstens
+40 Abschnitte, 5.000 Zeichen je Text, Fußzeile 300 Zeichen, Farbe #rrggbb).
+
+**Gesperrte Pflichtabschnitte** (`PFLICHT_ABSCHNITTE`, in Rust `pflicht_abschnitte`, fehlende hängt Rust an):
+
+| Art | Pflicht |
+|---|---|
+| Rechnung | Positionen, Gesamtbetrag |
+| Angebot | Positionen, Gesamtbetrag |
+| Quittung | Quittungsangaben |
+| Eigenbeleg | Eigenbeleg-Angaben, Unterschrift |
+
+Nummer, Datum, Steuernummer, § 19-Hinweis bzw. Steuerangaben, Aussteller und Empfänger druckt der Rahmen des Designs
+immer; sie sind keine Abschnitte.
+
+**Übersetzung alter Vorlagen** (`ausBausteinen(art, bausteine)`, reine Funktion, beim Lesen; Reihenfolge bleibt,
+ausgeblendete Bausteine werden `an: false`):
+
+| Alter Baustein | Neues Modell |
+|---|---|
+| `kopf`, `firmenblock` (mit Logo) | Design-Rahmen; Logo ⇒ Gestaltung „Logo an“ |
+| `rahmen` + Firmenkopf in Versalien (Quittung) | Design `formular` |
+| `absenderzeile`, `anschrift_meta`, `titel`, `steuerhinweis`, `fusszeile` | Design-Rahmen (entfällt als Abschnitt) |
+| `trennlinie`, `abstand` | entfällt (Abstände und Linien setzt das Design) |
+| `betreff` | Betreff (Text bleibt) |
+| `text` mit `{einleitung}` (erster) | Einleitung |
+| `text` mit `{schlusstext}` (erster) | Schlusstext |
+| übriger `text` | Freitext (Text bleibt, auch leer) |
+| `positionen`, `summe` | Positionen, Gesamtbetrag |
+| `betrag_worte` | Betrag in Worten |
+| `zahlung` | Zahlung & GiroCode (Text; GiroCode = `qr`) |
+| `quittung_felder`, `eigenbeleg_felder` | Quittungs- bzw. Eigenbeleg-Angaben; „Betrag in Worten“ darin ⇒ eigener Abschnitt direkt dahinter |
+| `gruss`, `datenschutz`, `unterschrift` | gleichnamiger Abschnitt (Text bleibt) |
+| Unbekanntes | entfällt (in `bloecke_json` bleibt es) |
+
+Einstellungen, die nur das Aussehen eines Bausteins betrafen (Größen, Linien, Spalten, Beschriftungen, Stil),
+entfallen. `druckBausteine(art, vorlage)` beschreibt umgekehrt, was ein Design mit seinen Abschnitten druckt, als
+Bausteine: Damit laufen Pflichtangaben-Check (`pflicht.ts`), GiroCode- und Bankhinweise unverändert gegen das, was
+wirklich gedruckt wird.
+
+**Datenbank:** Migration **0014** `vorlagen_abschnitte`: `ALTER TABLE vorlagen ADD COLUMN abschnitte_json TEXT`
+(nullable, sonst nichts). NULL = noch kein neues Modell ⇒ Übersetzung von `bloecke_json`. Geschrieben nur über
+`speichereVorlageAbschnitte` (normalisiert, geprüft, protokolliert, `bloecke_json` unberührt). Tests:
+`migration_0014_nur_neue_spalte` (alle Werte gleich, genau eine neue Spalte, alle NULL, `bloecke_json` unverändert,
+GoBD-Sperren greifen weiter, Integrität sauber) und die Fixture-Leiter `fixtures_ueberleben_alle_migrationen` mit
+der neuen Fixture `kladdy-v0013` (eigene Vorlagen „Quittungsblock“ und „Rechnung mit Gruß“ als aktive, Belege mit
+Schnappschuss Version 1, doppelte und leere Nummer, Entwurf).
+
+**Schnappschuss** (`rechnungen.snapshot_json`, geschrieben von `rechnungen.rs` beim Ausstellen):
+
+- Version 2 (neu): `{ "version": 2, "design", "gestaltung", "abschnitte", "dokument" }`. Das Frontend schickt in
+  `AusstellenEingabe.vorlage` die Vorlage wie gedruckt; Rust prüft, dass `design` ein Text, `gestaltung` ein Objekt und
+  `abschnitte` eine Liste mit `typ` je Eintrag ist, und friert sie ein. Texte bleiben mit Platzhaltern, aufgelöst wird
+  aus dem eingefrorenen `dokument` (wie bisher bei den Bausteinen). Die App-Akzentfarbe beim Ausstellen steht wie
+  bisher in `dokument.akzent`.
+- Version 1 (ältere Belege): `{ "version": 1, "dokument", "bausteine" }`, bleibt unverändert; `schnappschussLesen`
+  übersetzt die Bausteine mit `ausBausteinen`.
+- `AusstellenEingabe` nimmt genau eins von `vorlage` und `bausteine` (sonst Fehler). Der Storno kopiert den Schnappschuss
+  des Originals samt Version und ändert nur `dokument`.
+
+**Satz:** `druckAbschnitte` löst die Texte im Frontend auf (Platzhalter, „ bis zum {faellig}“ entfällt ohne
+Fälligkeit, leere Texte fallen weg) und schickt sie als Läufe { `text`, `fett`, `kursiv`, `unterstrichen`, `entwurf` }.
+Rust prüft streng (unbekannte oder für die Art nicht vorgesehene Abschnitte, doppelte, mehr als 60 Abschnitte oder 400
+Läufe ⇒ deutscher Fehler), die Vorlagen setzen die Abschnitte in Reihenfolge (`abschnitte-fuer`, `laeufe` in
+`kladdy.typ`). Ein Absturz im Satz wird abgefangen (`panic = "unwind"` im Release-Profil, `catch_unwind` in
+`geschuetzt`): Die App läuft weiter, der Nutzer bekommt eine Meldung.
+
+**Aufrufer:** Ausstellen (Beleg-Maske, Erfassen-Schublade, Beleg zu einer Buchung) schickt `vorlage`; „PDF nachholen“
+und Storno-PDF setzen mit `belegPdfTypst` aus dem Schnappschuss; Entwürfe gehen über `beleg_pdf` mit `ablage` in den
+Cache (nie in die Belegablage) und werden mit `pdf_oeffnen` geöffnet. Die Vorlagen-Seite setzt ihr PDF mit Typst
+(Bausteine der Seite übersetzt), Blanko-Formulare weiter mit Tectonic.
+
+**Live-Vorschau** (`src/components/belege/TypstVorschau.tsx`): SVG je Seite aus `beleg_vorschau`, ~150 ms nach der
+letzten Änderung, als Bild (Blob-URL); veraltete Antworten fallen weg, bei einem Fehler bleibt die letzte gelungene
+Vorschau stehen, darunter die Meldung. Ersetzt das HTML-Blatt in Beleg-Maske (auch für ausgestellte Belege und
+„Groß ansehen“) und Erfassen-Schublade. Die Vorlagen-Seite zeigt bis Phase 2b das HTML-Blatt (Bearbeiten im Blatt).
+
+Tests: `abschnitte.test.ts`, `druck.test.ts`, `muster.test.ts` (alte Vorlagen als Auftrag),
+`belegpdf.test.ts`, `belegpdf-typst.test.ts`, `queries/vorlagen.test.ts`, `cargo test typst_beleg`,
+`cargo test rechnungen` (`schnappschuss_vorlage_genau_eins`). Muster: `KLADDY_TYPST_MUSTER=<ordner> npx vitest run
+src/lib/typst/muster.test.ts`, dann `KLADDY_TYPST_MUSTER=<ordner> cargo test muster_pdfs -- --ignored`.
 
 ---
 
