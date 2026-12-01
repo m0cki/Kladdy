@@ -27,17 +27,20 @@
 } else { gr(15, lh: 1.3, text(weight: "bold", txt(d.dokument.summen.gesamt))) }
 #let zahlungsart-feld(d) = if d.blanko { gr(8.5, lh: 1.6, zahlungswege(d)) } else { txt(d.dokument.zahlungsweg_text) }
 
+// Buchungs-Nr. als vierte Kachel neben Betrag, Datum und Zahlungsart (kostet keine eigene Zeile; A5 ist knapp).
 #let quittung-felder(d, worte) = {
   let dok = d.dokument
-  raster(
+  let kacheln = (
     feld("Betrag", betrag-feld(d)),
     feld("Datum", wert(d, dok.datum, linie: schreibfeld())),
     feld("Zahlungsart", zahlungsart-feld(d)),
   )
+  if not d.blanko and dok.quittung.buchung_nr != "" {
+    grid(columns: (1.35fr, 1fr, 1fr, 1fr), column-gutter: 8mm, ..kacheln, feld("Buchungs-Nr.", txt(dok.quittung.buchung_nr)))
+  } else { raster(..kacheln) }
   if worte { feld("Betrag in Worten", wert(d, dok.betrag_in_worten, linie: schreibfeld())) }
   feld("Erhalten von", if d.blanko { schreibfeld() } else { kunde-einzeilig(dok.kunde) })
   feld("Für", if d.blanko { schreibfeld() } else { quittung-fuer(d) })
-  buchungs-nr(d)
 }
 
 #let eigenbeleg-felder(d, worte) = {
@@ -68,13 +71,12 @@
 }
 
 // § 33 UStDV: vollständiger Name und Anschrift des leistenden Unternehmers (Quittung) bzw. wer den Eigenbeleg
-// ausstellt.
+// ausstellt. Ein Absatz, der nur bei Bedarf umbricht (meist eine Zeile).
 #let ausgestellt(d) = {
   let f = d.dokument.firma
-  gr(8.5, if d.art == "quittung" {
-    txt("Ausgestellt von " + verbinde((f.name, f.strasse, ort-zeile(f))))
-    let inh = verbinde((if f.inhaber != "" { "Inh. " + f.inhaber }, if f.steuernummer != "" { "Steuernr. " + f.steuernummer }))
-    if inh != "" { linebreak(); txt(inh) }
+  gr(8, lh: 1.35, if d.art == "quittung" {
+    txt("Ausgestellt von " + verbinde((f.name, f.strasse, ort-zeile(f),
+      if f.inhaber != "" { "Inh. " + f.inhaber }, if f.steuernummer != "" { "Steuernr. " + f.steuernummer })))
   } else {
     txt("Ausgestellt von " + verbinde((f.inhaber, f.name, f.strasse, ort-zeile(f))))
   })
@@ -102,11 +104,11 @@
   else { gr(9.5, laeufe(a.text)) }
 }
 
-// Die Felder enden mit eigenem Abstand (3 mm); sonst 3,5 mm wie bisher.
+// Die Felder enden mit eigenem Abstand; sonst 3 mm (A5 quer ist knapp, eine normale Quittung soll auf eine Seite).
 #let abstand(vorher, typ) = {
-  if vorher == none { 3.5mm }
+  if vorher == none { 3mm }
   else if vorher in ("quittungsangaben", "eigenbelegangaben", "betrag_in_worten") { 0mm }
-  else { 3.5mm }
+  else { 3mm }
 }
 
 #let klassisch-a5(d, bilder) = {
@@ -117,7 +119,7 @@
   set page(
     paper: "a5",
     flipped: true,
-    margin: (top: 11mm, bottom: 10mm, x: 14mm),
+    margin: (top: 10mm, bottom: 10mm, x: 14mm),
     footer: fuss-a5(d),
     footer-descent: 3mm,
     background: wasserzeichen(d, false),

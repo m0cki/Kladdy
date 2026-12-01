@@ -1831,8 +1831,15 @@ einen Auftrag ohne Werte: kein Wasserzeichen, keine Nummer, Platzhalter in Texte
 GiroCode. Firmendaten, Logo, Steuerhinweis und Gestaltung druckt es wie sonst. Alle Arten und Designs.
 
 **Satz-Details aus Phase 2b:** Auf A5 (Quittung, Eigenbeleg) steht die eigene Fußzeile im Seitenfuß. Die Unterschrift
-hält mindestens 3 mm Abstand (Quittung `klassisch` mit zwei Positionen bleibt einseitig). Der Muster-Auftrag rechnet
-den Betrag in Worten aus der Summe.
+hält mindestens 3 mm Abstand. Der Muster-Auftrag rechnet den Betrag in Worten aus der Summe.
+**A5 auf eine Seite** (Entscheidung vom 01.12.2026): Eine normale Quittung (bis drei Positionen, kurzer Freitext,
+Unterschrift oben oder unten, mit Logo und eigener Fußzeile) passt in beiden Designs auf eine Seite; Platz ist für
+vier Positionen. Dafür ist der Satz kompakter: `klassisch` setzt die Buchungs-Nr. als vierte Kachel neben Betrag,
+Datum und Zahlungsart, „Ausgestellt von“ (mit Inhaber und Steuernummer) als ein Absatz in 8 pt, Kacheln und
+Abschnitte mit etwas weniger Abstand, oberer Rand 10 mm. `formular` setzt den Firmenkopf in zwei Zeilen unter dem
+Namen (Inhaber und Anschrift; Steuernummer, Telefon, E-Mail), die Buchungs-Nr. rechts neben den Gesamtbetrag und
+etwas weniger Abstand um die Unterschrift. Längere Quittungen laufen auf weitere Seiten mit „Seite x von y“.
+Tests `quittung_a5_passt_auf_eine_seite`, `lange_quittung_auf_mehreren_seiten`.
 
 Tests: `editor.test.ts` (umsortieren, Sperre, Texte, GiroCode, Freitexte, Design, Gestaltung, Zurücksetzen, Hinweis),
 `queries/vorlagen.test.ts` (Anlegen mit Modell, Vorrang `abschnitte_json` vor `bloecke_json`, `bloecke_json` bleibt
@@ -1841,7 +1848,7 @@ beim Speichern unberührt, Designwechsel setzt `basis`, Hinweis), `eigene.test.t
 
 **Offen für Phase 3:** LaTeX/Tectonic samt Einstellungen › Daten › Tectonic entfernen, Bausteinmodell und
 `baukasten.ts`/`Blatt.tsx` aufräumen (`bloecke_json` und `VorlagenWahl.bausteine` nur noch für Schnappschuss Version 1
-und Übersetzung), Quittung `formular` mit zwei Positionen läuft auf eine zweite Seite (nur die Zeile „Unterschrift“).
+und Übersetzung).
 
 ---
 

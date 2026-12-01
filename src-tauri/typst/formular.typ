@@ -17,27 +17,25 @@
 // „Bezeichnung: Wert“ (\KForm)
 #let form(bezeichnung, wert) = block(width: 100%, {
   gr(10.5, lh: 1.35, { text(weight: "bold", bezeichnung + ":"); " "; wert })
-  v(2mm)
+  v(1.6mm)
 })
 
-// Firmenkopf: Name groß in Versalien, „Inh. …“, Anschrift, Steuernummer, Telefon, E-Mail; Logo rechts (12 mm hoch).
+// Firmenkopf: Name groß in Versalien, darunter in zwei Zeilen „Inh. …“ mit Anschrift sowie Steuernummer, Telefon und
+// E-Mail (wie ein Stempel; A5 quer ist knapp, eine normale Quittung soll auf eine Seite); Logo rechts (12 mm hoch).
 #let firmenkopf(d, logo) = {
   let f = d.dokument.firma
   let kontakt = (
-    verbinde((f.strasse, ort-zeile(f))),
-    if f.steuernummer != "" { "Steuernr. " + f.steuernummer } else { "" },
-    f.telefon,
-    f.email,
+    verbinde((if f.inhaber != "" { "Inh. " + f.inhaber }, f.strasse, ort-zeile(f))),
+    verbinde((if f.steuernummer != "" { "Steuernr. " + f.steuernummer }, f.telefon, f.email)),
   ).filter(z => z != "")
   let inhalt = {
-    if f.name != "" { gr(17, lh: 1.15, text(weight: "bold", upper(txt(f.name)))) }
-    if f.inhaber != "" { v(1mm); gr(9, lh: 1.4, txt("Inh. " + f.inhaber)) }
-    if kontakt.len() > 0 { v(0.6mm); gr(8.5, lh: 1.4, kontakt.map(txt).join(linebreak())) }
+    if f.name != "" { gr(15, lh: 1.15, text(weight: "bold", upper(txt(f.name)))) }
+    if kontakt.len() > 0 { v(1mm); gr(8.5, lh: 1.4, kontakt.map(txt).join(linebreak())) }
   }
   if logo != none {
     grid(columns: (1fr, auto), column-gutter: 8mm, inhalt, align(right + top, logo-bild(logo, 12mm, 60mm)))
   } else { inhalt }
-  v(2.5mm)
+  v(2mm)
   line(length: 100%, stroke: 0.25mm + haar)
 }
 
@@ -51,19 +49,27 @@
     form("Nr.", if d.blanko { schreib() } else { nummer(d) }),
   )
   line(length: 100%, stroke: 0.25mm + haar)
-  v(3mm)
+  v(2mm)
   form("Erhalten von", if d.blanko { schreib() } else { kunde-einzeilig(dok.kunde) })
   form("Für", if d.blanko { schreib() } else { quittung-fuer(d) })
   form("Zahlungsart", zahlungswege(d))
   v(1mm)
-  gr(13, lh: 1.3, text(weight: "bold", { "Gesamtbetrag: "; wert(d, dok.summen.gesamt, linie: betrag-luecke(breite: 40mm)) }))
+  // Gesamtbetrag links, Buchungs-Nr. rechts in derselben Zeile
+  grid(
+    columns: (1fr, auto),
+    column-gutter: 6mm,
+    align: (left + bottom, right + bottom),
+    gr(13, lh: 1.3, text(weight: "bold", { "Gesamtbetrag: "; wert(d, dok.summen.gesamt, linie: betrag-luecke(breite: 40mm)) })),
+    if not d.blanko and dok.quittung.buchung_nr != "" {
+      gr(8.5, text(fill: beschriftung, "Buchungs-Nr.")) + h(1.5mm) + gr(10, text(weight: "bold", txt(dok.quittung.buchung_nr)))
+    },
+  )
   v(1mm)
-  buchungs-nr(d)
 }
 
 #let unterschrift = block(width: 100%, breakable: false, {
   gr(9, text(weight: "bold", "Unterschrift:"))
-  v(11mm)
+  v(9mm)
   line(length: 100%, stroke: 0.25mm + ink)
 })
 
@@ -83,10 +89,10 @@
 }
 
 #let abstand(vorher, typ) = {
-  if typ == "unterschrift" { 6mm }
-  else if vorher == none { 3.5mm }
+  if typ == "unterschrift" { 4mm }
+  else if vorher == none { 3mm }
   else if vorher == "quittungsangaben" { 0mm }
-  else { 3.5mm }
+  else { 3mm }
 }
 
 #let formular(d, bilder) = {
@@ -107,7 +113,7 @@
   )
 
   firmenkopf(d, logo)
-  v(3.5mm)
+  v(2.5mm)
   gr(18, lh: 1.2, text(weight: "bold", upper(txt(dok.titel))))
   fluss(abschnitte-fuer(d, nach: "quittungsangaben"), abstand, a => abschnitt(d, a, akzent))
 }

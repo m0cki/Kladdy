@@ -822,6 +822,93 @@ fn quittung_mit_zwei_positionen_auf_einer_seite() {
     assert!(stelle(&t, "Ort, Datum") < stelle(&t, "Erhalten von"), "Unterschrift steht oben");
 }
 
+/// Kurzer Freitext wie in den Mustern (fett und kursiv).
+fn freitext_kurz() -> Abschnitt {
+    Abschnitt {
+        typ: "freitext".into(),
+        text: vec![
+            Lauf {
+                text: "Zusätzlicher Freitext: ".into(),
+                fett: true,
+                ..Lauf::default()
+            },
+            Lauf {
+                text: "Termine bitte bis Freitag bestätigen.".into(),
+                kursiv: true,
+                ..Lauf::default()
+            },
+        ],
+        girocode: false,
+    }
+}
+
+/// Quittung mit `n` Positionen und kurzem Freitext: in der Standardreihenfolge (Freitext vor der Unterschrift am Ende)
+/// oder umsortiert wie das Muster (Unterschrift nach oben, Freitext in die Mitte).
+fn quittung_mit_freitext(design: &str, steuer: Steuer, n: usize, umsortiert: bool) -> BelegDruck {
+    let mut d = muster("quittung", design, steuer, n);
+    let letzter = d.abschnitte.pop().unwrap();
+    assert_eq!(letzter.typ, "unterschrift");
+    if umsortiert {
+        d.abschnitte.insert(0, letzter);
+        let mitte = d.abschnitte.len() / 2;
+        d.abschnitte.insert(mitte, freitext_kurz());
+    } else {
+        d.abschnitte.push(freitext_kurz());
+        d.abschnitte.push(letzter);
+    }
+    d
+}
+
+/// A5 quer: Eine normale Quittung (bis drei Positionen, kurzer Freitext, Unterschrift oben oder unten, mit Logo und
+/// eigener Fußzeile) passt in beiden Designs auf eine Seite. Lange Quittungen laufen sauber auf weitere Seiten.
+#[test]
+fn quittung_a5_passt_auf_eine_seite() {
+    for design in ["klassisch", "formular"] {
+        for n in 1..=3 {
+            for umsortiert in [false, true] {
+                for steuer in [Steuer::Klein, Steuer::Regel] {
+                    for extras in [false, true] {
+                        let mut d = quittung_mit_freitext(design, steuer, n, umsortiert);
+                        if extras {
+                            d.gestaltung.logo = true;
+                            d.logo = Some(logo_png());
+                            d.gestaltung.fusszeile = "Termine nach Vereinbarung · Mo bis Fr 8 bis 17 Uhr".into();
+                        }
+                        let fall = format!("{design}, {n} Positionen, umsortiert {umsortiert}, {steuer:?}, Logo/Fußzeile {extras}");
+                        let (doc, _) = pruefe(&d);
+                        assert_eq!(doc.pages().len(), 1, "{fall}: eine Seite");
+                        let t = gesamt_text(&doc);
+                        enthaelt(&t, "Termine bitte bis Freitag bestätigen.");
+                        // § 33 UStDV: Name und Anschrift des Ausstellers (Formular: im Firmenkopf)
+                        enthaelt(&t, if design == "klassisch" { "Ausgestellt von" } else { "Lindenweg 12" });
+                        fehlt(&t, "Seite 1 von");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn lange_quittung_auf_mehreren_seiten() {
+    for design in ["klassisch", "formular"] {
+        for umsortiert in [false, true] {
+            let d = quittung_mit_freitext(design, Steuer::Klein, 20, umsortiert);
+            let (doc, _) = pruefe(&d);
+            let n = doc.pages().len();
+            assert!(n >= 2, "{design}, umsortiert {umsortiert}: {n} Seite(n)");
+            let inhalt = seiten_inhalt(&doc);
+            for (i, s) in inhalt.iter().enumerate() {
+                enthaelt(&s.text, &format!("Seite {} von {n}", i + 1));
+            }
+            let t = gesamt_text(&doc);
+            enthaelt(&t, "Heckenschnitt Abschnitt 20");
+            enthaelt(&t, "Termine bitte bis Freitag bestätigen.");
+            enthaelt(&t, if design == "klassisch" { "Ausgestellt von" } else { "Lindenweg 12" });
+        }
+    }
+}
+
 #[test]
 fn eine_seite_ohne_seitenzahl() {
     let mut d = muster("rechnung", "klassisch", Steuer::Klein, 2);
@@ -1443,6 +1530,12 @@ fn muster_pdfs() {
         );
         schreibe(&format!("umsortiert-{art}-{design}-freitext"), &d);
     }
+    // A5: normale Quittung (drei Positionen, kurzer Freitext) auf einer Seite, lange (20 Positionen) auf mehreren
+    for design in ["klassisch", "formular"] {
+        schreibe(&format!("quittung-{design}-3-freitext"), &quittung_mit_freitext(design, Steuer::Klein, 3, false));
+        schreibe(&format!("quittung-{design}-3-freitext-umsortiert"), &quittung_mit_freitext(design, Steuer::Klein, 3, true));
+        schreibe(&format!("quittung-{design}-20-positionen"), &quittung_mit_freitext(design, Steuer::Klein, 20, false));
+    }
     let d: BelegDruck = serde_json::from_str(include_str!("beispiel-auftrag.json")).unwrap();
     schreibe("rechnung-aus-frontend", &d);
     if let Ok(eintraege) = std::fs::read_dir(ordner.join("auftraege")) {
@@ -1489,3 +1582,4 @@ fn beispielauftrag_aus_dem_frontend() {
         enthaelt(&t, s);
     }
 }
+

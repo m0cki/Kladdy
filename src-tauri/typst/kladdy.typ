@@ -143,10 +143,10 @@
 
 // Feld mit Bezeichnung darüber (Kacheln der Quittung und des Eigenbelegs, \KFeld).
 #let feld(bezeichnung, wert) = block(width: 100%, {
-  gr(8.5, text(fill: beschriftung, bezeichnung))
-  v(0.6mm)
+  gr(8.5, lh: 1.3, text(fill: beschriftung, bezeichnung))
+  v(0.5mm)
   gr(11, lh: 1.3, wert)
-  v(3mm)
+  v(2.2mm)
 })
 
 // Raster der Felder: drei Spalten 1,35 : 1 : 1 bzw. zwei gleiche, 8 mm Abstand.
@@ -199,14 +199,6 @@
     v(1mm)
     positionen-mini(d)
   } else { txt(d.dokument.quittung.fuer) }
-}
-
-#let buchungs-nr(d) = {
-  if not d.blanko and d.dokument.quittung.buchung_nr != "" {
-    v(1mm)
-    gr(8.5, text(fill: beschriftung, "Buchungs-Nr.")) + h(1.5mm) + gr(10, text(weight: "bold", txt(d.dokument.quittung.buchung_nr)))
-    v(1mm)
-  }
 }
 
 // Gesamtbetrag auf A5 (Quittung, Eigenbeleg): Zeilen darüber (Regelbesteuerung), dann fett mit Linie.
