@@ -5,7 +5,6 @@
  *   wird beim nächsten Start, nachdem der aktuelle Stand gesichert ist).
  * - Belegdateien prüfen (§5, lib/datenpruefung.ts): Gibt es jede abgelegte Belegdatei und jedes Logo noch, und passt
  *   die Prüfsumme? Nur lesend; Funde werden aufgelistet, nichts wird repariert oder gelöscht.
- * - Kein Tectonic mehr hier (Entscheidung vom 30.11.2026): es gehört zu Kladdy, PDFs prüft man in den Vorlagen.
  * - Demo-Daten: nur bei `import.meta.env.DEV` (lib/demo.ts). Laden und Entfernen fragen per Warn-Toast nach und laden
  *   danach die Oberfläche neu, weil die App dann eine andere Datenbankdatei öffnet. */
 import { useState } from 'react';

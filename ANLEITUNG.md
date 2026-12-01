@@ -36,7 +36,7 @@
 4. Projektstruktur
 5. Datenmodell
 6. Seiten & Funktionen
-7. Vorlagen-Baukasten & PDF-Export (inkl. erzeugter LaTeX-Beispiele)
+7. Vorlagen-Baukasten & PDF-Export (Satz mit Typst seit §7.7; frühere LaTeX-Beispiele als Verlauf)
 8. Formel-Editor für eigene Kennzahlen
 9. Design-System (aus PowerAnalytic übernommen)
 10. Umsetzung in Phasen (fertige Prompts + Abnahme)
@@ -57,7 +57,7 @@
    ```bash
    xcode-select --install                                   # Apple-Entwicklerwerkzeuge
    /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-   brew install node                                        # Node (LTS ≥ 22); Tectonic holt npm run tectonic (§3.2)
+   brew install node                                        # Node (LTS ≥ 22); der PDF-Satz (Typst) ist eingebaut
    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh   # Rust (für Tauri)
    curl -fsSL https://claude.ai/install.sh | bash           # Claude Code, falls noch nicht installiert
    ```
@@ -76,8 +76,8 @@ Tipp: Nach jeder Phase die App selbst ausprobieren und erst dann die nächste Ph
 
 **In einem Satz:** Eine schöne, schnelle, rein lokale Mac-App, in der ich alle geschäftlichen Ein- und Ausgänge meines
 Kleingewerbes festhalte, Belege per Drag & Drop ablege (Betrag, Datum, Geschäft werden erkannt), Rechnungen und Quittungen
-mit laufender Nummer in einer **Eingabemaske** erstelle und direkt als PDF drucke (Vorlagen per **Baukasten**, LaTeX läuft
-unsichtbar im Hintergrund), sehe, wann ich bei welchem **Kunden** war, eine **Vorschau der nächsten 90 Tage** habe, mir **eigene
+mit laufender Nummer in einer **Eingabemaske** erstelle und direkt als PDF drucke (Vorlagen per **Baukasten**, der Satz mit Typst
+läuft unsichtbar im Hintergrund), sehe, wann ich bei welchem **Kunden** war, eine **Vorschau der nächsten 90 Tage** habe, mir **eigene
 Kennzahlen per Formel** baue und am Jahresende alles für die **EÜR** fertig habe, auch als **Export**.
 Also „Excel-Erfassung, nur in schön und mit Hirn“.
 
@@ -92,7 +92,7 @@ Das Menü hat genau fünf Punkte (alle im Prototyp zu sehen):
 |---|---|
 | **Ein- & Ausgänge** (Startseite) | ruhige Liste aller geschäftlichen Zahlungen (Datum · Beleg-Nr. · Beschreibung + Kunde/Geschäft · Kategorie · Zahlungsweg · Betrag), Filter, Suche. **Beleg-PDF aufs Fenster ziehen ⇒ Erfassen-Schublade öffnet sich vorausgefüllt** |
 | **Termine** | Kundentermine (Agenda), auf Wunsch mit **vorbereiteter Quittung**; nach dem Termin abhaken, dann „Quittung ausstellen“ über die Erfassen-Schublade; bei Absage wird die Vorbereitung verworfen |
-| **Belege** | Liste aller Belege nach laufender Nummer (Filter Alle · Offen · Bezahlt, Zeitraum Monat · Quartal · Jahr · Gesamt, Status per Klick aufs Badge), **Eingabemaske mit Live-Vorschau**, Pflichtangaben-Check, **GiroCode (QR)** auf der Rechnung, **Drucken / PDF**; Button **Vorlagen** führt zum **Baukasten** (Bausteine hinzufügen, entfernen, sortieren, einstellen; LaTeX nur als Experten-Ansicht) |
+| **Belege** | Liste aller Belege nach laufender Nummer (Filter Alle · Offen · Bezahlt, Zeitraum Monat · Quartal · Jahr · Gesamt, Status per Klick aufs Badge), **Eingabemaske mit Live-Vorschau**, Pflichtangaben-Check, **GiroCode (QR)** auf der Rechnung, **Drucken / PDF**; Button **Vorlagen** führt zum **Baukasten** (seit §7.9 Abschnitte-Editor: Design, Abschnitte an/aus, sortieren, Texte; Vorschau mit Typst) |
 | **Kunden** | jeder Kunde einer Quittung/Rechnung, mit **Verlauf**: wann man dort war, was gemacht wurde, Betrag, Beleg; Notiz („Hund im Garten“), Kontaktdaten. Keine Lieferanten |
 | **Auswertung** | **großer Umschalter** mit vier Reitern: **Überblick** (Status, Kennzahlen des Zeitraums, Diagramme, angeheftete Kennzahlen) · **Liquidität** (was in 30/60/90 Tagen rein- und rausgeht) · **Kennzahlen** (eigene Formeln, z. B. `TEILEN(GEWINN(); EINNAHMEN(); 0)`) · **Steuer & Export** (EÜR, Wareneingangsbuch, Kleinunternehmer-Check, CSV/PDF-Export) |
 | ⚙ **Einstellungen** (nur oben rechts) | Beleg bei Einnahmen (Quittung oder Rechnung), Firmendaten, Steuerstatus, Nummernkreise, Steuer-Kennwerte pro Jahr, Darstellung (Hell/Dunkel/System, Themes wie PowerAnalytic), Daten & Backup |
@@ -304,7 +304,8 @@ soll es aber leicht machen (keine Rechtsberatung):
   Übersicht führen (eine Seite: Kundenverwaltung/Rechnungen – Zweck, Datenarten, Fristen, Schutzmaßnahmen). Muster gibt es
   bei den Datenschutz-Aufsichtsbehörden; die App kann es später vorausgefüllt erzeugen (Backlog).
 - **Die App selbst** sendet keine Geschäftsdaten und hat kein Tracking. Ins Internet geht sie nur für die Update-Prüfung
-  (`latest.json` bei GitHub) und beim ersten PDF für die TeX-Pakete von Tectonic.
+  (`latest.json` bei GitHub). PDFs setzt Typst im Programm, ohne Netz (bis zum 30.11.2026 lud Tectonic beim ersten PDF
+  TeX-Pakete, ersetzt durch Typst, Entscheidung vom 30.11.2026).
 
 ---
 
@@ -321,13 +322,13 @@ soll es aber leicht machen (keine Rechtsberatung):
 | Daten | **SQLite** über `@tauri-apps/plugin-sql`, Migrationen in Rust. Kritische Mehrschritt-Vorgänge (Rechnung finalisieren, Storno, Festschreiben, Backup) als **Rust-Command mit Transaktion** | Lokal, robust, eine Datei |
 | Zustand | Zustand (UI) + TanStack Query (Daten-Cache, Invalidierung) | wie PowerAnalytic-Plan |
 | Routing | React Router (HashRouter) | einfach |
-| LaTeX | **Tectonic** (selbstständige XeTeX-Engine, lädt Pakete beim 1. Lauf und cacht sie) | Kein 5-GB-TeX-Live nötig |
-| Vorlagen | **Block-Baukasten** (eigene Komponenten, Sortieren mit `@dnd-kit/sortable`), LaTeX wird daraus erzeugt | Kein LaTeX-Wissen nötig |
+| PDF-Satz | **Typst** als Rust-Bibliothek im Prozess (§7.7; Schrift TeX Gyre Heros eingebettet). Bis 30.11.2026 Tectonic (LaTeX), ersetzt durch Typst (Entscheidung vom 30.11.2026) | Kein Sidecar, kein Netz, keine Paket-Downloads, gleiches PDF auf jedem Mac |
+| Vorlagen | **Abschnitte-Editor** mit festen Designs (§7.8, §7.9); früher Block-Baukasten mit erzeugtem LaTeX, ersetzt durch Typst (Entscheidung vom 30.11.2026) | Kein Satz-Wissen nötig |
 | QR-Code | eigener Encoder wie `prototyp/js/qr.js` (oder `qrcode-generator`), EPC-Inhalt selbst bauen | GiroCode, offline |
 | Formel-Editor | **CodeMirror 6** (einzeilig) + eigene Autovervollständigung | Hervorhebung, Fehlerstellen markieren |
 | PDF-Vorschau | **pdf.js** (`pdfjs-dist`), Seiten auf Canvas | Zoom, Seitenwechsel, Scrollposition halten |
 | Formeln | **Eigener kleiner Parser** (Lexer → Pratt-Parser → AST → Auswertung), **kein `eval`** | Sicher, deutsche Funktionsnamen, gute Fehlermeldungen |
-| Tests | Vitest (TS), `cargo test` (Rust) | Formel-Engine, Geldrechnung, Nummernkreise, LaTeX-Escaping |
+| Tests | Vitest (TS), `cargo test` (Rust) | Formel-Engine, Geldrechnung, Nummernkreise, Typst-Satz mit feindlichen Werten |
 | Verteilung | **`.app` in einer `.dmg`** (Tauri-Bundler), Apple Silicon (`aarch64`), optional Universal | Das macOS-Gegenstück zu einem AppImage: herunterladen, in „Programme“ ziehen, starten (§3.2) |
 | Updates | **`tauri-plugin-updater`** + `tauri-plugin-process`, signierte Update-Pakete, `latest.json` auf GitHub Releases oder eigenem Webspace | Updates aus der App heraus, Daten bleiben unangetastet (§3.2) |
 
@@ -357,10 +358,8 @@ Die **Datenbank nicht in iCloud Drive** legen (Sync kann SQLite beschädigen). B
 - **Menüleiste:** Ablage (Erfassen ⌘N, Quittung/Rechnung schreiben – öffnen dieselbe Erfassen-Schublade, Beleg importieren ⌘O –
   Dateiauswahl, danach dieselbe Schublade wie beim Datei-Drop, Export …, Nach Updates suchen …), **Bearbeiten-Menü
   unbedingt behalten**, sonst funktionieren ⌘C/⌘V/⌘Z in Eingabefeldern nicht. Darstellung (Hell/Dunkel ⇧⌘L, Seitenleiste ⌘\).
-- **Tectonic finden:** Mac-Apps erben den `PATH` der Shell nicht. In dieser Reihenfolge suchen: mitgeliefertes Sidecar
-  (§3.2, liegt als `tectonic` neben der App-Datei: `Kladdy.app/Contents/MacOS/tectonic`, in der Entwicklung
-  `src-tauri/target/debug/tectonic`), `/opt/homebrew/bin/tectonic`, `/usr/local/bin/tectonic`, sonst Pfad in den
-  Einstellungen.
+- **PDF-Satz:** Typst läuft als Bibliothek in der App (§7.7), es gibt kein externes Programm zu suchen. (Früher:
+  Tectonic als Sidecar, Homebrew oder Pfad in den Einstellungen; ersetzt durch Typst, Entscheidung vom 30.11.2026.)
 - **Browser-Features:** Mindestens macOS 14. `color-mix()` geht. `oklch(from …)` (relative Farben) erst ab Safari 18,
   daher den `color-mix`-Fallback für `--accent-2` behalten. `backdrop-filter` zusätzlich mit `-webkit-`-Präfix.
 - **Bauen:** `npm run tauri build` erzeugt `src-tauri/target/release/bundle/macos/Kladdy.app` und eine `.dmg`.
@@ -466,10 +465,14 @@ darum entfällt „Dennoch öffnen“, ohne dass `xattr` nötig ist. Das Skript 
 `Kladdy_<Version>_aarch64.dmg`; wer Ziel oder Namensschema der Release-Action ändert, passt es mit an.
 
 **Lizenz des Repositorys:** **MIT** (Datei `LICENSE` mit „Copyright (c) 2026 <Name>“) – einfach, mit allen Abhängigkeiten
-verträglich (Tauri MIT/Apache-2.0, Tectonic MIT, pdf.js Apache-2.0) und mit Gewährleistungsausschluss. Wer verhindern
+verträglich (Tauri MIT/Apache-2.0, Typst Apache-2.0, typst-as-lib MIT, TeX Gyre Heros GUST Font License, pdf.js Apache-2.0) und mit Gewährleistungsausschluss. Wer verhindern
 will, dass jemand eine veränderte Fassung geschlossen weiterverkauft, nimmt **GPL-3.0**. Die App zeigt unter
 „Über Kladdy“ → „Lizenzen“ die Lizenztexte der mitgelieferten Bibliotheken (z. B. erzeugt mit `cargo about` und
-`license-checker`), denn MIT/Apache verlangen, dass sie mitgeliefert werden.
+`license-checker`), denn MIT/Apache verlangen, dass sie mitgeliefert werden. **Umgesetzt (Grundliste, 30.11.2026):**
+Einstellungen › Updates › Karte „Lizenzen“ (`src/lib/lizenzen.ts`, Test `lizenzen.test.ts` gleicht mit `Cargo.lock` ab):
+TeX Gyre Heros (GUST Font License, Texte aus `src-tauri/schriften/`), Typst 0.15.1 (alle `typst-*`-Crates, Apache-2.0,
+The Typst Project Developers) und typst-as-lib 0.18.0 (MIT); Volltexte aufklappbar (`src/lizenzen/`). Offen: die
+vollständige, erzeugte Liste aller Bibliotheken (`cargo about`, npm, `NOTICE` von typst-assets).
 
 **Datenbank – ist eine bestimmte nötig?** Nein, es braucht **keinen Datenbank-Server** und nichts, was der Nutzer installieren
 muss. Empfohlen ist **SQLite**: eine einzelne Datei in `appDataDir()`, über `tauri-plugin-sql` direkt in die App eingebaut,
@@ -479,7 +482,9 @@ laufen – vorher Backup. Nicht empfohlen: Daten nur im `localStorage`/IndexedDB
 sichern) oder lose JSON-Dateien (keine Transaktionen). Später ist ein Sync (z. B. zweiter Mac) nachrüstbar, ohne die
 lokale Speicherung aufzugeben.
 
-**Tectonic mitliefern.** Auf fremden Macs gibt es kein Homebrew-Tectonic. Für die verteilte App Tectonic als **Sidecar**
+**Tectonic mitliefern** (Verlauf; ersetzt durch Typst im Prozess, Entscheidung vom 30.11.2026, §7.10: Sidecar,
+`scripts/tectonic-holen.sh`, `npm run tectonic` und `externalBin` sind entfernt, das Bundle ist rund 52 MB kleiner).
+Auf fremden Macs gibt es kein Homebrew-Tectonic. Für die verteilte App Tectonic als **Sidecar**
 bündeln (`"bundle": { "externalBin": ["binaries/tectonic"] }`, Datei `src-tauri/binaries/tectonic-aarch64-apple-darwin`);
 Tauri signiert sie mit. **Nicht** einfach die Homebrew-Datei kopieren: Sie lädt Bibliotheken aus `/opt/homebrew`
 (harfbuzz, icu4c, freetype …), die es auf anderen Macs nicht gibt. Ein eigenständiges Binary nehmen (z. B. aus den
@@ -506,7 +511,8 @@ kladdy/
 ├─ src-tauri/
 │  ├─ src/
 │  │  ├─ main.rs / lib.rs       ← Plugins, Menü, Commands registrieren
-│  │  ├─ latex.rs               ← compile_latex (Tectonic aufrufen, Log parsen)
+│  │  ├─ typst_beleg.rs         ← beleg_pdf, beleg_vorschau (Typst im Prozess, §7.7)
+│  │  ├─ pdf_cache.rs           ← PDF-Cache für Entwürfe/Muster, pdf_oeffnen
 │  │  ├─ belege.rs              ← Beleg kopieren, SHA-256, Pfad zurückgeben
 │  │  ├─ buchhaltung.rs         ← finalize_invoice, storno, festschreiben (Transaktionen)
 │  │  └─ backup.rs              ← VACUUM INTO + Belege zippen
@@ -525,10 +531,9 @@ kladdy/
 │  ├─ lib/
 │  │  ├─ db.ts · queries/*.ts
 │  │  ├─ money.ts · format.ts · dates.ts · numbering.ts
-│  │  ├─ latex/ escape.ts · daten-tex.ts · zahl-in-worten.ts
+│  │  ├─ typst/ druck.ts · befehle.ts · zahl-in-worten.ts
 │  │  ├─ formula/ lexer.ts · parser.ts · evaluate.ts · functions.ts · complete.ts
 │  │  └─ euer.ts · kleinunternehmer.ts · prognose.ts (Liquidität) · export.ts · afa.ts · fristen.ts
-│  ├─ templates/ rechnung-kleinunternehmer.tex · quittung.tex
 │  └─ seed/ demo-daten.ts
 └─ package.json
 ```
@@ -541,7 +546,7 @@ kladdy/
 -- Geld immer in Cent (INTEGER). Datum als 'YYYY-MM-DD'.
 CREATE TABLE einstellungen (schluessel TEXT PRIMARY KEY, wert TEXT NOT NULL);  -- JSON-Werte
 -- Firmendaten, ust_modus ('klein'|'regel'), beleg_art ('quittung'|'rechnung' = „Beleg bei Einnahmen“), Darstellung,
--- tectonic_pfad, backup_ordner, firmenlogo (Dateiname in <appDataDir>/assets/, z. B. logo-3f9a…png; leer = App-Symbol) …
+-- backup_ordner, firmenlogo (Dateiname in <appDataDir>/assets/, z. B. logo-3f9a…png; leer = App-Symbol) …
 
 CREATE TABLE steuer_parameter (jahr INTEGER, schluessel TEXT, wert TEXT, PRIMARY KEY (jahr, schluessel));
 
@@ -710,7 +715,7 @@ Regeln:
   dient nur Suche und Hinweis. **Stornobelege folgen derselben Regel** (Entscheidung vom 30.11.2026, `nummer_festlegen`
   in `rechnungen.rs`, gemeinsam mit dem Ausstellen; Kreis des Originals, Jahr von heute): eingetragene Nummer aus dem
   Storno-Dialog (`beleg_stornieren` mit `eigeneNummer`), sonst mit Automatik die nächste freie, sonst ohne Nummer ('');
-  Protokoll des Stornobelegs ebenso mit `nummer_manuell`/`nummer_doppelt`/`nummer_leer`. Jeder Wert ist in LaTeX (escape.ts),
+  Protokoll des Stornobelegs ebenso mit `nummer_manuell`/`nummer_doppelt`/`nummer_leer`. Jeder Wert ist im Typst-Satz (nur JSON-Daten, §7.7),
   Dateinamen (Ablage per sha256), `mailto:` (encodeURIComponent) und GiroCode (einzeilig, Längengrenze) sicher.
 - **Migration 0013** hebt nur das `UNIQUE` auf: Der Neubau der Tabelle wäre hier unsicher (in der Migrations-Transaktion
   bleibt `foreign_keys` an, `RENAME` zöge die Fremdschlüssel von Positionen, Buchungen, Belegen und Storni mit, `DROP`
@@ -819,7 +824,7 @@ Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration 
    wird gesperrt (tauri-plugin-sql nimmt die Migrationen vor dem Lauf aus seiner Liste, ein zweiter Versuch öffnete die
    halb umgestellte Datei sonst ohne Migrationen); ist alles migriert, darf es erneut versucht werden.
 7. **Dateien:** Kein Migrations- oder Update-Weg verschiebt oder löscht die Belegablage oder Logos (Migrationen sind
-   reines SQL; `remove_dir_all` gibt es im Produktionscode nur für den LaTeX-Arbeitsordner und die Demo-Daten, Test
+   reines SQL; `remove_dir_all` gibt es im Produktionscode nur für die Demo-Daten (der LaTeX-Arbeitsordner ist mit Tectonic entfallen), Test
    `nur_bekannte_stellen_loeschen_ordner`). Einstellungen › Daten › „Belegdateien prüfen“ (`belegdateien_pruefen`, nur
    lesend): jede Zeile in `belege` (Datei da? SHA-256 gleich?), das aktuelle Firmenlogo und die Logos in den
    Schnappschüssen ausgestellter Belege; Funde werden aufgelistet, nichts repariert. Eine Sicherung der Dateien selbst
@@ -898,11 +903,24 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      „Ohne Belegnummer – der Beleg wird ohne Nummer ausgestellt.“ (§5 Regeln). Mit eingeschalteter Automatik „Automatisch · …“ oder „Eigene Nummer“ und „erhält Nr.
      QU-2026-105“ (schon vergebene Nummern übersprungen); ohne Automatik verspricht keine Anzeige eine Nummer. Ein dezenter Hinweis bei Quittung + Bar: „Will der Kunde die Arbeitskosten absetzen
      (§ 35a)? Dann Rechnung – absetzbar nur bei Überweisung.“
-     **Positionen statt Beschreibung:** Bei „Beleg erstellen“ steht im Kasten eine Positionen-Liste wie in der Maske
-     (Beschreibung, Menge, Einzelpreis; Zeilen hinzufügen/entfernen, z. B. jedes Kfz einer Autoreinigung einzeln). Das Feld
-     „Beschreibung“ links entfällt; der Betrag oben ist die Summe der Positionen (bei genau einer Position mit Menge 1 direkt
-     eingebbar, er füllt deren Preis). Die Einnahme heißt wie die Positionen („Autoreinigung VW Golf und 2 weitere“, wie Rust
-     `buchungstext`). Bei „Offene Rechnung zuordnen“ und „Ohne eigenen Beleg“ bleibt die Beschreibung.
+     **Positionen statt Betrag und Beschreibung** (Entscheidung vom 01.12.2026, vorher standen Betrag und Positionen doppelt
+     da): Bei „Beleg erstellen“ steht oben links **an Stelle des Betragsfelds** eine Positionen-Liste wie in der Maske
+     (Beschreibung, Menge, Einheit, Einzelpreis, Zeilenbetrag; Zeilen hinzufügen/entfernen/umsortieren, z. B. jedes Kfz einer
+     Autoreinigung einzeln), darunter groß der **Gesamtbetrag** (nur Anzeige, mit „umsatzsteuerfrei nach § 19 UStG“ bzw. den
+     Steuerzeilen). Gebucht wird der Gesamtbetrag (Summe in ganzen Cent); ein zweites Betragsfeld gibt es nicht, das Feld
+     „Beschreibung“ entfällt. Bei „Offene Rechnung zuordnen“, „Nur buchen“ und Ausgaben bleiben Betragsfeld und Beschreibung.
+     **Wechsel ohne Verlust** (`lib/ertrag.ts` `zuPositionen`/`betragAusPositionen`): Betrag ⇒ Positionen: der Betrag wird
+     Preis der einzigen Position (Menge 1; die Beschreibung ihr Text, solange sie keinen hat), mehrere Positionen kommen
+     unverändert zurück; Positionen ⇒ Betragsfeld: dort steht ihre Summe, die Positionen bleiben im Zustand und sind beim
+     Zurückwechseln wieder da. Die Einnahme heißt wie die Positionen („Autoreinigung VW Golf und 2 weitere“, wie Rust
+     `buchungstext`).
+     **Aufteilung der Spalten** (Entscheidung vom 01.12.2026): **links alles, was man einträgt** – Typ, Betrag bzw.
+     Positionen mit Gesamtbetrag, Kategorie, Angaben (Datum, Leistungsdatum, Zahlungsziel, Kunde und direkt darunter die
+     **Anschrift des Kunden** bzw. „Anschrift aus der Kundenkartei“); **rechts nur Wahl und Einstellungen** – Bezahlt per,
+     „Beleg zur Einnahme“, Quittung | Rechnung, Vorlage, Status, Belegnummer mit Vorschlag und Hinweisen, Bank-Hinweise,
+     „Die Einnahme heißt …“, „Wird beim Speichern … ausgestellt“, „Unterschriebenes Exemplar anhängen“, Vorschau-Schalter.
+     Unter 1000 px stehen die Spalten untereinander, links zuerst. Fokus beim Öffnen bzw. bei einem Fehler zum Betrag: bei
+     Positionen die erste leere Beschreibung bzw. der erste leere Preis.
      **Daten:** Bei Rechnung heißt das Datum „Rechnungsdatum“, darunter **Leistungsdatum** (Standard = Rechnungsdatum,
      umschaltbar auf einen Zeitraum „von – bis“) und **Zahlungsziel** in Tagen (Standard aus Einstellungen → Belege) mit
      „fällig am …“; bei „bereits bezahlt“ der Hinweis Zahlungsdatum = Rechnungsdatum. Bei Quittung bleibt „Zahlungsdatum“
@@ -923,7 +941,7 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      Erlaubt sind **Quittung** oder **Rechnung „bereits bezahlt“** (keine offene Rechnung, kein Zuordnen – das Geld ist schon
      gebucht). Gleiche Bedienung wie beim Erfassen (Positionen, Vorlage, Anschrift, Leistungsdatum, Vorschau), vorbelegt mit
      einer Position aus Betrag und Text der Buchung; Kunde, Zahlungstag und Zahlungsweg kommen aus der Buchung. Der Betrag
-     oben bleibt der Betrag der Einnahme: Ergeben die Positionen eine andere Summe, steht die Meldung „Die Positionen ergeben …,
+     oben bleibt der Betrag der Einnahme (hier bleibt das Betragsfeld stehen, die Positionen stehen direkt darunter): Ergeben die Positionen eine andere Summe, steht die Meldung „Die Positionen ergeben …,
      die Einnahme beträgt … – bitte die Positionen anpassen oder den Betrag oben ändern.“ – nie eine stille Anpassung. Wer
      oben etwas ändert (Betrag, Kunde, Datum …), ändert die Buchung über den normalen Änderungsweg mit Protokoll.
      Speichern = **ein** Rust-Command `beleg_zu_buchung` in **einer** Transaktion: ggf. die Änderung der Buchung, dann
@@ -1027,7 +1045,7 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
 - **Eine Maske für alles** (`#/beleg/…`): Art-Umschalter (Quittung · Rechnung · Angebot · Eigenbeleg), Vorlagen-Auswahl, links
   das Formular (Kunde mit Vorschlägen aus den Kunden, Datum, Leistungszeitraum, Zahlungsziel ⇒ Fälligkeit, Betreff, Einleitung,
   **Positionen** mit Ziehen zum Umsortieren, Schlusstext), rechts die **Live-Papiervorschau** (skaliert auf die Spaltenbreite).
-  „Drucken / PDF“ druckt **nur** das Blatt in Originalgröße (A4 hochkant bzw. A5 quer); in der Mac-App erzeugt Tectonic das
+  „Drucken / PDF“ druckt **nur** das Blatt in Originalgröße (A4 hochkant bzw. A5 quer); in der Mac-App erzeugt Typst das
   PDF, danach der macOS-Druckdialog mit „Als PDF sichern“. ⌘P in der Maske druckt den Beleg.
 - **Pflichtangaben-Check** vor dem Finalisieren (§2.3): Fehlendes wird rot markiert.
 - **Finalisieren** (= Ausstellen; Knopf in der Maske, bei Quittung „Finalisieren & buchen“): vergibt die Nummer, erzeugt das
@@ -1068,11 +1086,14 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
 - **GiroCode (EPC-QR) auf der Rechnung**, ein-/ausschaltbar: Inhalt nach EPC069-12 Version 002, UTF-8, `SCT`, BIC,
   Name, IBAN, `EUR<Betrag>`, Verwendungszweck = Rechnungsnummer, max. 331 Byte, Fehlerkorrektur **M**. Darunter
   „Mit der Banking-App scannen und bezahlen“ und die IBAN. Fehler (z. B. IBAN-Prüfsumme) stehen im Formular, nie auf dem Blatt.
-  Für das PDF erzeugt die App den Code als PNG (`girocode.png`) neben `main.tex`, mit demselben Encoder wie in der Vorschau
+  Für das PDF erzeugt die App den Code als PNG (`girocode` im Typst-Auftrag, §7.7), mit demselben Encoder wie in der Vorschau
   (Prototyp: `prototyp/js/qr.js`, gegen zwei unabhängige Decoder getestet).
 
-### 6.7 Vorlagen (Baukasten) → siehe §7
-Erreichbar über den Button „Vorlagen“ auf Belege (kein eigener Menüpunkt), mit Rücklink. Im Seitenkopf ein Knopf je Art
+### 6.7 Vorlagen (Baukasten) → siehe §7, Editor seit Phase 2b §7.9
+Erreichbar über den Button „Vorlagen“ auf Belege (kein eigener Menüpunkt), mit Rücklink. Seit dem 30.11.2026
+(Entscheidung, §7.9) gibt es dort nur noch den Abschnitte-Editor mit Typst-Vorschau: links Design (Galerie, Logo,
+Akzentfarbe, Fußzeile) und Abschnitte (an/aus, sortieren, Texte), rechts die Vorschau mit Blanko · Beispiel · Letzter
+Beleg. Im Seitenkopf ein Knopf je Art
 („Quittung ausstellen“ · „Rechnung ausstellen“ · „Angebot schreiben“ · „Eigenbeleg ausstellen“), der den Beleg mit der
 gezeigten Vorlage beginnt – auf demselben Weg wie Belege › Neu (Quittung und Rechnung in der Erfassen-Schublade, sonst
 die Maske); ohne Datenbank gesperrt („Nur in der Mac-App“).
@@ -1164,8 +1185,8 @@ Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quitt
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
 PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Nummernkreise**
 (Schalter für die automatische Vergabe, Muster mit Vorschau; Suche findet auch „Belegnummern“. Entscheidung vom 30.11.2026: kurzer Name wie in Lexware Office und sevDesk, „Belegnummern & Nummernkreise“ wurde in der Seitenleiste abgeschnitten) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
-Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. Kein Tectonic mehr: es gehört zu Kladdy, fehlt es, sagt die Meldung „Bitte Kladdy neu installieren“; PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
-laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen).
+Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. kein Tectonic mehr: der Satz mit Typst ist eingebaut, PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
+laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen: §3.2).
 
 **Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
 automatisch gespeichert“ (Entscheidung vom 30.11.2026).
@@ -1244,6 +1265,11 @@ Festgehaltene Entscheidungen aus den Bewertungsrunden (Ledger außerhalb des Rep
 ## 7. Vorlagen-Baukasten & PDF-Export
 
 ### 7.0 Grundidee: Bausteine statt LaTeX schreiben
+> **Abgelöst (Entscheidung vom 30.11.2026):** Gedruckt wird mit Typst (§7.7), bearbeitet wird im Abschnitte-Editor
+> (§7.8 Modell, §7.9 Seite). Der Bausteinkasten unten bleibt als Beschreibung von `bloecke_json` (wird beim Lesen
+> übersetzt) und von Schnappschuss Version 1. Weiter gültig aus §7.0: eigene Vorlagen, aktive Vorlage je Art,
+> Umbenennen, Entfernen, Pflichtangaben-Check, Firmendaten- und Nummernformat-Schublade.
+
 Belege (Rechnung, Quittung, Angebot, Eigenbeleg) werden aus **Bausteinen** zusammengesetzt. Niemand muss LaTeX schreiben.
 Eine Vorlage ist eine geordnete Liste von Bausteinen mit Einstellungen, gespeichert als JSON (`vorlagen.bloecke_json`):
 
@@ -1403,6 +1429,10 @@ Danach geht es wie unten weiter mit `daten.tex` + Tectonic. Beispiel für das Er
 regelmäßig vergleichen (Test: dieselbe Rechnung als HTML-Screenshot und als PDF-Rendering nebeneinander).
 
 ### 7.1 Prinzip: erzeugte Vorlage + erzeugte Datendatei
+> **Ersetzt durch Typst (Entscheidung vom 30.11.2026):** §7.1 bis §7.6 beschreiben den früheren LaTeX-Satz mit
+> Tectonic. Er ist seit Phase 3 des Umstiegs entfernt (§7.10); gesetzt wird mit Typst (§7.7). Die Abschnitte bleiben
+> als Verlauf und als Beschreibung der alten Vorlagen und Schnappschüsse der Version 1 (deren Inhalt `ausBausteinen`
+> für Typst übersetzt).
 
 Die App schreibt bei jedem Erzeugen in einen temporären Ordner:
 - `main.tex` = **aus den Bausteinen erzeugt** (§7.0)
@@ -1612,10 +1642,269 @@ Guten Tag,\par\smallskip
 \end{document}
 ```
 
-`\BetragInWorten` erzeugt die App (`lib/latex/zahl-in-worten.ts`, mit Tests: 0, 1, 16, 21, 100, 101, 1.000, 1.001, 153,50 €
+`\BetragInWorten` erzeugt die App (heute `src/lib/zahl-in-worten.ts`, im Typst-Auftrag `betrag_in_worten`; mit Tests: 0, 1, 16, 21, 100, 101, 1.000, 1.001, 153,50 €
 ⇒ „einhundertdreiundfünfzig Euro und fünfzig Cent“).
 
+### 7.7 Typst-Umstieg, Phase 1 (Entscheidung vom 30.11.2026)
+
+**Entscheidung:** Belege werden künftig mit **Typst** gesetzt, eingebunden als Rust-Bibliothek und im Prozess der App
+ausgeführt. Kein Sidecar, kein Netz, keine Paket-Downloads. Phase 2 ersetzt den Baukasten (§7.0) durch **feste Designs**
+mit wenigen Einstellungen (Design je Art, Logo an/aus, Akzentfarbe, Einleitung, Schlusstext, Fußzeile, GiroCode an/aus).
+**Stand Phase 2b (§7.9):** Ausstellen, „PDF nachholen“, Entwürfe, Blanko-Formulare und alle Vorschauen laufen über
+Typst. LaTeX/Tectonic (§7.1 bis §7.6) ist seit Phase 3 entfernt (§7.10).
+
+**Engine** (`src-tauri/src/typst_beleg.rs`): `typst-as-lib` 0.18.0 ohne Features mit `typst`, `typst-layout`,
+`typst-pdf`, `typst-svg` 0.15.1, alle **exakt** festgelegt (ein Typst-Update kann den Satz verändern; GoBD: ein Nachdruck
+soll aussehen wie das Original). Eine Engine für die ganze Laufzeit (`LazyLock`), Satz in `spawn_blocking`.
+Befehle: `beleg_pdf` (PDF/A-3b mit Tags, ohne Zeitstempel: gleicher Auftrag ⇒ gleiche Bytes; Dokumentdatum = Belegdatum)
+und `beleg_vorschau` (eine SVG je Seite). Fehler kommen als deutscher Satz zurück. Satzzeit nach dem Aufwärmen:
+deutlich unter 200 ms je Beleg (Messung: Test `satzzeit`).
+
+**Schriften:** TeX Gyre Heros 2.004 (GUST e-foundry), vier Schnitte, per `include_bytes!` fest im Programm
+(`src-tauri/schriften/`, Prüfsummen in `LIESMICH.txt`). Systemschriften werden nie gelesen, also sieht jedes PDF auf
+jedem Mac gleich aus. Lizenz: GUST Font License (= LPPL 1.3c), Texte liegen daneben. **Für die Liste „Über Kladdy“ →
+„Lizenzen“** (§3.2): „TeX Gyre Heros, © 2006, 2009 B. Jackowski und J. M. Nowacki (im Auftrag der TeX-Nutzergruppen),
+GUST Font License, unverändert“.
+
+**Datenvertrag** (`BelegDruck`, TS-Gegenstück `src/lib/typst/druck.ts`, Abbildung `belegDruck(doc, vorlage, optionen)`):
+`version` (2, seit Phase 2a), `art`, `design` (`klassisch` je Art, `formular` nur Quittung), `entwurf`, `storniert`,
+`gestaltung` {`akzent` '#rrggbb' (schon abgedunkelt wie §7.5), `logo`, `girocode_mm` (18 bis 45), `fusszeile`},
+`abschnitte` (geordnet, Texte schon aufgelöst, §7.8) und `dokument` mit **fertig formatierten Texten** (de-DE, echtes Minus, IBAN in
+Vierergruppen): Titel, Nummer und Beschriftung, Datum (`datum` und `datum_iso`), Leistung, Fälligkeit, Betreff, `storno`,
+Firma, Kunde (Schnappschuss, `anzeige` „Barverkauf“), Positionen (Menge, Einheit, Einzelpreis, Gesamt, `ust`), Summen
+(`zeilen` für Netto/USt, `gesamt`), Betrag in Worten, Steuerhinweis, Zahlung (`quittiert`, `verwendungszweck`),
+Zahlungsweg, Quittung (`fuer`, `buchung_nr`), Eigenbeleg (`untertitel`, `grund`, `gebucht_als`), Unterschrift
+(`ort_datum`). Dazu als Bytes: `logo` (PNG/JPEG) und `girocode` (PNG aus `girocodePng`). Geld wird nur im Frontend in
+Cent gerechnet; die Vorlagen rechnen und formatieren nichts. Rust lehnt unbekannte Felder ab, prüft Art, Design,
+Farbe, Datum, Zahlungsweg, Größen (höchstens 500 Positionen, 5.000 Zeichen je Text, Logo 5 MB) und Bildformate und
+entfernt Steuerzeichen. Ein gemeinsamer Beispielauftrag (`src-tauri/src/typst_beleg/beispiel-auftrag.json`) wird von
+Vitest (gleich `belegDruck`) und cargo test (setzt ihn) geprüft.
+
+**Kein Escaping, sondern Trennung:** Die Vorlagen (`src-tauri/typst/*.typ`, per `include_str!` fest im Programm) enthalten
+keine Belegdaten und werden nie aus Nutzerwerten zusammengesetzt. Der Auftrag kommt als JSON-Bytes in `sys.inputs.daten`
+und wird mit `json(...)` gelesen; jeder Wert wird nur als Text gesetzt (`txt` in `kladdy.typ`), nie als Markup oder Code.
+Werte wie `#panic("x")`, `]`, `$`, `\`, `@ref`, `<label>`, `*`, `_`, Backticks oder „Müller & Söhne 100%“ erscheinen
+wörtlich (Tests `feindliche_werte_werden_woertlich_gedruckt`). Sehr lange Wörter bekommen alle 24 Zeichen eine
+unsichtbare Umbruchstelle. **Regel: nie einen Nutzerwert in eine `.typ`-Quelle schreiben, nie `eval`.**
+
+**Designs:** `klassisch-a4.typ` (Rechnung, Angebot: Fensteranschrift DIN 5008, Belegdaten, Titel, Einleitung,
+Positionen mit wiederholtem Tabellenkopf, Summe, Steuerhinweis, Zahlung mit GiroCode, Schlusstext, Fußzeile auf jeder
+Seite, „Seite x von y“ ab zwei Seiten), `klassisch-a5.typ` (Quittung und Eigenbeleg, A5 quer wie bisher, Logo vor dem
+Titel), `formular.typ` (Quittung als Quittungsblock mit gestricheltem Rahmen). Akzentfarbe, Wasserzeichen ENTWURF bzw.
+STORNIERT und Logo wie bisher.
+
+Tests: `cargo test typst_beleg` (jede Art × Design, Kleinunternehmer/Regelbesteuerung, mit/ohne Logo und GiroCode,
+Entwurf/ausgestellt, 1 und 60 Positionen, Seitenzahlen, Texte, nur Heros, keine fehlenden Zeichen, feindliche Werte,
+Fehler), `src/lib/typst/druck.test.ts`. Muster-PDFs: `KLADDY_TYPST_MUSTER=<ordner> cargo test muster_pdfs -- --ignored`.
+
+### 7.8 Typst-Umstieg, Phase 2a: Abschnitte statt Bausteine (Entscheidung vom 30.11.2026)
+
+**Entscheidungen:** (1) Feste Designs: Rechnung und Angebot `klassisch`, Quittung `klassisch` und `formular`,
+Eigenbeleg `klassisch`. (2) Statt des Bausteinkastens ein einfacher Baukasten aus **geordneten Abschnitten**, die man
+ein- und ausschaltet und umsortiert; Pflichtabschnitte sind je Art gesperrt. Je Vorlage dazu: Design, Akzentfarbe
+(optional, sonst die der App), Logo an/aus, eigene Zeile in der Fußzeile. (3) Bestehende Vorlagen bleiben:
+`bloecke_json` wird nie gelöscht oder überschrieben, sondern beim Lesen übersetzt; das neue Modell steht in der neuen
+Spalte `vorlagen.abschnitte_json` (Migration 0014). (4) Ausgestellte Belege ändern sich nie: Neue Belege frieren
+Schnappschuss Version 2 ein, „PDF nachholen“ für ältere Belege (Version 1) übersetzt deren Bausteine beim Lesen.
+
+**Modell** (`src/lib/vorlagen/abschnitte.ts`, Tests `abschnitte.test.ts`):
+`BelegVorlage` = { `version` 1, `design`, `gestaltung` { `akzent` '#rrggbb' | null, `logo`, `fusszeile` },
+`abschnitte`: `Abschnitt[]` }, `Abschnitt` = { `typ`, `an`, `text`? (Markup mit Platzhaltern und `<b>`, `<i>`, `<u>`),
+`girocode`? (nur Zahlung) }. Typen: `betreff`, `einleitung`, `quittungsangaben` (nur Quittung), `eigenbelegangaben`
+(nur Eigenbeleg), `positionen`, `summe`, `betrag_in_worten`, `zahlung` (nur Rechnung, nie auf dem Storno),
+`freitext` (als einziger mehrfach, höchstens 20), `schlusstext`, `gruss`, `unterschrift`, `datenschutz` (nicht auf dem
+Eigenbeleg). `normalisieren` bringt jede Liste in die gültige Form (Unbekanntes weg, jeder Typ außer Freitext genau
+einmal, Pflicht an, Fehlendes nach fester Reihenfolge ergänzt); `vorlagePruefen` prüft vor dem Speichern (höchstens
+40 Abschnitte, 5.000 Zeichen je Text, Fußzeile 300 Zeichen, Farbe #rrggbb).
+
+**Gesperrte Pflichtabschnitte** (`PFLICHT_ABSCHNITTE`, in Rust `pflicht_abschnitte`, fehlende hängt Rust an):
+
+| Art | Pflicht |
+|---|---|
+| Rechnung | Positionen, Gesamtbetrag |
+| Angebot | Positionen, Gesamtbetrag |
+| Quittung | Quittungsangaben |
+| Eigenbeleg | Eigenbeleg-Angaben, Unterschrift |
+
+Nummer, Datum, Steuernummer, § 19-Hinweis bzw. Steuerangaben, Aussteller und Empfänger druckt der Rahmen des Designs
+immer; sie sind keine Abschnitte.
+
+**Übersetzung alter Vorlagen** (`ausBausteinen(art, bausteine)`, reine Funktion, beim Lesen; Reihenfolge bleibt,
+ausgeblendete Bausteine werden `an: false`):
+
+| Alter Baustein | Neues Modell |
+|---|---|
+| `kopf`, `firmenblock` (mit Logo) | Design-Rahmen; Logo ⇒ Gestaltung „Logo an“ |
+| `rahmen` + Firmenkopf in Versalien (Quittung) | Design `formular` |
+| `absenderzeile`, `anschrift_meta`, `titel`, `steuerhinweis`, `fusszeile` | Design-Rahmen (entfällt als Abschnitt) |
+| `trennlinie`, `abstand` | entfällt (Abstände und Linien setzt das Design) |
+| `betreff` | Betreff (Text bleibt) |
+| `text` mit `{einleitung}` (erster) | Einleitung |
+| `text` mit `{schlusstext}` (erster) | Schlusstext |
+| übriger `text` | Freitext (Text bleibt, auch leer) |
+| `positionen`, `summe` | Positionen, Gesamtbetrag |
+| `betrag_worte` | Betrag in Worten |
+| `zahlung` | Zahlung & GiroCode (Text; GiroCode = `qr`) |
+| `quittung_felder`, `eigenbeleg_felder` | Quittungs- bzw. Eigenbeleg-Angaben; „Betrag in Worten“ darin ⇒ eigener Abschnitt direkt dahinter |
+| `gruss`, `datenschutz`, `unterschrift` | gleichnamiger Abschnitt (Text bleibt) |
+| Unbekanntes | entfällt (in `bloecke_json` bleibt es) |
+
+Einstellungen, die nur das Aussehen eines Bausteins betrafen (Größen, Linien, Spalten, Beschriftungen, Stil),
+entfallen. `druckBausteine(art, vorlage)` beschreibt umgekehrt, was ein Design mit seinen Abschnitten druckt, als
+Bausteine: Damit laufen Pflichtangaben-Check (`pflicht.ts`), GiroCode- und Bankhinweise unverändert gegen das, was
+wirklich gedruckt wird.
+
+**Datenbank:** Migration **0014** `vorlagen_abschnitte`: `ALTER TABLE vorlagen ADD COLUMN abschnitte_json TEXT`
+(nullable, sonst nichts). NULL = noch kein neues Modell ⇒ Übersetzung von `bloecke_json`. Geschrieben nur über
+`speichereVorlageAbschnitte` (normalisiert, geprüft, protokolliert, `bloecke_json` unberührt). Tests:
+`migration_0014_nur_neue_spalte` (alle Werte gleich, genau eine neue Spalte, alle NULL, `bloecke_json` unverändert,
+GoBD-Sperren greifen weiter, Integrität sauber) und die Fixture-Leiter `fixtures_ueberleben_alle_migrationen` mit
+der neuen Fixture `kladdy-v0013` (eigene Vorlagen „Quittungsblock“ und „Rechnung mit Gruß“ als aktive, Belege mit
+Schnappschuss Version 1, doppelte und leere Nummer, Entwurf).
+
+**Schnappschuss** (`rechnungen.snapshot_json`, geschrieben von `rechnungen.rs` beim Ausstellen):
+
+- Version 2 (neu): `{ "version": 2, "design", "gestaltung", "abschnitte", "dokument" }`. Das Frontend schickt in
+  `AusstellenEingabe.vorlage` die Vorlage wie gedruckt; Rust prüft, dass `design` ein Text, `gestaltung` ein Objekt und
+  `abschnitte` eine Liste mit `typ` je Eintrag ist, und friert sie ein. Texte bleiben mit Platzhaltern, aufgelöst wird
+  aus dem eingefrorenen `dokument` (wie bisher bei den Bausteinen). Die App-Akzentfarbe beim Ausstellen steht wie
+  bisher in `dokument.akzent`.
+- Version 1 (ältere Belege): `{ "version": 1, "dokument", "bausteine" }`, bleibt unverändert; `schnappschussLesen`
+  übersetzt die Bausteine mit `ausBausteinen`.
+- `AusstellenEingabe` nimmt genau eins von `vorlage` und `bausteine` (sonst Fehler). Der Storno kopiert den Schnappschuss
+  des Originals samt Version und ändert nur `dokument`.
+
+**Satz:** `druckAbschnitte` löst die Texte im Frontend auf (Platzhalter, „ bis zum {faellig}“ entfällt ohne
+Fälligkeit, leere Texte fallen weg) und schickt sie als Läufe { `text`, `fett`, `kursiv`, `unterstrichen`, `entwurf` }.
+Rust prüft streng (unbekannte oder für die Art nicht vorgesehene Abschnitte, doppelte, mehr als 60 Abschnitte oder 400
+Läufe ⇒ deutscher Fehler), die Vorlagen setzen die Abschnitte in Reihenfolge (`abschnitte-fuer`, `laeufe` in
+`kladdy.typ`). Ein Absturz im Satz wird abgefangen (`panic = "unwind"` im Release-Profil, `catch_unwind` in
+`geschuetzt`): Die App läuft weiter, der Nutzer bekommt eine Meldung.
+
+**Aufrufer:** Ausstellen (Beleg-Maske, Erfassen-Schublade, Beleg zu einer Buchung) schickt `vorlage`; „PDF nachholen“
+und Storno-PDF setzen mit `belegPdfTypst` aus dem Schnappschuss; Entwürfe gehen über `beleg_pdf` mit `ablage` in den
+Cache (nie in die Belegablage) und werden mit `pdf_oeffnen` geöffnet. Die Vorlagen-Seite setzt ihr PDF und seit
+Phase 2b auch Blanko-Formulare mit Typst (§7.9).
+
+**Live-Vorschau** (`src/components/belege/TypstVorschau.tsx`): SVG je Seite aus `beleg_vorschau`, ~150 ms nach der
+letzten Änderung, als Bild (Blob-URL); veraltete Antworten fallen weg, bei einem Fehler bleibt die letzte gelungene
+Vorschau stehen, darunter die Meldung. Ersetzt das HTML-Blatt in Beleg-Maske (auch für ausgestellte Belege und
+„Groß ansehen“) und Erfassen-Schublade; seit Phase 2b auch auf der Vorlagen-Seite (§7.9).
+
+Tests: `abschnitte.test.ts`, `druck.test.ts`, `muster.test.ts` (alte Vorlagen als Auftrag),
+`belegpdf.test.ts`, `belegpdf-typst.test.ts`, `queries/vorlagen.test.ts`, `cargo test typst_beleg`,
+`cargo test rechnungen` (`schnappschuss_vorlage_genau_eins`). Muster: `KLADDY_TYPST_MUSTER=<ordner> npx vitest run
+src/lib/typst/muster.test.ts`, dann `KLADDY_TYPST_MUSTER=<ordner> cargo test muster_pdfs -- --ignored`.
+
+### 7.9 Typst-Umstieg, Phase 2b: Abschnitte-Editor, Blanko mit Typst (Entscheidung vom 30.11.2026)
+
+**Entscheidungen:** (1) Der Abschnitte-Editor ist der **einzige** Editor auf der Vorlagen-Seite. Alter Baustein-Editor,
+HTML-Blatt mit Bearbeiten im Blatt, LaTeX-Ansicht und Tectonic-Hinweis sind von der Seite entfernt
+(`BlattGross.tsx` gelöscht); die Vorschau ist `TypstVorschau`. (2) Die Designs bleiben fest; einstellbar sind nur
+Abschnitte und Gestaltung. (3) Gespeichert wird nur noch `abschnitte_json` (`speichereVorlageAbschnitte`), nie
+`bloecke_json`. Gelesen wird `abschnitte_json`, wenn vorhanden, sonst die Übersetzung von `bloecke_json` (§7.8).
+Übersetzte Vorlagen behalten die Logo-Einstellung der Übersetzung. (4) Blanko-Formulare setzt Typst.
+(5) Einmaliger Hinweis nach dem Umstieg.
+
+**Seite** (`src/pages/Vorlagen.tsx`, Logik `src/lib/vorlagen/editor.ts`, Tests `editor.test.ts`):
+
+- Kopf: Art-Umschalter, „Quittung ausstellen“ usw. (wie §6.7). Leiste: Auswahl der Vorlage (Designs und eigene),
+  „Neue Vorlage …“ (Name, Stand der gezeigten), Umbenennen, Entfernen (archiviert, mit Rückgängig), „Diese verwenden“.
+  Adresse `?art=` und `?design=` (Design-Schlüssel oder `eigen:<id>`), zuletzt gezeigte je Art im localStorage.
+- Karte **Design**: Galerie der Designs der Art als kleine Typst-Bilder (erste Seite mit Beispieldaten, App-Farbe, je
+  Eingabe einmal gesetzt und im Speicher gemerkt). Bei einem mitgelieferten Design zeigt ein Klick das andere Design,
+  bei einer eigenen Vorlage wechselt er deren Design (Abschnitte, Texte und Gestaltung bleiben, `designWechseln`).
+  Darunter **Logo drucken** (mit Hinweis, wenn kein Logo hinterlegt ist), **Eigene Akzentfarbe** (aus = App-Farbe,
+  an = Farbwähler, gespeichert als #rrggbb) und **Eigene Zeile in der Fußzeile** (höchstens 300 Zeichen).
+- Karte **Abschnitte**: geordnete Liste. Je Zeile Griff (Ziehen mit Zeiger-Ereignissen; mit Fokus auf dem Griff
+  verschieben ↑/↓), Name mit Kurzinfo (Platzhalter als ‹Marke›), Knöpfe nach oben/unten, Schalter an/aus.
+  Pflichtabschnitte (§7.8) haben statt des Schalters ein Schloss mit Begründung als Tooltip (Rechnung: § 14 Abs. 4
+  UStG; Angebot: ohne Positionen und Summe kein Angebot; Quittung: Quittungsangaben; Eigenbeleg: Angaben und
+  Unterschrift); verschieben geht. Klick auf die Zeile klappt sie auf: Text mit dem Format-Editor (fett, kursiv,
+  unterstrichen; Betreff einzeilig) und „Daten einfügen“ (Platzhalter), bei der Zahlung der Schalter „GiroCode
+  drucken“, beim Freitext „Freitext entfernen“ (mit Rückgängig an dieselbe Stelle). „Freitext hinzufügen“ setzt einen
+  leeren Freitext unter den aufgeklappten bzw. hinter den letzten eingeschalteten Abschnitt (höchstens 20).
+  „Zurücksetzen“ (nur eigene Vorlagen) holt die Standardabschnitte ihres Designs; Gestaltung bleibt, mit Rückgängig.
+- Darunter nächste Nummer mit Link zum Nummernformat (Schublade) und der Pflichtangaben-Check (`druckBausteine`).
+- Rechts: „Vorschau mit Blanko · Beispiel · Letzter Beleg“ (je Art gemerkt), Firmendaten (Schublade), „Groß ansehen“,
+  „Blanko drucken“ (`Kladdy-Blanko-<Art>.pdf`) bzw. „Drucken / PDF“ (`Kladdy-Vorlage-<Art>.pdf`), beides mit Typst
+  über `entwurfOeffnenAls`, nie in die Belegablage.
+
+**Speichern:** Mitgelieferte Designs bleiben unverändert. Die erste Änderung an einem Design legt sofort eine eigene
+Vorlage an (`vorlageAnlegen(art, vorlage, { aktivieren })`: Name „Meine Quittung“ usw., bei Bedarf mit Nummer; war das
+Design aktiv, wird die neue Vorlage aktiv); der Editor bleibt dabei offen. Danach speichert die Seite entprellt
+(600 ms, beim Verlassen sofort) mit `speichereVorlageAbschnitte`: normalisiert, geprüft, `basis` = Design, protokolliert
+(nur `abschnitte_json` und `basis`). `vorlageAnlegen` schreibt `abschnitte_json` und, weil die Spalte NOT NULL ist,
+in `bloecke_json` einmalig die Bausteine, die das Design druckt (`druckBausteine`); danach wird `bloecke_json` nie
+wieder geschrieben. `VorlagenWahl.design` einer eigenen Vorlage ist das Design ihres Modells. Im Browser ohne
+Datenbank wird nichts gespeichert.
+
+**Hinweis nach dem Umstieg:** Gibt es mindestens eine nicht entfernte eigene Vorlage ohne `abschnitte_json`
+(also nur übersetzt) und ist die Einstellung `vorlagen_umstieg_gesehen` nicht `true`, zeigt die App einmal beim Start
+einen Toast „Deine Vorlagen wurden in den neuen Baukasten übernommen. Bitte einmal kurz ansehen.“ mit „Ansehen“ (öffnet
+die erste betroffene Vorlage) und „Verstanden“; die Vorlagen-Seite zeigt denselben Hinweis mit den Namen als Links.
+„Verstanden“ (Toast oder Seite) schreibt `vorlagen_umstieg_gesehen = true`; danach erscheint er nie wieder. Wer jede
+Vorlage einmal ändert, sieht ihn auch nicht mehr (`ladeUmstiegHinweis`, `umstiegHinweisNoetig`).
+
+**Blanko mit Typst:** `blankobeleg(art, firma, ust)` liefert das Dokument, `belegDruck` setzt daraus mit `blanko: true`
+einen Auftrag ohne Werte: kein Wasserzeichen, keine Nummer, Platzhalter in Texten werden zu Schreiblinien (Lauf
+`luecke: true`), Positionen als leere Zeilen, Zahlungsweg und Quittungsangaben als Ankreuzfelder und Linien, kein
+GiroCode. Firmendaten, Logo, Steuerhinweis und Gestaltung druckt es wie sonst. Alle Arten und Designs.
+
+**Satz-Details aus Phase 2b:** Auf A5 (Quittung, Eigenbeleg) steht die eigene Fußzeile im Seitenfuß. Die Unterschrift
+hält mindestens 3 mm Abstand. Der Muster-Auftrag rechnet den Betrag in Worten aus der Summe.
+**A5 auf eine Seite** (Entscheidung vom 01.12.2026): Eine normale Quittung (bis drei Positionen, kurzer Freitext,
+Unterschrift oben oder unten, mit Logo und eigener Fußzeile) passt in beiden Designs auf eine Seite; Platz ist für
+vier Positionen. Dafür ist der Satz kompakter: `klassisch` setzt die Buchungs-Nr. als vierte Kachel neben Betrag,
+Datum und Zahlungsart, „Ausgestellt von“ (mit Inhaber und Steuernummer) als ein Absatz in 8 pt, Kacheln und
+Abschnitte mit etwas weniger Abstand, oberer Rand 10 mm. `formular` setzt den Firmenkopf in zwei Zeilen unter dem
+Namen (Inhaber und Anschrift; Steuernummer, Telefon, E-Mail), die Buchungs-Nr. rechts neben den Gesamtbetrag und
+etwas weniger Abstand um die Unterschrift. Längere Quittungen laufen auf weitere Seiten mit „Seite x von y“.
+Tests `quittung_a5_passt_auf_eine_seite`, `lange_quittung_auf_mehreren_seiten`.
+
+Tests: `editor.test.ts` (umsortieren, Sperre, Texte, GiroCode, Freitexte, Design, Gestaltung, Zurücksetzen, Hinweis),
+`queries/vorlagen.test.ts` (Anlegen mit Modell, Vorrang `abschnitte_json` vor `bloecke_json`, `bloecke_json` bleibt
+beim Speichern unberührt, Designwechsel setzt `basis`, Hinweis), `eigene.test.ts`, `druck.test.ts` (Blanko),
+`cargo test typst_beleg` (Blanko je Art und Design, Fußzeile A5, Seitenumbruch).
+
+**Phase 3:** erledigt, siehe §7.10.
+
+### 7.10 Typst-Umstieg, Phase 3: LaTeX und Tectonic entfernt (Entscheidung vom 30.11.2026)
+
+**Entscheidung:** Typst ist der einzige Satz. LaTeX, Tectonic und das alte Editor-Modell sind aus App, Build und CI
+entfernt. Keine Migration, keine Schemaänderung: Spalten und gespeicherte Daten bleiben, wie sie sind.
+
+**Entfernt:**
+- Build: Tectonic-Sidecar (`bundle.externalBin`, `src-tauri/binaries/`, `scripts/tectonic-holen.sh`,
+  `npm run tectonic`, `beforeDevCommand`/`beforeBuildCommand` ohne Tectonic-Schritt, `.gitignore`-Einträge),
+  Tectonic-Schritte in CI und Release. Das Bundle wird dadurch rund 52 MB kleiner.
+- Rust: `tectonic.rs`, `latex.rs` (`compile_latex` und die `tectonic_*`-Commands). Was davon gebraucht wird, steht in
+  `pdf_cache.rs`: PDF-Cache `<App-Cache>/pdf/` mit geprüften Namen, atomarem Ablegen und `pdf_oeffnen`.
+  `demo.rs` setzt keinen `tectonic_pfad` mehr.
+- Frontend: `src/lib/latex/` (Escaping, `daten.tex`, `main.tex`, Hervorhebung, Kompilieren), das HTML-Blatt
+  `Blatt.tsx`, `baukasten.ts`, `firmenblock.ts`, Logo- und Feldhilfen nur für LaTeX/Blatt, die schwebende
+  Formatleiste des Blatts (`FormatEditor` hat nur noch die feste Leiste), das GiroCode-SVG fürs Blatt,
+  `VorlagenWahl.bausteine` und der `bausteine`-Weg von `AusstellenEingabe` (Rust lehnt ihn ab, `vorlage` ist Pflicht).
+  `zahl-in-worten.ts` liegt jetzt unter `src/lib/`.
+
+**Bleibt (mit Grund):**
+- Bausteinmodell zum Lesen: `bausteine.ts` (Katalog, `bausteineAusJson`, `aufloesen`, `nurErlaubte`), `standard.ts`,
+  `meta.ts` (Beschriftungen), `ausBausteinen` und `druckBausteine` in `abschnitte.ts`. Alte eigene Vorlagen stehen in
+  `bloecke_json`, ausgestellte Belege vor Phase 2a in Schnappschüssen der Version 1; beides wird beim Lesen für Typst
+  übersetzt und muss genauso nachdruckbar bleiben (GoBD). Der Pflichtangaben-Check arbeitet weiter auf
+  `druckBausteine`. `EigeneVorlage.bausteine` bleibt für die Übersetzung.
+- Datenbank: Spalten `bloecke_json` (NOT NULL, `vorlageAnlegen` schreibt sie einmalig) und alte Einstellung
+  `tectonic_pfad` in bestehenden Datenbanken (wird nie mehr gelesen; ausgelieferte Migrationen und Fixtures bleiben).
+- `qr.ts` (`qrSvg`/`qrPfad`) als getestete Bibliothek.
+
+**Lizenzen:** Tectonic ist nicht mehr in der Liste; neu sind TeX Gyre Heros, Typst und typst-as-lib (§3.2).
+
+Tests: `rechnungen::tests::schnappschuss_vorlage_nur_version_2` (alter Aufruf mit `bausteine` wird abgelehnt),
+`storno_behaelt_schnappschuss_version_1`, `belegpdf-typst.test.ts` („Version 1“ setzt über Typst),
+`pdf_cache::tests`, `lizenzen.test.ts`, Fixture-Leiter `fixtures_ueberleben_alle_migrationen`.
+
 ---
+
 
 ## 8. Formel-Editor für eigene Kennzahlen
 
@@ -1995,6 +2284,10 @@ kbd { font: 600 .7rem var(--font); color: var(--muted); border: 1px solid var(--
 .input:focus, .select:focus, .textarea:focus { border-color: var(--accent-line); background: var(--surface); box-shadow: 0 0 0 4px var(--accent-soft); }
 .input.invalid { border-color: var(--neg); box-shadow: 0 0 0 4px color-mix(in oklab, var(--neg) 15%, transparent); }
 .money-input { height: 56px; font-size: 1.6rem; font-weight: 700; letter-spacing: -.02em; text-align: right; font-variant-numeric: tabular-nums; }
+/* Feld mit Einheit dahinter („€“, „%“, „Tage“): .input-wrap + .suffix. Zahlenfelder darin ohne Spinner (er läge unter
+   der Einheit, ↑/↓ zählen weiter); längere Einheiten wie „Tage“ mit .einheit-lang (Entscheidung vom 01.12.2026) */
+.input-wrap .input[type="number"] { appearance: textfield; }
+.input-wrap.einheit-lang .input { padding-right: 52px; }
 
 /* Fortschritt (Kleinunternehmer-Grenze) */
 .progress { height: 8px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
@@ -2068,6 +2361,9 @@ Petrol-Verlauf `#0b6a77` → `#435e8b` (Standard-Schema, fest – folgt nicht de
 Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nennt die Abnahme-Punkte → du startest die App (`npm run tauri dev`) und prüfst → Commit.
 
 ### Stand (04.11.2026)
+> Einträge zu LaTeX, Tectonic, `Blatt.tsx` und `baukasten.ts` beschreiben den Stand vor dem Umstieg auf Typst; ersetzt
+> durch Typst (Entscheidung vom 30.11.2026, §7.7 bis §7.10).
+
 - **Veröffentlicht:** v1.0.0 (13.10.2026) mit Phase 0, Einstellungs-Seite, Updater, CI und Release-Action
   (Ablauf: `RELEASE.md`; nur von Hand, Release-Commits liegen nur auf den Tags, `main` behält 0.1.0).
 - **Phase 1 in Teilen (je ein PR):**
@@ -2401,7 +2697,7 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
   Ziehen in der Bausteinliste geht weiter; „PDF“ zeigt fett/kursiv/unterstrichen wie die Vorschau (auch Quittung
   „Formular“); ein Kunde „<b>Test</b>“ erscheint wörtlich; ⌘K und ⌘N funktionieren weiter, auch während ein Text bearbeitet
   wird; Einfügen von formatiertem Text aus einer anderen App kommt als reiner Text an.
-- **Tectonic mitgeliefert** (§3.1, §3.2) – **erledigt (Branch `tectonic-mitgeliefert`)**: Sidecar über
+- **Tectonic mitgeliefert** (§3.1, §3.2) – **erledigt (Branch `tectonic-mitgeliefert`), später ersetzt durch Typst (Entscheidung vom 30.11.2026, §7.10)**: Sidecar über
   `bundle.externalBin` (`binaries/tectonic`), geholt von `scripts/tectonic-holen.sh` (Tectonic 0.17.0, feste SHA-256,
   idempotent). `tectonic.rs`: `mitgeliefert()` = `tectonic` neben `current_exe()` (`sidecar_neben`, getestet), eine
   gemeinsame Meldung `NICHT_GEFUNDEN` für Einstellungen und `compile_latex` ohne Terminal-Anleitung (neu installieren
@@ -2513,6 +2809,7 @@ KU-Status springt bei Demo-Daten korrekt um · Liquidität: Regler wirken sofort
 und Planposten überein · keine Statistik außerhalb der Auswertung.
 
 ### Phase 3 – Belege, Baukasten-Vorlagen, PDF, GiroCode
+(Verlauf: LaTeX/Tectonic im Prompt ist ersetzt durch Typst, Entscheidung vom 30.11.2026, §7.7 bis §7.10.)
 > Setze Phase 3 um: Rust-Command `compile_latex` (§7.2, Tectonic-Suche aus §3.1); `daten.tex`-Erzeugung + LaTeX-Escaping +
 > Zahl-in-Worten mit Tests; Bausteine nach §7.0 mit je HTML-Darstellung (Vorschau) und LaTeX-Schnipsel (PDF), Standardvorlagen
 > für Rechnung/Quittung/Angebot/Eigenbeleg (Aussehen wie §7.5/§7.6 und Prototyp) – erzeugte Vorlagen **kompilieren und reparieren**;
@@ -2541,7 +2838,7 @@ vorausgefüllt.
 Zeitraumwechsel aktualisiert alle Kennzahlen.
 
 ### Phase 5 – Steuer & Export, Backup, GoBD
-> Setze Phase 5 um: Reiter „Steuer & Export“ nach §6.9.4 (EÜR-Tabelle mit Monatsspalten, PDF über eine LaTeX-Vorlage „EÜR-Bericht“,
+> Setze Phase 5 um: Reiter „Steuer & Export“ nach §6.9.4 (EÜR-Tabelle mit Monatsspalten, PDF über eine Typst-Vorlage „EÜR-Bericht“,
 > CSV; ELSTER-Ausfüllhilfe mit Kopier-Knöpfen nach §2.9; Wareneingangsbuch; Kleinunternehmer-, Gewerbesteuer- und IHK-Check mit
 > nächster Frist aus §2.7; ZIP-Export; Anlagen & AfA mit automatischen AfA-Buchungen; Jahresabschluss-Assistent);
 > Festschreiben mit SQLite-Triggern; Storno-Buchungen; Backup nach §6.10 (VACUUM INTO + Belege als ZIP, täglich automatisch,
@@ -2555,7 +2852,7 @@ am ⚙, auf einem USB-Stick ⇒ keine Warnung · Kunde mit Buchung von 2014 läs
 
 ### Phase 6 – Download & Updates
 > Setze Phase 6 nach §3.2 um: Bundle-Identifier festlegen, Ad-hoc-Signatur (`signingIdentity: "-"`), `.dmg` bauen;
-> Tectonic als Sidecar bündeln; `tauri-plugin-updater` + `tauri-plugin-process` mit Update-Schlüssel, `createUpdaterArtifacts`,
+> (Tectonic als Sidecar: entfallen, Typst ist eingebaut, §7.10); `tauri-plugin-updater` + `tauri-plugin-process` mit Update-Schlüssel, `createUpdaterArtifacts`,
 > Endpoint auf `latest.json`; Update-Prüfung beim Start (max. 1×/Tag) und im Menü „Nach Updates suchen …“, Toast mit
 > „Was ist neu“, Backup vor dem Update, Fortschritt, Neustart; GitHub-Action `tauri-action`, die bei einem Versions-Tag
 > `.dmg`, Update-Paket und `latest.json` als Release veröffentlicht; `minimumSystemVersion` 14.0; Installationsbefehl im `README.md` (`scripts/installieren.sh`, §3.2, erledigt);
@@ -2607,7 +2904,7 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
   nur Zahlungsweg (bar/bank/paypal). Logo = Startseite; Einstellungen nur über ⚙.
 - Diagramme: eigene SVG-Komponenten nach §9.6. Plus/Minus nie nur über Farbe.
 - Formeln: eigener Parser, niemals eval/new Function.
-- LaTeX: Nutzerwerte immer über lib/latex/escape.ts. Tectonic nur mit --untrusted aufrufen.
+- Typst: Nutzerwerte nur als JSON-Eingabedaten, nie in Typst-Quelltext einsetzen. Schriften eingebettet, keine Systemschriften.
 - Kunden immer per ID verknüpfen, nie per Name. Kundenfelder: Vorschläge „Name · K-0012“, bei gleichem Namen nachfragen.
 - GoBD: Festgeschriebene/finalisierte Daten nie ändern oder löschen → Storno. Jede Änderung ins Protokoll.
   Belegnummern trägt standardmäßig der Nutzer ein; doppelte Nummern und unübliche Zeichen sind nur Hinweise
@@ -2623,7 +2920,7 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
 - Jede Migration: Fixture-Leiter-Test muss grün sein; ausgelieferte Migrationen nie ändern; gefährliche Statements nur mit
   Marker und eigenem Test (§5 „Datensicherheit bei Migrationen und Updates“).
 - Updates: Update-Schlüssel nie ins Repository; Version in tauri.conf.json und package.json gleich halten.
-- Datenschutz: kein Tracking, keine Telemetrie, keine externen Schriften. Netz nur für Update-Prüfung und Tectonic-Pakete.
+- Datenschutz: kein Tracking, keine Telemetrie, keine externen Schriften. Netz nur für Update-Prüfung.
   Kunden mit Buchungen/Belegen erst nach Fristablauf anonymisieren (§2.10), nie vorher löschen.
 - Tests: Vitest für lib/*, cargo test für Rust. Vor jedem Commit: npm run typecheck && npm test.
 - Nach jeder Phase: App mit `npm run tauri dev` starten und Prüfpunkte nennen.
@@ -2674,7 +2971,7 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
 - Tauri 2 Konfiguration (`trafficLightPosition`, `createUpdaterArtifacts`, `externalBin`): https://v2.tauri.app/reference/config/
 - Tauri 2 Updater (Schlüssel, `latest.json`, Berechtigungen): https://v2.tauri.app/plugin/updater/
 - Tauri-CLI 2.6.0 (Warnung bei Identifier mit Endung `.app`): https://v2.tauri.app/release/tauri-cli/v2.6.0/
-- Homebrew-Formel Tectonic (Abhängigkeiten): https://formulae.brew.sh/formula/tectonic
+- Homebrew-Formel Tectonic (Abhängigkeiten; Verlauf, ersetzt durch Typst 30.11.2026): https://formulae.brew.sh/formula/tectonic
 - Kleinunternehmerregelung 2026, Grenzen 25.000/100.000 €: https://kostenlose-erechnung.de/ratgeber/kleinunternehmerregelung-2026/
 - Kleinunternehmer 2026 Pflichten: https://pandotax.de/gruender/kleinunternehmerregelung-2026-umsatzgrenze-pflichten/
 - Kleinunternehmer Steuer, Kleingewerbe vs. Kleinunternehmer: https://selbststaendigkeit.de/buchhaltung-fuer-gruender/kleinunternehmer-steuer/

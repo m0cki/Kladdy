@@ -25,7 +25,7 @@ function TageFeld({ id, wert, onSpeichern }: { id: string; wert: number; onSpeic
   useEffect(() => setText(String(wert)), [wert]);
   const ungueltig = !/^\d{1,3}$/.test(text.trim()) || Number(text) > 365;
   return (
-    <div className="input-wrap set-tage">
+    <div className="input-wrap einheit-lang set-tage">
       <input
         id={id}
         className={`input num ${ungueltig ? 'invalid' : ''}`}

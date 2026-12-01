@@ -56,7 +56,7 @@ export const NUMMER_NAMEN: Readonly<Record<NummernkreisId, string>> = {
 export const KREIS_REIHENFOLGE: readonly NummernkreisId[] = ['buchung', 'quittung', 'rechnung', 'angebot', 'eigenbeleg', 'kunde'];
 
 const PLATZHALTER = /\{([^{}]*)\}/g;
-/** Zeichen außerhalb der Platzhalter: Buchstaben (auch Umlaute), Ziffern und - _ / . (keine Leerzeichen, nichts für LaTeX/Dateinamen Heikles). */
+/** Zeichen außerhalb der Platzhalter: Buchstaben (auch Umlaute), Ziffern und - _ / . (keine Leerzeichen, nichts für Dateinamen Heikles). */
 const ERLAUBT = /^[\p{L}\d\-_/.]*$/u;
 const MAX_LAENGE = 40;
 

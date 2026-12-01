@@ -7,10 +7,8 @@ import {
   logoAusPfaden,
   logoAusWert,
   logoTyp,
-  vorlageZeigtLogo,
   zielMass,
 } from './firmenlogo';
-import { standardVorlage } from './vorlagen/standard';
 
 const NAME = `logo-${'0123456789abcdef'.repeat(4)}.png`;
 
@@ -58,18 +56,6 @@ describe('Firmenlogo', () => {
       expect(z.hoehe).toBeLessThanOrEqual(LOGO_MAX_HOEHE);
       expect(Math.abs(z.breite / z.hoehe - w / h) / (w / h)).toBeLessThan(0.02);
     }
-  });
-
-  it('Kopf mit Logo: Standard bei Rechnung und Angebot, nicht bei der Quittung', () => {
-    expect(vorlageZeigtLogo(standardVorlage('rechnung'))).toBe(true);
-    expect(vorlageZeigtLogo(standardVorlage('angebot'))).toBe(true);
-    expect(vorlageZeigtLogo(standardVorlage('quittung'))).toBe(false);
-    expect(vorlageZeigtLogo([{ typ: 'kopf' }])).toBe(true);
-    expect(vorlageZeigtLogo([{ typ: 'kopf', logo: false }])).toBe(false);
-    expect(vorlageZeigtLogo([{ typ: 'kopf', aus: true }])).toBe(false);
-    // Firmenkopf (Text): Logo nur, wenn eingeschaltet (Standard aus, auch im Design „Formular“)
-    expect(vorlageZeigtLogo(standardVorlage('quittung', 'formular'))).toBe(false);
-    expect(vorlageZeigtLogo([{ typ: 'firmenblock', logo: true }])).toBe(true);
   });
 
   it('von mehreren gezogenen Dateien das erste Bild', () => {

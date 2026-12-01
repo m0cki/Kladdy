@@ -6,19 +6,36 @@
  * Auswahl „Vorlage“ in Beleg-Maske und Erfassen-Schublade. Ein Entwurf merkt sich weiter `vorlage_id` (eigene Vorlage,
  * sonst NULL) und `entwurf_json.vorlage_design` (Design bzw. Basis der eigenen Vorlage).
  * Reine Funktionen: Liste bauen, aktive Vorlage auflösen, Auswahl finden, Namen prüfen. Tests: eigene.test.ts */
-import { STANDARD_NAME } from './baukasten';
+import { ausBausteinen, standardVorlageNeu, type BelegVorlage } from './abschnitte';
 import type { Baustein } from './bausteine';
 import type { Belegart } from './dokument';
-import { STANDARD_DESIGN, designSchluessel, designsFuer, istDesign, standardVorlage } from './standard';
+import { STANDARD_DESIGN, designFuer, designSchluessel, designsFuer, istDesign } from './standard';
+
+/** Name der eigenen Kopie je Art (Tabelle `vorlagen`, lib/queries/vorlagen.ts). */
+export const EIGENER_NAME: Readonly<Record<Belegart, string>> = {
+  rechnung: 'Meine Rechnung',
+  quittung: 'Meine Quittung',
+  angebot: 'Mein Angebot',
+  eigenbeleg: 'Mein Eigenbeleg',
+};
+
+// wie das erste mitgelieferte Design jeder Art – einheitlich „Klassisch“ (Quittung hat dazu „Formular“)
+export const STANDARD_NAME = 'Klassisch';
+
+/** Name der eigenen Kopie eines Designs: „Meine Quittung“ (klassisch), „Meine Quittung (Formular)“ (andere). */
+export const eigenerName = (art: Belegart, design: string = STANDARD_DESIGN): string =>
+  design === STANDARD_DESIGN ? EIGENER_NAME[art] : `${EIGENER_NAME[art]} (${designFuer(art, design).name})`;
 
 /** Eigene Vorlage einer Belegart (Zeile der Tabelle `vorlagen`). */
 export interface EigeneVorlage {
   id: number;
   name: string;
   art: Belegart;
-  /** Design, von dem sie stammt (Spalte `basis`; „Zurücksetzen“ nimmt dessen Bausteine) */
+  /** ihr Design (Spalte `basis`; beim Speichern des Modells mitgeführt) */
   basis: string;
   bausteine: Baustein[];
+  /** neues Modell aus `abschnitte_json` (Migration 0014); fehlt es, gilt die Übersetzung der Bausteine (§7.8) */
+  modell?: BelegVorlage | null;
   /** entfernt (Spalte `archiviert`, Migration 0011): nicht mehr wählbar, Verweise von Belegen bleiben gültig */
   archiviert: boolean;
 }
@@ -29,10 +46,11 @@ export interface VorlagenWahl {
   schluessel: string;
   /** null = Design aus dem Code, sonst `vorlagen.id` */
   id: number | null;
-  /** Schlüssel des Designs bzw. Basis der eigenen Vorlage (entwurf_json.vorlage_design) */
+  /** Schlüssel des Designs bzw. das Design, mit dem die eigene Vorlage druckt (entwurf_json.vorlage_design) */
   design: string;
   name: string;
-  bausteine: Baustein[];
+  /** Vorlage für den Typst-Satz: Design aus dem Code bzw. `abschnitte_json`, sonst aus den Bausteinen übersetzt */
+  vorlage: BelegVorlage;
   /** die Vorlage, die neue Belege der Art nehmen (Einstellung 'vorlagen_design'); genau eine je Art */
   aktiv: boolean;
   /** entfernte eigene Vorlage: nur dabei, damit Entwürfe, die sie nutzen, sie weiter zeigen */
@@ -70,6 +88,9 @@ export const istWaehlbar = (art: Belegart, schluessel: unknown, eigene: readonly
 export const aktiverSchluessel = (art: Belegart, roh: unknown, eigene: readonly Pick<EigeneVorlage, 'id' | 'archiviert'>[]): string =>
   istWaehlbar(art, roh, eigene) ? roh : designSchluessel(art, roh);
 
+/** Typst-Vorlage einer eigenen Vorlage: gespeichertes neues Modell, sonst die Bausteine übersetzt (bloecke_json bleibt). */
+export const eigeneTypstVorlage = (v: Pick<EigeneVorlage, 'art' | 'bausteine' | 'modell'>): BelegVorlage => v.modell ?? ausBausteinen(v.art, v.bausteine);
+
 /** Reihenfolge: mitgelieferte Designs wie im Code, dann eigene Vorlagen nach Name (de), entfernte zuletzt. */
 export function wahlListe(art: Belegart, eigene: readonly EigeneVorlage[], aktiv: string): VorlagenWahl[] {
   const designs: VorlagenWahl[] = designsFuer(art).map((d) => ({
@@ -77,22 +98,26 @@ export function wahlListe(art: Belegart, eigene: readonly EigeneVorlage[], aktiv
     id: null,
     design: d.schluessel,
     name: designName(art, d.schluessel),
-    bausteine: standardVorlage(art, d.schluessel),
+    vorlage: standardVorlageNeu(art, d.schluessel),
     aktiv: d.schluessel === aktiv,
   }));
   const sortiert = eigene
     .filter((v) => v.art === art)
     .slice()
     .sort((a, b) => Number(a.archiviert) - Number(b.archiviert) || a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }) || a.id - b.id);
-  const mine: VorlagenWahl[] = sortiert.map((v) => ({
-    schluessel: eigenSchluessel(v.id),
-    id: v.id,
-    design: designSchluessel(art, v.basis),
-    name: v.name,
-    bausteine: v.bausteine,
-    aktiv: !v.archiviert && eigenSchluessel(v.id) === aktiv,
-    ...(v.archiviert ? { archiviert: true } : {}),
-  }));
+  const mine: VorlagenWahl[] = sortiert.map((v) => {
+    const vorlage = eigeneTypstVorlage(v);
+    return {
+      schluessel: eigenSchluessel(v.id),
+      id: v.id,
+      // das Design, mit dem sie druckt (gespeichertes Modell bzw. Übersetzung der Bausteine)
+      design: designSchluessel(art, vorlage.design),
+      name: v.name,
+      vorlage,
+      aktiv: !v.archiviert && eigenSchluessel(v.id) === aktiv,
+      ...(v.archiviert ? { archiviert: true } : {}),
+    };
+  });
   return [...designs, ...mine];
 }
 

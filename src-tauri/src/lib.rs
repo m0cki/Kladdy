@@ -1,6 +1,7 @@
 //! Kladdy – Tauri-Hülle.
 //! Hier werden Plugins, die native Menüleiste und Commands registriert.
 
+mod atomar;
 mod belege;
 mod buchungen;
 mod datenbank;
@@ -10,15 +11,15 @@ mod datenpruefung;
 mod demo;
 mod firmenlogo;
 mod kunden;
-mod latex;
 mod liquiditaet;
 #[cfg(test)]
 mod migrationsschutz;
 mod nummern;
+mod pdf_cache;
 mod rechnungen;
 mod sicherungen;
-mod tectonic;
 mod termine;
+mod typst_beleg;
 
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -166,6 +167,8 @@ pub fn run() {
             firmenlogo::firmenlogo_quelle_lesen,
             firmenlogo::firmenlogo_ablegen,
             firmenlogo::firmenlogo_lesen,
+            typst_beleg::beleg_pdf,
+            typst_beleg::beleg_vorschau,
             kunden::kunde_anlegen,
             kunden::kunde_aendern,
             kunden::kunde_notiz,
@@ -178,11 +181,7 @@ pub fn run() {
             liquiditaet::wiederkehrend_aendern,
             liquiditaet::wiederkehrend_aktiv,
             liquiditaet::wiederkehrend_loeschen,
-            tectonic::tectonic_suchen,
-            tectonic::tectonic_pfad_pruefen,
-            tectonic::tectonic_pruefen,
-            latex::compile_latex,
-            latex::pdf_oeffnen,
+            pdf_cache::pdf_oeffnen,
             rechnungen::beleg_entwurf_speichern,
             rechnungen::beleg_entwurf_loeschen,
             rechnungen::beleg_ausstellen,
@@ -211,7 +210,7 @@ pub fn run() {
         // Updates aus der App heraus (§3.2): Prüfen/Laden/Installieren und danach Neustart.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        // Dateiauswahl für Belege (⌘O „Beleg importieren“, Klick auf die Dropzone) und den Tectonic-Pfad
+        // Dateiauswahl für Belege (⌘O „Beleg importieren“, Klick auf die Dropzone)
         .plugin(tauri_plugin_dialog::init())
         .menu(build_menu)
         .on_menu_event(|app, event| {

@@ -6,7 +6,6 @@ import {
   bereichErsetzen,
   ersetzteZeilen,
   formatieren,
-  hatFormatierung,
   hatStil,
   klartext,
   laenge,
@@ -16,9 +15,7 @@ import {
   serialisieren,
   stilBei,
   textLaeufe,
-  trimmen,
   zeichenLoeschen,
-  zeilenMarkup,
   type Lauf,
 } from './formatierung';
 
@@ -73,7 +70,6 @@ describe('Markup schreiben (feste Form)', () => {
 
   it('Zeilenumbrüche stehen außerhalb der Tags (jede Zeile vollständig)', () => {
     expect(normalisieren('<b>a\nb</b>')).toBe('<b>a</b>\n<b>b</b>');
-    expect(zeilenMarkup('<b>a\r\nb</b>\nc')).toEqual(['<b>a</b>', '<b>b</b>', 'c']);
   });
 
   it('Rundreise: lesen ∘ schreiben ist stabil (auch bei wirrem Markup)', () => {
@@ -103,10 +99,8 @@ describe('Markup schreiben (feste Form)', () => {
     }
   });
 
-  it('Klartext ohne Tags, Platzhalter als {name}; hatFormatierung', () => {
+  it('Klartext ohne Tags, Platzhalter als {name}', () => {
     expect(klartext('<b>Umsatzsteuerfrei</b> gemäß <u>§ 19</u> UStG, {kunde}')).toBe('Umsatzsteuerfrei gemäß § 19 UStG, {kunde}');
-    expect(hatFormatierung('a <b> b')).toBe(false);
-    expect(hatFormatierung('<i>x</i>')).toBe(true);
   });
 });
 
@@ -156,11 +150,6 @@ describe('Rechnen mit Stellen (Editor)', () => {
     expect(r.stellen).toEqual([0, 7, 7, 8]);
     expect(r.geaendert).toBe(true);
     expect(platzhalterErkennen([t('ohne')], [2]).geaendert).toBe(false);
-  });
-
-  it('trimmen über Läufe hinweg', () => {
-    expect(serialisieren(trimmen(parsen('<b>  Tel. </b>{telefon} '))) ).toBe('<b>Tel. </b>{telefon}');
-    expect(trimmen(parsen(' <i> </i> '))).toEqual([]);
   });
 });
 

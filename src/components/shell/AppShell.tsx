@@ -3,6 +3,7 @@
  * wurde oder die automatische Sicherung beim Start nicht geklappt hat (lib/sicherungen.ts). Passt die Datenbank nicht
  * zu dieser Version oder fehlen nach dem Update Daten, liegt die Sperrseite über allem (DatenbankSperre).
  * Nach einem Update mit wichtigen Neuerungen einmal der Hinweis „Neu in Kladdy“ (NeuigkeitenDialog, nie über der Sperrseite).
+ * Nach dem Umstieg auf den neuen Vorlagen-Baukasten der Hinweis, die übernommenen Vorlagen anzusehen (bis „Verstanden“).
  * Datei-Drop aufs Fenster: lib/belegablage.ts (Overlay „Beleg hier ablegen“).
  * Globale Kürzel: In der Mac-App gehören ⌘N, ⌘O, ⇧⌘L und ⌘\ dem nativen Menü (Events über lib/menu.ts);
  * im Browser (npm run dev) übernimmt sie der Tastatur-Handler hier. ⌘K (Suche) ist immer Sache der Oberfläche. */
@@ -19,6 +20,9 @@ import { bereichPfad, isEinstellungen } from '../../lib/einstellungen-index';
 import { startBericht, wenigerDatenText, wiederhergestelltText } from '../../lib/sicherungen';
 import { autoCheckOnStart } from '../../lib/updates';
 import { neuigkeitenBeimStart } from '../../lib/neuigkeiten';
+import { ladeUmstiegHinweis, umstiegHinweisGesehen } from '../../lib/queries/vorlagen';
+import { UMSTIEG_TEXT, UMSTIEG_TOAST } from '../../lib/vorlagen/editor';
+import { eigenSchluessel } from '../../lib/vorlagen/eigene';
 import { useUi } from '../../store/ui';
 import { Toasts } from '../ui/Toasts';
 import { Sidebar } from './Sidebar';
@@ -55,6 +59,45 @@ export function AppShell() {
   // gesperrt (DatenbankSperre), wird nichts gezeigt und nichts gemerkt – dann beim nächsten Start.
   useEffect(() => {
     if (datenbankVerfuegbar()) void datenbank().then(() => neuigkeitenBeimStart(), () => undefined);
+  }, []);
+  // Hinweis nach dem Umstieg auf den neuen Vorlagen-Baukasten (Typst, Phase 2b): solange eigene Vorlagen ohne neues
+  // Modell da sind und er nicht weggeklickt ist (Einstellung 'vorlagen_umstieg_gesehen'; die Vorlagen-Seite zeigt ihn auch)
+  useEffect(() => {
+    if (!datenbankVerfuegbar()) return;
+    void datenbank()
+      .then(() => ladeUmstiegHinweis())
+      .then((liste) => {
+        const erste = liste[0];
+        if (!erste) return;
+        const ui = useUi.getState();
+        const weg = () => {
+          const t = useUi.getState().toasts.find((x) => x.key === UMSTIEG_TOAST);
+          if (t) useUi.getState().dismissToast(t.id);
+        };
+        ui.showToast({
+          key: UMSTIEG_TOAST,
+          text: UMSTIEG_TEXT,
+          icon: 'info',
+          sticky: true,
+          actions: [
+            {
+              label: 'Ansehen',
+              run: () => {
+                weg();
+                navRef.current(`/belege/vorlagen?${new URLSearchParams({ art: erste.art, design: eigenSchluessel(erste.id) }).toString()}`);
+              },
+            },
+            {
+              label: 'Verstanden',
+              run: () => {
+                weg();
+                void umstiegHinweisGesehen().catch(() => undefined);
+              },
+            },
+          ],
+        });
+      })
+      .catch(() => undefined);
   }, []);
   // Sicherung vor einem Datenbank-Update fehlgeschlagen? Die Datenbank bleibt dann zu (§5) – Toast bleibt stehen
   useEffect(() => {

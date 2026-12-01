@@ -10,8 +10,8 @@
  *   vorhanden und unübliche Zeichen nur als Hinweis), gesetzt beim Ausstellen in Rust (passt sie zum Muster und liegt
  *   nicht darunter, läuft der Zähler dahinter weiter).
  * - Ausstellen = Finalisieren (bei Quittung „Finalisieren & buchen“, Eigenbeleg „Buchen“): Rust vergibt die Nummer,
- *   legt ggf. den Kunden an, friert Dokument und Bausteine ein und bucht die Zahlung – eine Transaktion; danach setzt
- *   Tectonic das PDF aus dem Schnappschuss und Rust legt es ab. Vorher Pflichtangaben-Check (§2.3) und Kundenklärung.
+ *   legt ggf. den Kunden an, friert Dokument und Vorlage ein und bucht die Zahlung – eine Transaktion; danach setzt
+ *   Typst das PDF aus dem Schnappschuss und Rust legt es ab. Vorher Pflichtangaben-Check (§2.3) und Kundenklärung.
  * - Kunde per ID („Name · K-0012“), bei gleichem Namen wird nachgefragt (wie in der Erfassen-Schublade).
  * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js (renderBeleg); Logik in lib/rechnungen.ts. */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -30,7 +30,7 @@ import type { Firma } from '../lib/firma';
 import { ibanFormat } from '../lib/firma';
 import { girocodeFuer, girocodeMoeglich, vorlageZeigtGirocode } from '../lib/girocode/girocode';
 import { kundeOeffnen } from '../lib/kunden-schublade';
-import { betragInWorten } from '../lib/latex/zahl-in-worten';
+import { betragInWorten } from '../lib/zahl-in-worten';
 import { inTauri } from '../lib/menu';
 import { formatBetrag, parseBetrag } from '../lib/money';
 import { OHNE_NR, eigeneNummerPruefen, istAusgestellt, naechsteFreieNummer, nummerText, type EigeneNummerPruefung, type Nummernkreis, type VorhandeneBelege } from '../lib/numbering';
@@ -97,12 +97,11 @@ import {
 } from '../lib/vorlagen/dokument';
 import { KLEINBETRAG_STANDARD_CENT, pflichtCheck, type Pflichtangabe } from '../lib/vorlagen/pflicht';
 import { waehlbar, wahlFinden, wahlName } from '../lib/vorlagen/eigene';
-import { standardVorlage } from '../lib/vorlagen/standard';
+import { druckBausteine, standardVorlageNeu, type BelegVorlage } from '../lib/vorlagen/abschnitte';
 import { heute as heuteIso } from '../lib/zeitraum';
 import { useUi } from '../store/ui';
-import { BlattGross } from '../components/belege/BlattGross';
 import { akzentPapier } from '../lib/settings';
-import { BlattVorschau } from '../components/belege/Blatt';
+import { TypstGross, TypstVorschau } from '../components/belege/TypstVorschau';
 import { StatusKnopf, statusAktionAusfuehren } from '../components/belege/BelegStatus';
 import { belegDialog } from '../components/belege/BelegDialog';
 import { NummerFeld } from '../components/belege/NummerFeld';
@@ -345,8 +344,12 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
   const vorlagen = stamm.vorlagen[art];
   // eigene Vorlage über die ID, sonst das Design (alte Entwürfe ohne Design: 'klassisch'); sonst die aktive
   const gewaehlt = wahlFinden(vorlagen, { id: form.vorlageId, design: form.vorlageDesign }) ?? vorlagen.find((v) => v.aktiv) ?? vorlagen[0];
-  const bausteine: Baustein[] = ausgestellt ? ausgestellt.bausteine : (gewaehlt?.bausteine ?? standardVorlage(art));
-  const gedruckt = useMemo(() => bausteineFuer(doc, bausteine).filter((b) => istBausteinTyp(b.typ)), [doc, bausteine]);
+  // Vorlage für den Typst-Satz: ausgestellt die eingefrorene (Schnappschuss), sonst die gewählte (§7.8)
+  const vorlage: BelegVorlage = ausgestellt ? ausgestellt.vorlage : (gewaehlt?.vorlage ?? standardVorlageNeu(art));
+  // was das Design mit diesen Abschnitten druckt, als Bausteine (Pflichtangaben-Check, GiroCode-Hinweise)
+  const gedruckt = useMemo(() => bausteineFuer(doc, druckBausteine(doc.art, vorlage)).filter((b) => istBausteinTyp(b.typ)), [doc, vorlage]);
+  // Akzentfarbe: ausgestellt die von damals, sonst die der App (die Vorlage kann eine eigene haben)
+  const blattAkzent = ausgestellt?.akzent ?? akzent;
   const summe = ausgestellt ? (beleg?.summe_cent ?? 0) : formularSumme(form);
   const jahr = Number((form.datum || h).slice(0, 4));
   const kennwerte: KennwerteJahr = stamm.kennwerte.get(jahr) ?? [...stamm.kennwerte.values()].pop() ?? {};
@@ -484,7 +487,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
     try {
       const r = await belegAusstellen(beleg?.id ?? null, d, {
         dokument: { ...doc, akzent },
-        bausteine: gedruckt,
+        vorlage,
         kategorie_id: null,
         heute: heuteIso(),
         eigene_nummer: eigeneNummer,
@@ -533,7 +536,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
   const drucken = async () => {
     if (!editierbar && beleg) return pdfOeffnenFuer(beleg.id);
     try {
-      await entwurfOeffnen(doc, gedruckt, akzent);
+      await entwurfOeffnen(doc, vorlage, akzent);
     } catch (e) {
       ui().showToast({ text: `Das PDF konnte nicht gesetzt werden: ${fehlerText(e)}`, icon: 'warn', sticky: true });
     }
@@ -876,7 +879,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
                 </Link>
               ) : null}
             </div>
-            <BlattGross kompakt={editierbar} doc={doc} bausteine={gedruckt} titel={`${beleg ? belegName(beleg) : 'Entwurf'} in Lesegröße`} />
+            <TypstGross kompakt={editierbar} doc={doc} vorlage={vorlage} akzent={blattAkzent} titel={`${beleg ? belegName(beleg) : 'Entwurf'} in Lesegröße`} />
             {editierbar ? (
               <button type="button" className="btn ghost" title="Nur das Blatt drucken – in der Vorschau „Drucken“ oder „Als PDF sichern“ (⌘P)" onClick={() => void drucken()}>
                 <Printer />
@@ -884,7 +887,7 @@ function Inhalt({ g, schluessel }: { g: Extract<Geladen, { status: 'ok' }>; schl
               </button>
             ) : null}
           </div>
-          <BlattVorschau doc={doc} bausteine={gedruckt} maxScale={1.2} />
+          <TypstVorschau doc={doc} vorlage={vorlage} akzent={blattAkzent} maxScale={1.2} />
           <div className="bl-pcap">{ARTEN[art].format === 'a4' ? 'A4 hoch' : 'A5 quer'} · gedruckt 1:1, ohne Skalierung</div>
         </aside>
       </div>
@@ -1158,7 +1161,7 @@ function DatenKarte({ m, i }: { m: MaskeKontext; i: number }) {
           <label className="field-label" htmlFor="bl-ziel">
             {ang ? 'Gültig' : 'Zahlungsziel'}
           </label>
-          <div className="input-wrap">
+          <div className="input-wrap einheit-lang">
             <input id="bl-ziel" type="number" className="input num" min={0} max={365} value={form.zielTage} onChange={(e) => set('zielTage', e.target.value)} />
             <span className="suffix">Tage</span>
           </div>

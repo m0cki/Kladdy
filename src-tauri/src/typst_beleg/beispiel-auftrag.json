@@ -1,0 +1,261 @@
+{
+  "version": 2,
+  "art": "rechnung",
+  "design": "klassisch",
+  "entwurf": false,
+  "storniert": false,
+  "blanko": false,
+  "gestaltung": {
+    "akzent": "#5052c5",
+    "logo": false,
+    "girocode_mm": 28,
+    "fusszeile": "Vielen Dank!"
+  },
+  "abschnitte": [
+    {
+      "typ": "betreff",
+      "text": [
+        {
+          "text": "Gartenpflege & Heckenschnitt (100% erledigt)",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "einleitung",
+      "text": [
+        {
+          "text": "Guten Tag,",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        },
+        {
+          "text": "\n",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        },
+        {
+          "text": "vielen Dank für Ihren Auftrag. Ich berechne Ihnen folgende Leistungen:",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "positionen",
+      "text": [],
+      "girocode": false
+    },
+    {
+      "typ": "summe",
+      "text": [],
+      "girocode": false
+    },
+    {
+      "typ": "freitext",
+      "text": [
+        {
+          "text": "Leistung:",
+          "fett": true,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        },
+        {
+          "text": " 24.11.–30.11.2026, ",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        },
+        {
+          "text": "Kunde",
+          "fett": false,
+          "kursiv": true,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        },
+        {
+          "text": " ",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        },
+        {
+          "text": "Müller & Söhne 100%",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": true,
+          "entwurf": false,
+          "luecke": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "zahlung",
+      "text": [
+        {
+          "text": "Bitte überweisen Sie 162,98 € bis zum 14.12.2026 unter Angabe der Rechnungsnummer.",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "schlusstext",
+      "text": [
+        {
+          "text": "Hinweis für Privatkunden bei Arbeiten an Haus oder Grundstück: Bitte bewahren Sie diesen Beleg zwei Jahre auf (§ 14b UStG).",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        }
+      ],
+      "girocode": false
+    },
+    {
+      "typ": "gruss",
+      "text": [
+        {
+          "text": "Mit freundlichen Grüßen",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        },
+        {
+          "text": "\n",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        },
+        {
+          "text": "Max Mustermann",
+          "fett": false,
+          "kursiv": false,
+          "unterstrichen": false,
+          "entwurf": false,
+          "luecke": false
+        }
+      ],
+      "girocode": false
+    }
+  ],
+  "dokument": {
+    "titel": "Rechnung",
+    "nummer": "RE-2026-014",
+    "nummer_label": "Rechnungs-Nr.",
+    "datum": "30.11.2026",
+    "datum_iso": "2026-11-30",
+    "leistung": "24.11.–30.11.2026",
+    "leistung_label": "Leistungszeitraum",
+    "faellig": "14.12.2026",
+    "betreff": "Gartenpflege & Heckenschnitt (100% erledigt)",
+    "storno": false,
+    "firma": {
+      "name": "Mustermann Haus- & Gartenservice",
+      "inhaber": "Max Mustermann",
+      "strasse": "Lindenweg 12",
+      "plz": "12345",
+      "ort": "Musterstadt",
+      "email": "hallo@mustermann-service.de",
+      "telefon": "0123 456789",
+      "web": "mustermann-service.de",
+      "steuernummer": "12/345/67890",
+      "ust_idnr": "",
+      "bank": "Musterbank",
+      "iban": "DE89 3704 0044 0532 0130 00",
+      "bic": "COBADEFFXXX"
+    },
+    "kunde": {
+      "name": "Müller & Söhne 100%",
+      "anzeige": "Müller & Söhne 100%",
+      "zusatz": "z. Hd. Frau Müller",
+      "strasse": "Gartenweg 3",
+      "ort": "12390 Seehausen",
+      "nummer": "K-0042"
+    },
+    "positionen": [
+      {
+        "beschreibung": "Heckenschnitt & Rasenpflege",
+        "menge": "3",
+        "einheit": "Std.",
+        "einzelpreis": "45,00 €",
+        "gesamt": "135,00 €",
+        "ust": ""
+      },
+      {
+        "beschreibung": "Grünschnitt-Entsorgung\n(Anhänger_1, inkl. Fahrt)",
+        "menge": "1",
+        "einheit": "pausch.",
+        "einzelpreis": "18,00 €",
+        "gesamt": "18,00 €",
+        "ust": ""
+      },
+      {
+        "beschreibung": "Dünger \"Bio\" #5 – 50 % Rabatt {Aktion} ~ ^ \\ $",
+        "menge": "2,5",
+        "einheit": "kg",
+        "einzelpreis": "3,99 €",
+        "gesamt": "9,98 €",
+        "ust": ""
+      }
+    ],
+    "summen": {
+      "zeilen": [],
+      "gesamt": "162,98 €"
+    },
+    "betrag_in_worten": "einhundertzweiundsechzig Euro und achtundneunzig Cent",
+    "steuerhinweis": "Umsatzsteuerfrei aufgrund der Kleinunternehmerregelung gemäß § 19 UStG.",
+    "zahlung": {
+      "quittiert": "",
+      "verwendungszweck": "RE-2026-014"
+    },
+    "zahlungsweg": "",
+    "zahlungsweg_text": "",
+    "quittung": {
+      "fuer": "Gartenpflege & Heckenschnitt (100% erledigt)",
+      "buchung_nr": ""
+    },
+    "eigenbeleg": {
+      "untertitel": "",
+      "grund": "",
+      "gebucht_als": ""
+    },
+    "unterschrift": {
+      "ort_datum": "Musterstadt, 30.11.2026"
+    }
+  },
+  "logo": null,
+  "girocode": null
+}

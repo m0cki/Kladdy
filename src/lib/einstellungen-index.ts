@@ -93,6 +93,7 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
   { id: 'nach-updates-suchen', label: 'Nach Updates suchen …', bereich: 'updates', keywords: ['Update', 'Aktualisieren', 'neue Version'] },
   { id: 'haftung', label: 'Keine Steuerberatung', bereich: 'updates', keywords: ['Haftung', 'Gewähr', 'Hinweis'] },
   { id: 'datenschutz', label: 'Deine Daten bleiben auf diesem Mac', bereich: 'updates', keywords: ['Datenschutz', 'Tracking', 'Cloud', 'Privatsphäre'] },
+  { id: 'lizenzen', label: 'Lizenzen', bereich: 'updates', keywords: ['Open Source', 'Typst', 'Schrift', 'TeX Gyre Heros', 'Urheber', 'Copyright'] },
   /* Firma (§6.10, Pflichtangaben §2.3) */
   { id: 'firma-pflichtangaben', label: 'Pflichtangaben für Belege', bereich: 'firma', keywords: ['§ 34a UStDV', 'Rechnung', 'Quittung', 'fehlt'] },
   { id: 'firma-name', label: 'Name des Gewerbes', bereich: 'firma', keywords: ['Firma', 'Firmenname', 'Absender', 'Unternehmen'] },

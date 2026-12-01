@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { BEISPIEL_FIRMA, beispielbeleg, testbeleg } from './beispiel';
 import type { BelegDokument } from './dokument';
-import { pflichtCheck, pflichtOk, pflichtTitel } from './pflicht';
+import { pflichtCheck, type Pflichtangabe } from './pflicht';
 import { standardVorlage } from './standard';
+
+/** Alle Pflichtangaben erfüllt? */
+const pflichtOk = (liste: readonly Pflichtangabe[]): boolean => liste.every((p) => p.ok);
 
 const rechnung = (): BelegDokument => testbeleg('rechnung', BEISPIEL_FIRMA, 'klein', '2026-10-18');
 const quittung = (): BelegDokument => testbeleg('quittung', BEISPIEL_FIRMA, 'klein', '2026-10-18');
@@ -20,7 +23,6 @@ describe('Pflichtangaben (§ 2.3)', () => {
     expect(nr.offen).toBe(true);
     expect(nr.hint).toContain('RE-2026-0007');
     expect(punkt(l, 'Leistungsdatum / -zeitraum').hint).toBe('12.10.–18.10.2026');
-    expect(pflichtTitel(rechnung(), l)).toBe('Rechnung: alle Pflichtangaben vorhanden');
   });
 
   it('eigene Nummer: als Hinweis, ungültig ⇒ nicht ok', () => {
@@ -60,7 +62,6 @@ describe('Pflichtangaben (§ 2.3)', () => {
     expect(p.ok).toBe(false);
     expect(p.hint).toContain('Steuerhinweis');
     expect(pflichtOk(l)).toBe(false);
-    expect(pflichtTitel(rechnung(), l)).toBe('Rechnung: 1 Pflichtangabe fehlt');
   });
 
   it('Steuernummer in den Belegdaten reicht, auch ohne Fußzeile', () => {
@@ -246,7 +247,6 @@ describe('Quittungsangaben: einzelne Angaben abgeschaltet', () => {
     const l = pflichtCheck(quittung(), mit('klassisch', { betrag: false, datum: false }));
     expect(punkt(l, 'Entgelt und § 19-Hinweis')).toMatchObject({ ok: false, hint: 'Quittungsangaben: „Betrag“ ist abgeschaltet' });
     expect(punkt(l, 'Ausstellungsdatum')).toMatchObject({ ok: false, hint: 'Quittungsangaben: „Datum“ ist abgeschaltet' });
-    expect(pflichtTitel(quittung(), l)).toBe('Quittung: 2 Pflichtangaben fehlen');
   });
 
   it('Betrag in Worten allein ersetzt den Betrag nicht; {summe} in einem Freitext schon', () => {

@@ -4,7 +4,7 @@
  *   legt es unter <appDataDir>/assets/logo-<sha256>.png ab (nie überschreiben, nie löschen) ⇒ Einstellung `firmenlogo`
  *   (mit Protokoll). Übernehmen und Zurücksetzen melden sich mit „Rückgängig“.
  * - Alte Logo-Dateien bleiben liegen: ausgestellte Belege verweisen über ihren Schnappschuss darauf (BelegDokument.logo).
- * - Anzeige: Blob-URL je Dateiname (Seitenleiste, Einstellungen, Blatt-Vorschau), einmal erzeugt.
+ * - Anzeige: Blob-URL je Dateiname (Seitenleiste, Einstellungen), einmal erzeugt.
  * - Im Browser ohne Tauri gibt es kein Logo (App-Symbol) und keinen Fehler. */
 import { useEffect, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
