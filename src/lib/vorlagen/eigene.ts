@@ -17,7 +17,7 @@ export interface EigeneVorlage {
   id: number;
   name: string;
   art: Belegart;
-  /** Design, von dem sie stammt (Spalte `basis`; „Zurücksetzen“ nimmt dessen Bausteine) */
+  /** ihr Design (Spalte `basis`; beim Speichern des Modells mitgeführt) */
   basis: string;
   bausteine: Baustein[];
   /** neues Modell aus `abschnitte_json` (Migration 0014); fehlt es, gilt die Übersetzung der Bausteine (§7.8) */
@@ -32,10 +32,10 @@ export interface VorlagenWahl {
   schluessel: string;
   /** null = Design aus dem Code, sonst `vorlagen.id` */
   id: number | null;
-  /** Schlüssel des Designs bzw. Basis der eigenen Vorlage (entwurf_json.vorlage_design) */
+  /** Schlüssel des Designs bzw. das Design, mit dem die eigene Vorlage druckt (entwurf_json.vorlage_design) */
   design: string;
   name: string;
-  /** Bausteine (alter Baukasten; Vorlagen-Seite und HTML-Blatt) */
+  /** Bausteine aus `bloecke_json` (alter Baukasten; seit Phase 2b nur noch gelesen, entfällt mit Phase 3) */
   bausteine: Baustein[];
   /** Vorlage für den Typst-Satz: Design aus dem Code bzw. `abschnitte_json`, sonst aus den Bausteinen übersetzt */
   vorlage: BelegVorlage;
@@ -94,16 +94,20 @@ export function wahlListe(art: Belegart, eigene: readonly EigeneVorlage[], aktiv
     .filter((v) => v.art === art)
     .slice()
     .sort((a, b) => Number(a.archiviert) - Number(b.archiviert) || a.name.localeCompare(b.name, 'de', { sensitivity: 'base' }) || a.id - b.id);
-  const mine: VorlagenWahl[] = sortiert.map((v) => ({
-    schluessel: eigenSchluessel(v.id),
-    id: v.id,
-    design: designSchluessel(art, v.basis),
-    name: v.name,
-    bausteine: v.bausteine,
-    vorlage: eigeneTypstVorlage(v),
-    aktiv: !v.archiviert && eigenSchluessel(v.id) === aktiv,
-    ...(v.archiviert ? { archiviert: true } : {}),
-  }));
+  const mine: VorlagenWahl[] = sortiert.map((v) => {
+    const vorlage = eigeneTypstVorlage(v);
+    return {
+      schluessel: eigenSchluessel(v.id),
+      id: v.id,
+      // das Design, mit dem sie druckt (gespeichertes Modell bzw. Übersetzung der Bausteine)
+      design: designSchluessel(art, vorlage.design),
+      name: v.name,
+      bausteine: v.bausteine,
+      vorlage,
+      aktiv: !v.archiviert && eigenSchluessel(v.id) === aktiv,
+      ...(v.archiviert ? { archiviert: true } : {}),
+    };
+  });
   return [...designs, ...mine];
 }
 

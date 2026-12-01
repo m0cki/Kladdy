@@ -114,7 +114,7 @@ export function TypstVorschau({ doc, vorlage, akzent, maxScale = 1.5, className 
   );
 }
 
-/** „Groß ansehen“: dieselbe Vorschau in Lesegröße in einem Dialog (wie BlattGross, nur lesen). */
+/** „Groß ansehen“: dieselbe Vorschau in Lesegröße in einem Dialog (nur lesen). */
 export function TypstGross({ titel = 'Beleg in Lesegröße', kompakt = false, ...props }: Omit<Props, 'maxScale' | 'className'> & { titel?: string; kompakt?: boolean }) {
   const [offen, setOffen] = useState(false);
   return (

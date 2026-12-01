@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { standardVorlageNeu } from './abschnitte';
 import { STANDARD_NAME } from './baukasten';
 import {
   type EigeneVorlage,
@@ -56,11 +57,20 @@ describe('Schlüssel', () => {
 
 describe('Liste der Vorlagen', () => {
   it('Designs zuerst, dann eigene nach Name, entfernte zuletzt; genau eine aktiv', () => {
-    const eigene = [v(3, 'zebra'), v(4, 'Alt', { archiviert: true }), v(5, 'Äpfel', { basis: 'formular' }), v(6, 'Fremd', { art: 'rechnung' })];
+    const eigene = [
+      v(3, 'zebra', { basis: 'formular' }),
+      v(4, 'Alt', { archiviert: true }),
+      v(5, 'Äpfel', { basis: 'formular', modell: standardVorlageNeu('quittung', 'formular') }),
+      v(6, 'Fremd', { art: 'rechnung' }),
+    ];
     const l = wahlListe('quittung', eigene, 'eigen:5');
     expect(l.map((x) => x.schluessel)).toEqual(['klassisch', 'formular', 'eigen:5', 'eigen:3', 'eigen:4']);
     expect(l.filter((x) => x.aktiv).map((x) => x.schluessel)).toEqual(['eigen:5']);
+    // Design = womit sie druckt: gespeichertes Modell vor `basis`; ohne Modell die Übersetzung der Bausteine (hier ohne
+    // Rahmen und Versalien ⇒ klassisch)
     expect(l.find((x) => x.id === 5)?.design).toBe('formular');
+    expect(l.find((x) => x.id === 5)?.vorlage).toEqual(standardVorlageNeu('quittung', 'formular'));
+    expect(l.find((x) => x.id === 3)?.design).toBe('klassisch');
     expect(l.find((x) => x.id === 4)?.archiviert).toBe(true);
     expect(l[0].id).toBeNull();
     expect(l[0].bausteine.length).toBeGreaterThan(0);
