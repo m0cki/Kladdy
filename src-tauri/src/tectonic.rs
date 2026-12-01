@@ -25,7 +25,8 @@ pub const KANDIDATEN: &[&str] = &["/opt/homebrew/bin/tectonic", "/usr/local/bin/
 pub const SIDECAR_NAME: &str = "tectonic";
 
 /// Meldung, wenn nirgends ein Tectonic liegt (`compile_latex`).
-pub const NICHT_GEFUNDEN: &str = "Tectonic wurde nicht gefunden. Es gehört zu Kladdy: Bitte Kladdy neu installieren.";
+pub const NICHT_GEFUNDEN: &str =
+    "Tectonic wurde nicht gefunden. Es gehört zu Kladdy: Bitte Kladdy neu installieren.";
 
 /// Zeitlimit für `tectonic --version`.
 const PRUEF_ZEIT: Duration = Duration::from_secs(10);
