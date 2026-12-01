@@ -88,7 +88,7 @@ export function NummerFeld({ id, wert, onChange, naechste, pruefung, automatisch
                 type="button"
                 className="chip"
                 disabled={disabled}
-                title="Nächste Nummer aus dem Nummernkreis eintragen (Einstellungen › Belegnummern & Nummernkreise)"
+                title="Nächste Nummer aus dem Nummernkreis eintragen (Einstellungen › Nummernkreise)"
                 onClick={() => onChange(naechste)}
               >
                 Vorschlag: <span className="mono">{naechste}</span> übernehmen

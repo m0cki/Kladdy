@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowLeft } from 'lucide-react';
-import { BEREICHE, bereichPfad, isEinstellungen } from '../../lib/einstellungen-index';
+import { BEREICHE, GRUPPEN, bereichPfad, isEinstellungen } from '../../lib/einstellungen-index';
 import { datenbankVerfuegbar } from '../../lib/db';
 import { NAV, START } from '../../lib/navigation';
 import { } from '../../lib/queries/buchungen';
@@ -105,25 +105,26 @@ function EinstellungsMenue({ pathname }: { pathname: string }) {
           </li>
         </ul>
       </div>
-      <div className="sb-section">
-        <div className="sb-title">Einstellungen</div>
-        <ul className="sb-list">
-          {/* noch nicht fertige Bereiche (phase) erscheinen erst, wenn es sie gibt – kein „kommt bald“ */}
-          {BEREICHE.filter((b) => !b.phase).map(({ id, label, icon: Icon, phase }) => {
-            const to = bereichPfad(id);
-            const active = isActive(pathname, to);
-            return (
-              <li key={id} className={`sb-item sb-nav ${active ? 'active' : ''}`}>
-                <Link to={to} title={phase ? `${label} – noch nicht fertig, kommt mit einem der nächsten Updates` : label} aria-current={active ? 'page' : undefined}>
-                  <Icon />
-                  <span className="sb-label">{label}</span>
-                  {phase ? <span className="sb-badge phase">kommt bald</span> : null}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
+      {/* flach mit Gruppen-Überschriften; noch nicht fertige Bereiche (phase) erscheinen erst, wenn es sie gibt */}
+      {GRUPPEN.map((g) => (
+        <div className="sb-section" key={g.id}>
+          <div className="sb-title">{g.label}</div>
+          <ul className="sb-list">
+            {BEREICHE.filter((b) => b.gruppe === g.id && !b.phase).map(({ id, label, icon: Icon }) => {
+              const to = bereichPfad(id);
+              const active = isActive(pathname, to);
+              return (
+                <li key={id} className={`sb-item sb-nav ${active ? 'active' : ''}`}>
+                  <Link to={to} title={label} aria-current={active ? 'page' : undefined}>
+                    <Icon />
+                    <span className="sb-label">{label}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
     </nav>
   );
 }

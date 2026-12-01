@@ -3,7 +3,7 @@
  * `?feld=<id>` (aus der Suche) scrollt zur Einstellung und hebt sie kurz hervor. */
 import { useEffect, useRef, type ComponentType } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { bereich, bereichPfad, isBereichId, type Bereich, type BereichId } from '../lib/einstellungen-index';
+import { BEREICHE, bereich, bereichPfad, isBereichId, type Bereich, type BereichId } from '../lib/einstellungen-index';
 import { START } from '../lib/navigation';
 import { useUi } from '../store/ui';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -92,7 +92,7 @@ export default function Einstellungen() {
     };
   }, [feld, param, motion, search, setSearch]);
 
-  if (!isBereichId(param)) return <Navigate to={bereichPfad('darstellung')} replace />;
+  if (!isBereichId(param)) return <Navigate to={bereichPfad(BEREICHE[0].id)} replace />;
   const b = bereich(param);
   const Inhalt = INHALT[b.id];
 

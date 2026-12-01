@@ -1,7 +1,9 @@
 /* Sicherungen der Datenbank (ANLEITUNG §3.2, §5, §6.10). Die Arbeit macht Rust (src-tauri/src/sicherungen.rs):
- * - automatisch bei jedem Start (`sicherungen/automatisch/`, rotierend: die letzten 10, je Tag eine für 30 Tage und je
- *   Monat eine für ein Jahr; nicht aufgeräumt und Warnung beim Start, wenn die Datenbank deutlich weniger Daten hat),
- *   vor jedem Update-Install (`vor-update/`, aus lib/updates.ts), von Hand (`manuell/`, „Jetzt sichern“), vor offenen
+ * - automatisch bei jedem Start (`sicherungen/automatisch/`, rotierend: von heute alle, höchstens 10, je Tag eine für
+ *   10 Tage, je Monat eine für ein Jahr und je Jahr eine für 10 Jahre; nicht aufgeräumt und Warnung beim Start, wenn
+ *   die Datenbank deutlich weniger Daten hat als eine Kopie der letzten 30 Tage),
+ *   vor jedem Update-Install (`vor-update/`, aus lib/updates.ts; danach bleiben die 5 neuesten, ältere mit deutlich
+ *   mehr Daten als die neue Kopie trotzdem), von Hand (`manuell/`, „Jetzt sichern“), vor offenen
  *   Migrationen (`vor-migration/`) und vor dem Wiederherstellen (`vor-wiederherstellung/`).
  * - Wiederherstellen: `wiederherstellenVormerken(name)` und danach Neustart; beim Start wird erst der aktuelle Stand
  *   gesichert, dann die Kopie eingesetzt. Was beim Start passiert ist, liefert einmalig `startBericht()` (AppShell).

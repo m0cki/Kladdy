@@ -672,3 +672,9 @@ input[type="range"]:not(.hue) { box-shadow: inset 0 0 0 1px var(--border-strong)
 
 /* Einstellungen: Abschnittstitel klar über den Feldbeschriftungen (vorher kleiner als die Feldinhalte) */
 .set-card h3 { font-size: 1rem; color: var(--text); font-weight: 700; letter-spacing: -.01em; }
+
+/* Einstellungen › Daten: Sicherungsliste passt in die Karte (Anlass darf umbrechen, kein seitliches Abschneiden) */
+.sich-tabelle .fin-table td.wrap { min-width: 9em; }
+.sich-tabelle .fin-table th, .sich-tabelle .fin-table td { padding-left: 10px; padding-right: 10px; }
+.sich-tabelle .fin-table th:first-child, .sich-tabelle .fin-table td:first-child { padding-left: 0; }
+.sich-tabelle .fin-table th:last-child, .sich-tabelle .fin-table td:last-child { padding-right: 0; }

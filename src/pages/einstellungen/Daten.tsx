@@ -1,61 +1,31 @@
-/* Einstellungen › Daten (§5, §6.10, §3.1, §7.3): Sicherungen, Tectonic-Pfad für den PDF-Satz, Testbeleg und (nur
+/* Einstellungen › Daten (§5, §6.10, §3.1): Sicherungen, Belegdateien prüfen und (nur
  * Entwicklerversion) Demo-Daten.
  * - Sicherungen (§5, lib/sicherungen.ts): Liste aller Kopien in `sicherungen/` mit Zeitpunkt, Anlass, Größe und Inhalt,
  *   „Jetzt sichern“, „Im Finder zeigen“ und je Zeile „Wiederherstellen …“ (Warn-Toast, vormerken, Neustart; eingesetzt
  *   wird beim nächsten Start, nachdem der aktuelle Stand gesichert ist).
  * - Belegdateien prüfen (§5, lib/datenpruefung.ts): Gibt es jede abgelegte Belegdatei und jedes Logo noch, und passt
  *   die Prüfsumme? Nur lesend; Funde werden aufgelistet, nichts wird repariert oder gelöscht.
- * - Tectonic: Rust sucht in der Reihenfolge aus §3.1 (mitgeliefert, Homebrew, eigener Pfad) und prüft mit `--version`.
- *   Ein eigener Pfad wird vor dem Speichern geprüft (vorhandene, ausführbare Datei); „Automatisch“ löscht ihn wieder.
- * - Testbeleg (§7.3, Abnahme Phase 3): Rechnung oder Quittung an „Müller & Söhne 100%“ aus der Standardvorlage über
- *   compile_latex setzen und in der Vorschau-App öffnen; daneben dieselbe HTML-Vorschau zum Vergleich. Entwurf ohne
- *   Nummer, es wird nichts gespeichert. Die Rechnung trägt den GiroCode (girocode.png über belegTex → assets); fehlt er
- *   wegen ungültiger Firmendaten, steht der Grund unter dem Knopf (nie auf dem Blatt). Mit Firmenlogo (logo.png).
+ * - Kein Tectonic mehr hier (Entscheidung vom 30.11.2026): es gehört zu Kladdy, PDFs prüft man in den Vorlagen.
  * - Demo-Daten: nur bei `import.meta.env.DEV` (lib/demo.ts). Laden und Entfernen fragen per Warn-Toast nach und laden
  *   danach die Oberfläche neu, weil die App dann eine andere Datenbankdatei öffnet. */
-import { useEffect, useMemo, useState } from 'react';
+import { useState } from 'react';
 import { relaunch } from '@tauri-apps/plugin-process';
 import {
   Archive,
   ArchiveRestore,
   CircleCheck,
   Database,
-  Eye,
-  EyeOff,
   FileSearch,
-  FileText,
   FlaskConical,
   FolderOpen,
   HardDriveDownload,
   LoaderCircle,
-  PackageSearch,
-  RotateCcw,
-  Stethoscope,
   Trash2,
   TriangleAlert,
 } from 'lucide-react';
-import { BlattVorschau } from '../../components/belege/Blatt';
-import { Seg } from '../../components/ui/Seg';
 import { belegdateienPruefen, dateiBerichtText, fundText, type DateiBericht } from '../../lib/datenpruefung';
 import { DEMO_MOEGLICH, demoEntfernen, demoLaden, neuStarten, useDemo } from '../../lib/demo';
-import type { Firma } from '../../lib/firma';
-import { girocodeFuer, girocodeMoeglich } from '../../lib/girocode/girocode';
-import { KompilierFehler, belegLogo, belegTex, fehlerZeilen, kompiliere, pdfOeffnen } from '../../lib/latex/kompilieren';
-import { useFirmenlogo } from '../../lib/logoablage';
 import { inTauri } from '../../lib/menu';
-import { ladeFirma, ladeUstModus, type UstModus } from '../../lib/queries/einstellungen';
-import {
-  QUELLE_TEXT,
-  tectonicAutomatisch,
-  tectonicPfadSetzen,
-  tectonicPruefen,
-  tectonicSuchen,
-  tectonicWaehlen,
-  type TectonicPruefung,
-  type TectonicStand,
-} from '../../lib/tectonic';
-import { BEISPIEL_FIRMA, firmaOderBeispiel, testbeleg } from '../../lib/vorlagen/beispiel';
-import { standardVorlage } from '../../lib/vorlagen/standard';
 import {
   ART_TEXT,
   anzahlText,
@@ -67,9 +37,7 @@ import {
   zeitpunktText,
   type Sicherung,
 } from '../../lib/sicherungen';
-import { heute } from '../../lib/zeitraum';
 import { useUi } from '../../store/ui';
-import { akzentPapier } from '../../lib/settings';
 import { Ladeansicht, fehlerText, useLaden } from './Laden';
 import { SetCard, SetRow } from './SetRow';
 
@@ -77,7 +45,6 @@ export default function Daten() {
   return (
     <>
       <Sicherungen />
-      <Tectonic />
       {DEMO_MOEGLICH ? <DemoDaten /> : null}
     </>
   );
@@ -195,7 +162,7 @@ function SicherungenKarte({ liste, neuLaden }: { liste: Sicherung[]; neuLaden: (
         {liste.length === 0 ? (
           <p className="hint">Noch keine Sicherung vorhanden. Die erste entsteht beim nächsten Start oder über „Jetzt sichern“.</p>
         ) : (
-          <div className="table-wrap">
+          <div className="table-wrap sich-tabelle">
             <table className="fin-table">
               <caption className="sr-only">Sicherungen, neueste zuerst</caption>
               <thead>
@@ -221,14 +188,14 @@ function SicherungenKarte({ liste, neuLaden }: { liste: Sicherung[]; neuLaden: (
                     <td className="l num" title={s.datei}>
                       {zeitpunktText(s.zeitpunkt)}
                     </td>
-                    <td className="l">{ART_TEXT[s.art]}</td>
+                    <td className="l wrap">{ART_TEXT[s.art]}</td>
                     <td className="num">{groesseText(s.groesse)}</td>
                     <td className="num">{anzahlText(s.buchungen)}</td>
-                    <td className="num" title={s.belege === null ? undefined : `${anzahlText(s.belege)} abgelegte Belegdateien`}>
+                    <td className="num" title={s.belege === null ? undefined : `${anzahlText(s.belege)} abgelegte ${s.belege === 1 ? 'Belegdatei' : 'Belegdateien'}`}>
                       {anzahlText(s.rechnungen)}
                     </td>
                     <td className="num">{anzahlText(s.kunden)}</td>
-                    <td>
+                    <td className="row-act">
                       {s.fehler ? (
                         <span className="badge warn" title={s.fehler}>
                           nicht nutzbar
@@ -254,10 +221,11 @@ function SicherungenKarte({ liste, neuLaden }: { liste: Sicherung[]; neuLaden: (
           </div>
         ) : null}
         <p className="hint">
-          Kladdy sichert die Datenbank bei jedem Start (die letzten 10, für 30 Tage je Tag eine und für ein Jahr je Monat eine),
-          vor jedem Update und vor jeder Umstellung der Datenbank. Die Kopien liegen auf diesem Mac neben der Datenbank; abgelegte Belegdateien und das
-          Logo sind nicht enthalten. Kopiere den Ordner ab und zu auf einen USB-Stick oder eine externe Platte. Sicherungen von vor
-          einer Umstellung der Datenbank werden nie automatisch gelöscht.
+          Kladdy sichert die Datenbank bei jedem Start (vom heutigen Tag alle, höchstens 10, für 10 Tage je Tag eine,
+          für ein Jahr je Monat eine und für 10 Jahre je Jahr eine), vor jedem Update (davon die letzten 5) und vor jeder
+          Umstellung der Datenbank. Die Kopien liegen auf diesem Mac neben der Datenbank; abgelegte Belegdateien und das
+          Logo sind nicht enthalten. Kopiere den Ordner ab und zu auf einen USB-Stick oder eine externe Platte. Von Hand angelegte
+          Sicherungen und solche von vor einer Umstellung der Datenbank werden nie automatisch gelöscht.
         </p>
       </SetRow>
       <Belegdateien />
@@ -335,263 +303,6 @@ function Belegdateien() {
   );
 }
 
-/* ---------- Tectonic ---------- */
-
-function Tectonic() {
-  const { zustand, neuLaden, erneut } = useLaden(tectonicSuchen);
-  if (zustand.status !== 'ok') return <Ladeansicht zustand={zustand} icon={PackageSearch} was="Die Tectonic-Angaben" erneut={erneut} />;
-  return <TectonicKarte stand={zustand.daten} neuLaden={neuLaden} />;
-}
-
-type Pruefung = { status: 'ok'; ergebnis: TectonicPruefung } | { status: 'fehler'; text: string } | null;
-
-function TectonicKarte({ stand, neuLaden }: { stand: TectonicStand; neuLaden: () => Promise<void> }) {
-  const showToast = useUi((s) => s.showToast);
-  const [beschaeftigt, setBeschaeftigt] = useState<'waehlen' | 'pruefen' | null>(null);
-  const [pruefung, setPruefung] = useState<Pruefung>(null);
-  const { fund, eingestellt, eingestellt_fehler: eingestelltFehler } = stand;
-
-  const waehlen = async () => {
-    setBeschaeftigt('waehlen');
-    try {
-      const pfad = await tectonicWaehlen();
-      if (!pfad) return;
-      await tectonicPfadSetzen(pfad);
-      setPruefung(null);
-      await neuLaden();
-      showToast({ text: 'Tectonic-Pfad gespeichert' });
-    } catch (e) {
-      showToast({ text: `Pfad nicht übernommen: ${fehlerText(e)}`, icon: 'warn', sticky: true });
-    } finally {
-      setBeschaeftigt(null);
-    }
-  };
-
-  const automatisch = async () => {
-    try {
-      await tectonicAutomatisch();
-      setPruefung(null);
-      await neuLaden();
-      showToast({ text: 'Tectonic wird wieder automatisch gesucht' });
-    } catch (e) {
-      showToast({ text: `Zurücksetzen ging nicht: ${fehlerText(e)}`, icon: 'warn', sticky: true });
-    }
-  };
-
-  const pruefen = async () => {
-    setBeschaeftigt('pruefen');
-    try {
-      setPruefung({ status: 'ok', ergebnis: await tectonicPruefen() });
-    } catch (e) {
-      setPruefung({ status: 'fehler', text: fehlerText(e) });
-    } finally {
-      setBeschaeftigt(null);
-    }
-  };
-
-  return (
-    <SetCard title="Tectonic (PDF-Satz)" i={2}>
-      <SetRow id="tectonic" label="Tectonic-Pfad" value={fund ? QUELLE_TEXT[fund.quelle] : eingestellt ? 'eigener Pfad' : 'automatisch'}>
-        {fund ? (
-          <div className="set-note ok">
-            <CircleCheck />
-            <span>
-              <b>Gefunden:</b> <span className="mono">{fund.pfad}</span>
-            </span>
-          </div>
-        ) : (
-          <div className="set-note warn">
-            <TriangleAlert />
-            <span>
-              <b>Tectonic wurde nicht gefunden.</b> Es gehört eigentlich zu Kladdy: Bitte Kladdy neu installieren oder das
-              Programm über „Pfad wählen …“ angeben. Ohne Tectonic entstehen keine PDFs.
-            </span>
-          </div>
-        )}
-        {eingestellt && fund?.quelle !== 'einstellung' ? (
-          <p className={`hint ${eingestelltFehler ? 'warn' : ''}`}>
-            Eigener Pfad: <span className="mono">{eingestellt}</span>
-            {eingestelltFehler ? ` · ${eingestelltFehler}` : fund ? ' · wird nur benutzt, wenn an den festen Orten nichts liegt.' : null}
-          </p>
-        ) : null}
-        <div className="row wrap">
-          <button type="button" className="btn subtle" disabled={!!beschaeftigt || !inTauri()} onClick={() => void waehlen()}>
-            {beschaeftigt === 'waehlen' ? <LoaderCircle className="ic spin" /> : <FolderOpen />}
-            Pfad wählen …
-          </button>
-          {eingestellt ? (
-            <button type="button" className="btn ghost" disabled={!!beschaeftigt} onClick={() => void automatisch()}>
-              <RotateCcw />
-              Automatisch suchen
-            </button>
-          ) : null}
-        </div>
-        <p className="hint">
-          Gesucht wird in dieser Reihenfolge: mit Kladdy geliefert, /opt/homebrew/bin/tectonic, /usr/local/bin/tectonic,
-          sonst der eigene Pfad.
-        </p>
-      </SetRow>
-
-      <SetRow id="tectonic-pruefen" label="Tectonic prüfen">
-        <div className="row wrap">
-          <button type="button" className="btn subtle" disabled={!!beschaeftigt || !fund} onClick={() => void pruefen()}>
-            {beschaeftigt === 'pruefen' ? <LoaderCircle className="ic spin" /> : <Stethoscope />}
-            {beschaeftigt === 'pruefen' ? 'Prüfe …' : 'Prüfen'}
-          </button>
-        </div>
-        {pruefung?.status === 'ok' ? (
-          <div className="set-note ok" role="status">
-            <CircleCheck />
-            <span>
-              <b>{pruefung.ergebnis.version}</b> · <span className="mono">{pruefung.ergebnis.pfad}</span> ({QUELLE_TEXT[pruefung.ergebnis.quelle]})
-            </span>
-          </div>
-        ) : pruefung?.status === 'fehler' ? (
-          <div className="set-note warn" role="alert">
-            <TriangleAlert />
-            <span>{pruefung.text}</span>
-          </div>
-        ) : (
-          <p className="hint">Startet Tectonic einmal mit „--version“, ohne etwas zu setzen.</p>
-        )}
-      </SetRow>
-
-      <Testbeleg gefunden={!!fund} />
-    </SetCard>
-  );
-}
-
-/* ---------- Testbeleg ---------- */
-
-type TestArt = 'rechnung' | 'quittung';
-const TEST_ARTEN = [
-  { value: 'quittung', label: 'Quittung (A5 quer)' },
-  { value: 'rechnung', label: 'Rechnung (A4)' },
-] as const;
-
-type Lauf =
-  | { status: 'laeuft' }
-  | { status: 'ok'; sekunden: number; kb: number; oeffnenFehler: string | null }
-  | { status: 'fehler'; meldung: string; zeilen: string[]; log: string }
-  | null;
-
-const ZAHL = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1 });
-
-function Testbeleg({ gefunden }: { gefunden: boolean }) {
-  const accent = useUi((s) => akzentPapier(s.settings));
-  const [art, setArt] = useState<TestArt>('quittung');
-  const [basis, setBasis] = useState<{ firma: Firma; ust: UstModus; eigen: boolean } | null>(null);
-  const [lauf, setLauf] = useState<Lauf>(null);
-  const [vorschau, setVorschau] = useState(false);
-
-  useEffect(() => {
-    let weg = false;
-    Promise.all([ladeFirma(), ladeUstModus()]).then(
-      ([f, ust]) => {
-        const firma = firmaOderBeispiel(f);
-        if (!weg) setBasis({ firma, ust, eigen: firma !== BEISPIEL_FIRMA });
-      },
-      () => {
-        if (!weg) setBasis({ firma: BEISPIEL_FIRMA, ust: 'klein', eigen: false });
-      },
-    );
-    return () => {
-      weg = true;
-    };
-  }, []);
-
-  const logo = useFirmenlogo((s) => s.name);
-  const doc = useMemo(() => (basis ? { ...testbeleg(art, basis.firma, basis.ust, heute()), logo: logo || null } : null), [art, basis, logo]);
-  const bausteine = useMemo(() => standardVorlage(art), [art]);
-  const giro = useMemo(() => (doc && girocodeMoeglich(doc) ? girocodeFuer(doc) : null), [doc]);
-
-  const erzeugen = async () => {
-    if (!doc) return;
-    setLauf({ status: 'laeuft' });
-    const start = performance.now();
-    const tex = belegTex(doc, bausteine, accent, await belegLogo(doc));
-    const name = `Kladdy-Testbeleg-${art === 'rechnung' ? 'Rechnung' : 'Quittung'}.pdf`;
-    let pdf: Uint8Array;
-    try {
-      pdf = await kompiliere({ main: tex.main.tex, daten: tex.daten, assets: tex.assets }, name);
-    } catch (e) {
-      if (e instanceof KompilierFehler) {
-        if (e.abgebrochen) return;
-        setLauf({ status: 'fehler', meldung: e.message, zeilen: fehlerZeilen(e, tex.main), log: e.log });
-      } else setLauf({ status: 'fehler', meldung: fehlerText(e), zeilen: [], log: '' });
-      return;
-    }
-    const sekunden = (performance.now() - start) / 1000;
-    const kb = Math.max(1, Math.round(pdf.length / 1024));
-    let oeffnenFehler: string | null = null;
-    try {
-      await pdfOeffnen(name);
-    } catch (e) {
-      oeffnenFehler = fehlerText(e);
-    }
-    setLauf({ status: 'ok', sekunden, kb, oeffnenFehler });
-  };
-
-  const laeuft = lauf?.status === 'laeuft';
-  return (
-    <SetRow id="testbeleg" label="Testbeleg erzeugen">
-      <div className="row wrap">
-        <Seg options={TEST_ARTEN} value={art} onChange={(v) => setArt(v)} ariaLabel="Belegart des Testbelegs" />
-        <button type="button" className="btn subtle" disabled={laeuft || !doc || !gefunden || !inTauri()} onClick={() => void erzeugen()}>
-          {laeuft ? <LoaderCircle className="ic spin" /> : <FileText />}
-          {laeuft ? 'Setze PDF …' : 'PDF erzeugen und öffnen'}
-        </button>
-        <button type="button" className="btn ghost" disabled={!doc} onClick={() => setVorschau((v) => !v)}>
-          {vorschau ? <EyeOff /> : <Eye />}
-          {vorschau ? 'Vorschau ausblenden' : 'HTML-Vorschau zum Vergleich'}
-        </button>
-      </div>
-      {lauf?.status === 'ok' ? (
-        <div className={`set-note ${lauf.oeffnenFehler ? 'warn' : 'ok'}`} role="status">
-          {lauf.oeffnenFehler ? <TriangleAlert /> : <CircleCheck />}
-          <span>
-            <b>PDF erzeugt</b> in {ZAHL.format(lauf.sekunden)} s ({ZAHL.format(lauf.kb)} KB)
-            {lauf.oeffnenFehler ? ` · Öffnen ging nicht: ${lauf.oeffnenFehler}` : ' · in der Vorschau-App geöffnet.'}
-          </span>
-        </div>
-      ) : lauf?.status === 'fehler' ? (
-        <div className="set-note warn" role="alert">
-          <TriangleAlert />
-          <span>
-            <b>{lauf.meldung}</b>
-            {lauf.zeilen.length > 0 && (
-              <ul className="tb-fehler">
-                {lauf.zeilen.map((z, i) => (
-                  <li key={i}>{z}</li>
-                ))}
-              </ul>
-            )}
-            {lauf.log && (
-              <details className="tb-log">
-                <summary>Protokoll von Tectonic</summary>
-                <pre className="mono">{lauf.log}</pre>
-              </details>
-            )}
-          </span>
-        </div>
-      ) : (
-        <p className="hint">
-          {laeuft
-            ? 'Beim ersten Mal lädt Tectonic die nötigen TeX-Pakete aus dem Netz. Das dauert einmalig etwas, danach geht es ohne Netz.'
-            : 'Beim ersten PDF lädt Tectonic einmalig die TeX-Pakete aus dem Netz (kann einige Minuten dauern). Danach arbeitet es ohne Netz.'}
-        </p>
-      )}
-      <p className="hint">
-        Entwurf ohne Nummer an „Müller &amp; Söhne 100%“ mit Sonderzeichen in den Positionen, aus der Standardvorlage.
-        {basis && !basis.eigen ? ' Solange keine Firmendaten eingetragen sind, mit Beispielfirma.' : ''} Es wird nichts gespeichert und keine
-        Nummer verbraucht.
-      </p>
-      {giro && !giro.ok && <p className="hint warn">Ohne GiroCode: {giro.fehler.join(' ')}</p>}
-      {vorschau && doc && <BlattVorschau doc={doc} bausteine={bausteine} maxScale={1} className="tb-vorschau" />}
-    </SetRow>
-  );
-}
-
 /* ---------- Demo-Daten (nur Entwicklerversion) ---------- */
 
 function DemoDaten() {
@@ -637,7 +348,7 @@ function DemoDaten() {
     });
 
   return (
-    <SetCard title="Demo-Daten" i={3}>
+    <SetCard title="Demo-Daten" i={2}>
       <SetRow id="demo-daten" label="Demo-Daten" value={aktiv ? 'aktiv' : 'aus'}>
         <div className={`set-note ${aktiv ? 'warn' : ''}`}>
           {aktiv ? <FlaskConical /> : <Database />}

@@ -2,15 +2,21 @@
 //! `sicherungen/<art>/`, eine Liste für Einstellungen › Daten und das Wiederherstellen beim nächsten Start.
 //!
 //! - `automatisch/`: bei JEDEM Start der echten Datei (`DB_DATEI`, nie die Demo-Datei), wenn sie existiert und nicht
-//!   leer ist. Rotation: die `NEUESTE_BEHALTEN` neuesten, je Kalendertag die neueste der letzten `TAGE_BEHALTEN` Tage
-//!   und je Kalendermonat die neueste der letzten `MONATE_BEHALTEN` Monate. Gelöscht wird nur dort und nur, was dem
-//!   Namensschema entspricht; alle anderen Ordner bleiben unberührt. Hat die Datenbank deutlich weniger Daten als eine
-//!   automatische Kopie der letzten `TAGE_BEHALTEN` Tage (`deutlich_weniger`: weniger als die Hälfte der Zeilen in
+//!   leer ist. Rotation (Entscheidung vom 30.11.2026, alles nach UTC-Kalender aus dem Dateinamen): alle von heute,
+//!   aber höchstens die `HEUTE_HOECHSTENS` neuesten; je Kalendertag die neueste der letzten `TAGE_BEHALTEN` Tage, je
+//!   Kalendermonat die neueste der letzten `MONATE_BEHALTEN` Monate und je Kalenderjahr die neueste der letzten
+//!   `JAHRE_BEHALTEN` Jahre (jeweils zählt der laufende Zeitraum mit). Gelöscht wird nur dort (und in `vor-update/`, s. u.)
+//!   und nur, was dem Namensschema entspricht; alle anderen Ordner bleiben unberührt. Hat die Datenbank deutlich weniger Daten als eine
+//!   automatische Kopie der letzten `VERGLEICH_TAGE` Tage (`deutlich_weniger`: weniger als die Hälfte der Zeilen in
 //!   buchungen + rechnungen + kunden + belege), wird in diesem Start NICHT rotiert und der `StartBericht` warnt
 //!   (Issue #52: leere oder kaputte Datenbank, mehrere Neustarts dürfen die guten Kopien nicht verdrängen).
 //!   Ein Fehler blockiert das Öffnen NICHT (anders als die Sicherung vor Migration), er steht im `StartBericht`.
 //! - `manuell/` („Jetzt sichern“) und `vor-update/` (src/lib/updates.ts vor dem Installieren): `sicherung_anlegen`,
 //!   über den Pool des SQL-Plugins (sieht auch noch nicht zurückgeschriebene Änderungen), sonst direkt aus der Datei.
+//!   `vor-update/` rotiert (Entscheidung vom 30.11.2026): erst NACH einer gelungenen neuen Kopie bleiben die
+//!   `VOR_UPDATE_BEHALTEN` neuesten (`vor_update_rotieren`); eine ältere Kopie mit deutlich mehr Daten als die neue
+//!   (wie `deutlich_weniger`) oder eine unlesbare bleibt trotzdem. Ein Fehler dabei lässt die Sicherung gelten.
+//!   `manuell/` wird nie automatisch gelöscht.
 //! - `vor-migration/` legt datenbank.rs an, `vor-wiederherstellung/` das Wiederherstellen (Stand davor).
 //! - Wiederherstellen in zwei Schritten: `sicherung_wiederherstellen_vormerken` prüft die Sicherung und schreibt eine
 //!   Markierung neben die Datenbank, das Frontend startet neu. Beim Start (Plugin `db-sicherung`, vor allem anderen)
@@ -36,12 +42,20 @@ use crate::datenbank::{self, DB_DATEI, MIGRATIONEN};
 
 /// Unterordner im App-Verzeichnis für alle Sicherungen.
 pub const ORDNER: &str = "sicherungen";
-/// Rotation in `automatisch/`: so viele neueste bleiben immer …
-pub const NEUESTE_BEHALTEN: usize = 10;
+/// Rotation in `automatisch/` (Entscheidung vom 30.11.2026, UTC-Kalender): von heute bleiben alle, höchstens aber
+/// so viele (die neuesten des Tages); ältere Tage behalten nicht mehr einfach die neuesten insgesamt …
+pub const HEUTE_HOECHSTENS: usize = 10;
 /// … je Kalendertag die neueste, für so viele Tage (heute zählt mit) …
-pub const TAGE_BEHALTEN: u64 = 30;
-/// … und je Kalendermonat die neueste, für so viele Monate (der laufende zählt mit).
+pub const TAGE_BEHALTEN: u64 = 10;
+/// … je Kalendermonat die neueste, für so viele Monate (der laufende zählt mit) …
 pub const MONATE_BEHALTEN: i64 = 12;
+/// … und je Kalenderjahr die neueste, für so viele Jahre (das laufende zählt mit).
+pub const JAHRE_BEHALTEN: i64 = 10;
+/// Schutz vor dem Aufräumen (`deutlich_weniger`, Issue #52): verglichen wird mit den automatischen Kopien so vieler
+/// Tage (heute zählt mit). Bewusst getrennt von `TAGE_BEHALTEN`, damit ein kürzeres Tagesfenster ihn nicht schwächt.
+pub const VERGLEICH_TAGE: u64 = 30;
+/// Rotation in `vor-update/` (Entscheidung vom 30.11.2026): so viele neueste bleiben, nach jeder neuen Kopie.
+pub const VOR_UPDATE_BEHALTEN: usize = 5;
 /// Tabellen, deren Zeilen die Liste zeigt.
 const GEZAEHLT: [&str; 4] = ["buchungen", "rechnungen", "kunden", "belege"];
 
@@ -104,6 +118,11 @@ impl Stempel {
         let jahr: i64 = self.text[0..4].parse().unwrap_or(0);
         let monat: i64 = self.text[4..6].parse().unwrap_or(1);
         jahr * 12 + monat - 1
+    }
+
+    /// Kalenderjahr (UTC).
+    fn jahr(&self) -> i64 {
+        self.text[0..4].parse().unwrap_or(0)
     }
 
     /// Kalendertag `JJJJMMTT` (UTC).
@@ -243,32 +262,44 @@ pub async fn datei_sichern(
 
 /* ---------- Rotation ---------- */
 
-/// Erster Kalendertag (`JJJJMMTT`, UTC) der letzten `TAGE_BEHALTEN` Tage bis `jetzt` (heute zählt mit).
-fn erster_tag(jetzt: u64) -> String {
-    datenbank::utc_stempel(jetzt.saturating_sub((TAGE_BEHALTEN - 1) * 86_400))[..8].to_string()
+/// Erster Kalendertag (`JJJJMMTT`, UTC) der letzten `tage` Tage bis `jetzt` (heute zählt mit).
+fn erster_tag(jetzt: u64, tage: u64) -> String {
+    datenbank::utc_stempel(jetzt.saturating_sub(tage.saturating_sub(1) * 86_400))[..8].to_string()
 }
 
-/// Welche automatischen Sicherungen weg dürfen: alle außer den `NEUESTE_BEHALTEN` neuesten, der neuesten je
-/// Kalendertag der letzten `TAGE_BEHALTEN` Tage und der neuesten je Kalendermonat der letzten `MONATE_BEHALTEN`
-/// Monate (bezogen auf `jetzt`, UTC).
+/// Welche automatischen Sicherungen weg dürfen (bezogen auf `jetzt`, UTC-Kalender aus dem Dateinamen). Es bleiben:
+/// die von heute, höchstens die `HEUTE_HOECHSTENS` neuesten; die neueste je Kalendertag der letzten `TAGE_BEHALTEN`
+/// Tage; die neueste je Kalendermonat der letzten `MONATE_BEHALTEN` Monate; die neueste je Kalenderjahr der letzten
+/// `JAHRE_BEHALTEN` Jahre. Alles andere darf weg.
 pub fn zu_loeschen(dateien: &[(String, Stempel)], jetzt: u64) -> Vec<String> {
     let mut sortiert: Vec<&(String, Stempel)> = dateien.iter().collect();
     sortiert.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
     let (jahr, monat, ..) = datenbank::utc_teile(jetzt);
     let aktuell = jahr * 12 + monat - 1;
-    let erster = erster_tag(jetzt);
+    let heute = erster_tag(jetzt, 1);
+    let erster = erster_tag(jetzt, TAGE_BEHALTEN);
+    let mut heute_behalten = 0;
     let mut tage_gesehen = std::collections::HashSet::new();
     let mut monate_gesehen = std::collections::HashSet::new();
+    let mut jahre_gesehen = std::collections::HashSet::new();
     let mut weg = Vec::new();
-    for (i, (name, stempel)) in sortiert.into_iter().enumerate() {
+    for (name, stempel) in sortiert {
+        let von_heute = stempel.tag() == heute.as_str() && heute_behalten < HEUTE_HOECHSTENS;
+        if von_heute {
+            heute_behalten += 1;
+        }
         let neueste_am_tag = tage_gesehen.insert(stempel.tag().to_string());
         let tag_im_fenster = stempel.tag() >= erster.as_str();
         let monat = stempel.monat();
         let neueste_im_monat = monate_gesehen.insert(monat);
         let monat_im_fenster = monat > aktuell - MONATE_BEHALTEN;
-        if i < NEUESTE_BEHALTEN
+        let j = stempel.jahr();
+        let neueste_im_jahr = jahre_gesehen.insert(j);
+        let jahr_im_fenster = j > jahr - JAHRE_BEHALTEN;
+        if von_heute
             || (neueste_am_tag && tag_im_fenster)
             || (neueste_im_monat && monat_im_fenster)
+            || (neueste_im_jahr && jahr_im_fenster)
         {
             continue;
         }
@@ -277,9 +308,13 @@ pub fn zu_loeschen(dateien: &[(String, Stempel)], jetzt: u64) -> Vec<String> {
     weg
 }
 
-/// Automatische Sicherungen von `stamm` (nur echte Dateien mit passendem Namen). Fehlt der Ordner: leer.
-fn automatische_dateien(sicherungen: &Path, stamm: &str) -> Result<Vec<(String, Stempel)>, String> {
-    let ordner = sicherungen.join(Art::Automatisch.ordner());
+/// Sicherungen der Art `art` von `stamm` (nur echte Dateien mit passendem Namen). Fehlt der Ordner: leer.
+fn dateien_der_art(
+    sicherungen: &Path,
+    stamm: &str,
+    art: Art,
+) -> Result<Vec<(String, Stempel)>, String> {
+    let ordner = sicherungen.join(art.ordner());
     let eintraege = match fs::read_dir(&ordner) {
         Ok(e) => e,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
@@ -291,7 +326,7 @@ fn automatische_dateien(sicherungen: &Path, stamm: &str) -> Result<Vec<(String, 
         let Some(name) = eintrag.file_name().to_str().map(str::to_string) else {
             continue;
         };
-        if let (true, Some(s)) = (ist_datei, stempel_aus_name(&name, stamm, Art::Automatisch)) {
+        if let (true, Some(s)) = (ist_datei, stempel_aus_name(&name, stamm, art)) {
             dateien.push((name, s));
         }
     }
@@ -301,7 +336,7 @@ fn automatische_dateien(sicherungen: &Path, stamm: &str) -> Result<Vec<(String, 
 /// Räumt `sicherungen/automatisch/` auf (nur echte Dateien mit passendem Namen). Gibt Fehler als Text zurück.
 pub fn rotieren(sicherungen: &Path, stamm: &str, jetzt: u64) -> Vec<String> {
     let ordner = sicherungen.join(Art::Automatisch.ordner());
-    let dateien = match automatische_dateien(sicherungen, stamm) {
+    let dateien = match dateien_der_art(sicherungen, stamm, Art::Automatisch) {
         Ok(d) => d,
         Err(e) => return vec![e],
     };
@@ -314,6 +349,60 @@ pub fn rotieren(sicherungen: &Path, stamm: &str, jetzt: u64) -> Vec<String> {
                 .map(|e| format!("Alte Sicherung löschen ({}): {e}", pfad.display()))
         })
         .collect()
+}
+
+/// Welche Sicherungen in `vor-update/` weg dürfen: alle außer den `VOR_UPDATE_BEHALTEN` neuesten.
+pub fn vor_update_zu_loeschen(dateien: &[(String, Stempel)]) -> Vec<String> {
+    let mut sortiert: Vec<&(String, Stempel)> = dateien.iter().collect();
+    sortiert.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.cmp(&a.0)));
+    sortiert
+        .into_iter()
+        .skip(VOR_UPDATE_BEHALTEN)
+        .map(|(n, _)| n.clone())
+        .collect()
+}
+
+/// Räumt `sicherungen/vor-update/` auf, NACHDEM dort die Kopie `neue` gelungen ist (nur Dateien von `stamm` mit
+/// passendem Namen; `neue` selbst nie). Schutz wie `deutlich_weniger`: Ist die neue Kopie nicht lesbar, wird nicht
+/// aufgeräumt; eine ältere Kopie mit mehr als doppelt so vielen Zeilen wie die neue oder eine unlesbare bleibt.
+/// Gibt Fehler als Text zurück (sie lassen die Sicherung gelten).
+pub async fn vor_update_rotieren(sicherungen: &Path, stamm: &str, neue: &Path) -> Vec<String> {
+    let ordner = sicherungen.join(Art::VorUpdate.ordner());
+    let dateien = match dateien_der_art(sicherungen, stamm, Art::VorUpdate) {
+        Ok(d) => d,
+        Err(e) => return vec![e],
+    };
+    let neu_name = neue.file_name().and_then(|n| n.to_str());
+    let kandidaten: Vec<String> = vor_update_zu_loeschen(&dateien)
+        .into_iter()
+        .filter(|n| Some(n.as_str()) != neu_name)
+        .collect();
+    if kandidaten.is_empty() {
+        return Vec::new();
+    }
+    let neu_zeilen = match zeilen_zaehlen(neue).await {
+        Ok(z) => summe(&z),
+        Err(e) => {
+            return vec![format!(
+                "Neue Sicherung nicht lesbar, es wird nicht aufgeräumt: {e}"
+            )];
+        }
+    };
+    let mut fehler = Vec::new();
+    for name in kandidaten {
+        let pfad = ordner.join(&name);
+        match zeilen_zaehlen(&pfad).await {
+            // deutlich mehr Daten als jetzt (Issue #52): diese Kopie bleibt
+            Ok(z) if neu_zeilen.saturating_mul(2) < summe(&z) => continue,
+            Ok(_) => {}
+            // Inhalt unbekannt: lieber behalten
+            Err(_) => continue,
+        }
+        if let Err(e) = fs::remove_file(&pfad) {
+            fehler.push(format!("Alte Sicherung löschen ({}): {e}", pfad.display()));
+        }
+    }
+    fehler
 }
 
 /* ---------- Vergleich mit den letzten Tagen ---------- */
@@ -334,14 +423,14 @@ pub struct MehrDaten {
 }
 
 /// Reine Vergleichslogik: Hat die Datenbank (`jetzt_zeilen`, Summe wie `summe`) weniger als die Hälfte der Zeilen
-/// der zeilenreichsten automatischen Kopie der letzten `TAGE_BEHALTEN` Tage? Dann diese Kopie (bei Gleichstand die
+/// der zeilenreichsten automatischen Kopie der letzten `VERGLEICH_TAGE` Tage? Dann diese Kopie (bei Gleichstand die
 /// neueste), sonst `None`. Kopien ohne Daten zählen nicht (frisch eingerichtete Datenbank).
 pub fn deutlich_weniger(
     jetzt_zeilen: i64,
     vorhandene: &[(Stempel, [Option<i64>; 4])],
     jetzt: u64,
 ) -> Option<MehrDaten> {
-    let erster = erster_tag(jetzt);
+    let erster = erster_tag(jetzt, VERGLEICH_TAGE);
     let (stempel, zeilen) = vorhandene
         .iter()
         .filter(|(s, _)| s.tag() >= erster.as_str())
@@ -354,16 +443,17 @@ pub fn deutlich_weniger(
     })
 }
 
-/// Zeilenzahlen der automatischen Kopien der letzten `TAGE_BEHALTEN` Tage. Unlesbare Kopien werden übergangen.
+/// Zeilenzahlen der automatischen Kopien der letzten `VERGLEICH_TAGE` Tage. Unlesbare Kopien werden übergangen.
 async fn letzte_inhalte(
     sicherungen: &Path,
     stamm: &str,
     jetzt: u64,
 ) -> Vec<(Stempel, [Option<i64>; 4])> {
-    let erster = erster_tag(jetzt);
+    let erster = erster_tag(jetzt, VERGLEICH_TAGE);
     let ordner = sicherungen.join(Art::Automatisch.ordner());
     let mut inhalte = Vec::new();
-    for (name, stempel) in automatische_dateien(sicherungen, stamm).unwrap_or_default() {
+    for (name, stempel) in dateien_der_art(sicherungen, stamm, Art::Automatisch).unwrap_or_default()
+    {
         if stempel.tag() < erster.as_str() {
             continue;
         }
@@ -383,7 +473,7 @@ pub struct Automatisch {
     pub weniger: Option<MehrDaten>,
 }
 
-/// Automatische Sicherung beim Start samt Rotation. Vorher werden die Kopien der letzten `TAGE_BEHALTEN` Tage gelesen:
+/// Automatische Sicherung beim Start samt Rotation. Vorher werden die Kopien der letzten `VERGLEICH_TAGE` Tage gelesen:
 /// Hat die Datenbank deutlich weniger Daten (oder fehlt sie), wird nicht rotiert und gewarnt.
 pub fn automatisch_beim_start(db: &Path, sicherungen: &Path, jetzt: u64) -> Automatisch {
     let stamm = stamm_von(db);
@@ -837,7 +927,7 @@ fn nicht_im_demo() -> Result<(), String> {
 
 /// Frontend (src/lib/sicherungen.ts): `invoke('sicherung_anlegen', { anlass })`, `anlass` = 'manuell' | 'vor-update'.
 /// Kopie der geöffneten Datenbank über den Pool des SQL-Plugins; ist sie (noch) nicht geöffnet, direkt aus der
-/// Datei. `None`, wenn es noch keine Datenbank gibt.
+/// Datei. `None`, wenn es noch keine Datenbank gibt. Bei 'vor-update' danach `vor_update_rotieren` (Fehler nur im Log).
 #[tauri::command]
 pub async fn sicherung_anlegen(
     app: tauri::AppHandle,
@@ -860,6 +950,12 @@ pub async fn sicherung_anlegen(
     let Some(pfad) = pfad else {
         return Ok(None);
     };
+    if art == Art::VorUpdate {
+        // erst nach der gelungenen Kopie; ein Fehler beim Aufräumen lässt die Sicherung gelten
+        for f in vor_update_rotieren(&sicherungen, stamm(DB_DATEI), &pfad).await {
+            eprintln!("Rotation der Sicherungen vor Updates: {f}");
+        }
+    }
     let datei = pfad
         .file_name()
         .and_then(|n| n.to_str())
@@ -1004,19 +1100,116 @@ mod tests {
         );
     }
 
+    /// Name und Stempel einer automatischen Sicherung zum Zeitpunkt `t`.
+    fn auto(t: u64) -> (String, Stempel) {
+        let s = datenbank::utc_stempel(t);
+        (format!("kladdy-automatisch-{s}.db"), stempel(&s))
+    }
+
+    /// Was nach `zu_loeschen` übrig bleibt.
+    fn bleibt(dateien: &[(String, Stempel)], jetzt: u64) -> Vec<String> {
+        let weg = zu_loeschen(dateien, jetzt);
+        dateien
+            .iter()
+            .map(|(n, _)| n.clone())
+            .filter(|n| !weg.contains(n))
+            .collect()
+    }
+
     #[test]
-    fn rotation_behaelt_neueste_und_je_monat_eine() {
-        // jetzt: 13.10.2026. Je Tag eine Sicherung vom 1.9.2025 bis 13.10.2026, dazu mehrere am 13.10.
-        let jetzt = T0;
-        let mut dateien = Vec::new();
-        let tag = 86_400;
-        let start = jetzt - 407 * tag;
-        let mut t = start;
-        while t <= jetzt {
-            let s = datenbank::utc_stempel(t);
-            dateien.push((format!("kladdy-automatisch-{s}.db"), stempel(&s)));
-            t += tag;
+    fn konstanten_der_rotation() {
+        // Entscheidung vom 30.11.2026
+        assert_eq!(HEUTE_HOECHSTENS, 10);
+        assert_eq!(TAGE_BEHALTEN, 10);
+        assert_eq!(MONATE_BEHALTEN, 12);
+        assert_eq!(JAHRE_BEHALTEN, 10);
+        assert_eq!(VERGLEICH_TAGE, 30);
+    }
+
+    #[test]
+    fn rotation_behaelt_alle_von_heute_hoechstens_10() {
+        // 7 Starts heute (13.10.): alle bleiben
+        let heute: Vec<_> = (0..7u64).map(|i| auto(T0 + i)).collect();
+        assert!(zu_loeschen(&heute, T0 + 20).is_empty());
+        // 14 Starts heute: die 10 neuesten bleiben, die 4 ältesten gehen
+        let heute: Vec<_> = (0..14u64).map(|i| auto(T0 + i)).collect();
+        let weg = zu_loeschen(&heute, T0 + 20);
+        assert_eq!(weg.len(), 4);
+        for i in 0..4u64 {
+            assert!(weg.contains(&auto(T0 + i).0), "Start {i} sollte weg");
         }
+        for i in 4..14u64 {
+            assert!(!weg.contains(&auto(T0 + i).0), "Start {i} fehlt");
+        }
+        // zwei in derselben Sekunde (Zusatz -2) zählen beide als heute
+        let mut gleich = vec![auto(T0)];
+        gleich.push((
+            "kladdy-automatisch-20261013-221500-2.db".into(),
+            Stempel {
+                text: "20261013-221500".into(),
+                zusatz: 2,
+            },
+        ));
+        assert!(zu_loeschen(&gleich, T0).is_empty());
+    }
+
+    #[test]
+    fn rotation_behaelt_von_gestern_nur_die_neueste() {
+        // 3 Starts heute, 5 gestern: früher blieben alle 8 (die 10 neuesten insgesamt), jetzt von gestern nur eine
+        let tag = 86_400;
+        let mut dateien: Vec<_> = (0..3u64).map(|i| auto(T0 + i)).collect();
+        dateien.extend((0..5u64).map(|i| auto(T0 - tag + i * 60)));
+        let weg = zu_loeschen(&dateien, T0 + 20);
+        assert_eq!(weg.len(), 4);
+        assert!(
+            !weg.contains(&auto(T0 - tag + 4 * 60).0),
+            "neueste von gestern fehlt"
+        );
+        for i in 0..4u64 {
+            assert!(weg.contains(&auto(T0 - tag + i * 60).0));
+        }
+        // am nächsten Tag: von den drei Starts des 13.10. bleibt nur die neueste
+        let weg = zu_loeschen(&dateien, T0 + tag);
+        assert!(weg.contains(&auto(T0).0));
+        assert!(weg.contains(&auto(T0 + 1).0));
+        assert!(!weg.contains(&auto(T0 + 2).0));
+    }
+
+    #[test]
+    fn rotation_je_tag_eine_fuer_10_tage() {
+        // Je Tag eine Kopie vom 1.9. bis 12.10., dann 15 Starts am 13.10.: die Starts verdrängen nur ältere Kopien
+        // desselben Tages, nicht die Tageskopien davor.
+        let tag = 86_400;
+        let mut dateien: Vec<_> = (1..=42u64).map(|d| auto(T0 - d * tag)).collect();
+        dateien.extend((0..15u64).map(|i| auto(T0 + i)));
+        let weg = zu_loeschen(&dateien, T0 + 20);
+        // 4.10. bis 12.10. (mit heute 10 Tage) bleiben
+        for d in 1..=9u64 {
+            assert!(
+                !weg.contains(&auto(T0 - d * tag).0),
+                "Tageskopie vor {d} Tagen gelöscht"
+            );
+        }
+        // 13.10.: die 10 neuesten Starts bleiben
+        assert_eq!(weg.iter().filter(|n| n.contains("-20261013-")).count(), 5);
+        // der 3.10. liegt außerhalb der 10 Tage, der 4.10. nicht
+        assert!(weg.iter().any(|n| n.contains("-20261003-")));
+        assert!(!weg.iter().any(|n| n.contains("-20261004-")));
+        // vor dem Fenster bleibt nur die neueste je Monat: September der 30.9. (Oktober und 2026: die heutige)
+        assert!(!weg.iter().any(|n| n.contains("-20260930-")));
+        assert!(weg.iter().any(|n| n.contains("-20260901-")));
+        assert!(weg.iter().any(|n| n.contains("-20260929-")));
+        // weg: 5 von heute, 1.9.–29.9. (29) und 1.10.–3.10. (3)
+        assert_eq!(weg.len(), 5 + 29 + 3);
+    }
+
+    #[test]
+    fn rotation_je_monat_die_neueste_fuer_12_monate() {
+        // jetzt: 13.10.2026. Je Tag eine Sicherung vom 1.9.2025 bis 13.10.2026, dazu eine zweite am 13.10.
+        let jetzt = T0;
+        let tag = 86_400;
+        let mut dateien: Vec<_> = (0..=407u64).map(|d| auto(jetzt - d * tag)).collect();
+        assert!(dateien.iter().any(|(n, _)| n.contains("-20250901-")));
         dateien.push((
             "kladdy-automatisch-20261013-221500-2.db".into(),
             Stempel {
@@ -1024,20 +1217,13 @@ mod tests {
                 zusatz: 2,
             },
         ));
-        let weg = zu_loeschen(&dateien, jetzt);
-        let bleibt: Vec<&String> = dateien
-            .iter()
-            .map(|(n, _)| n)
-            .filter(|n| !weg.contains(n))
-            .collect();
-        // 10 neueste (inkl. der zweiten vom selben Zeitpunkt) …
-        let mut neueste: Vec<&(String, Stempel)> = dateien.iter().collect();
-        neueste.sort_by(|a, b| b.1.cmp(&a.1));
-        for (n, _) in neueste.iter().take(NEUESTE_BEHALTEN) {
-            assert!(bleibt.contains(&n), "{n} fehlt");
-        }
-        assert!(bleibt.contains(&&"kladdy-automatisch-20261013-221500-2.db".to_string()));
-        // … und je Monat die neueste: November 2025 bis September 2026 jeweils der Monatsletzte
+        let bleibt = bleibt(&dateien, jetzt);
+        // heute beide, je Tag eine vom 4.10. bis 12.10.
+        assert!(bleibt.contains(&"kladdy-automatisch-20261013-221500-2.db".to_string()));
+        assert!(bleibt.contains(&auto(jetzt).0));
+        assert!(bleibt.iter().any(|n| n.contains("-20261004-")));
+        assert!(!bleibt.iter().any(|n| n.contains("-20261003-")));
+        // je Monat die neueste: November 2025 bis September 2026 jeweils der Monatsletzte
         for monat in [
             "20251130", "20251231", "20260131", "20260228", "20260331", "20260430", "20260531",
             "20260630", "20260731", "20260831", "20260930",
@@ -1047,51 +1233,54 @@ mod tests {
                 "Monatssicherung {monat} fehlt"
             );
         }
-        // älter als 12 Monate: Oktober 2025 und September 2025 weg
+        // sonst nichts aus dem Monat: der 29.9. ist weg
+        assert!(!bleibt.iter().any(|n| n.contains("-20260929-")));
+        // älter als 12 Monate: Oktober 2025 und September 2025 weg (das Jahr 2025 behält den 31.12.)
         assert!(
             !bleibt
                 .iter()
                 .any(|n| n.contains("-202510") || n.contains("-202509"))
         );
-        // je Tag die neueste der letzten 30 Tage (14.9.–13.10.), davor nur Monatsletzte
-        assert!(bleibt.iter().any(|n| n.contains("-20260914-")));
-        assert!(!bleibt.iter().any(|n| n.contains("-20260913-")));
-        // 30 Tage (13.10. doppelt) + Monatsletzte November 2025 bis August 2026
-        assert_eq!(bleibt.len(), 31 + 10);
+        // 10 Tage (13.10. doppelt) + Monatsletzte November 2025 bis September 2026
+        assert_eq!(bleibt.len(), 11 + 11);
         // wenige Sicherungen: nichts weg
         assert!(zu_loeschen(&dateien[..5], jetzt).is_empty());
     }
 
     #[test]
-    fn rotation_behaelt_je_tag_eine_der_letzten_30_tage() {
-        // Je Tag eine gute Kopie vom 1.9. bis 12.10., dann 15 Starts am 13.10.: die Starts verdrängen nur ältere
-        // Kopien desselben Tages, nicht die Tageskopien davor.
-        let tag = 86_400;
+    fn rotation_je_jahr_die_neueste_fuer_10_jahre() {
+        // je Jahr 2010 bis 2025 eine Kopie am 30.6. und am 31.12., dazu der 30.6.2026; jetzt: 13.10.2026
         let mut dateien = Vec::new();
-        for d in 1..=42u64 {
-            let s = datenbank::utc_stempel(T0 - d * tag);
-            dateien.push((format!("kladdy-automatisch-{s}.db"), stempel(&s)));
+        for jahr in 2010..=2026 {
+            for tag in ["0630", "1231"] {
+                if jahr == 2026 && tag == "1231" {
+                    continue;
+                }
+                let s = format!("{jahr}{tag}-120000");
+                dateien.push((format!("kladdy-automatisch-{s}.db"), stempel(&s)));
+            }
         }
-        for i in 0..15u64 {
-            let s = datenbank::utc_stempel(T0 + i);
-            dateien.push((format!("kladdy-automatisch-{s}.db"), stempel(&s)));
+        let uebrig = bleibt(&dateien, T0);
+        // 2017 bis 2026 (10 Jahre, das laufende zählt mit): je die neueste, also die Jahresletzte bzw. der 30.6.2026
+        for jahr in 2017..=2025 {
+            let name = format!("kladdy-automatisch-{jahr}1231-120000.db");
+            assert!(uebrig.contains(&name), "{name} fehlt");
+            let juni = format!("kladdy-automatisch-{jahr}0630-120000.db");
+            assert!(!uebrig.contains(&juni), "{juni} sollte weg");
         }
-        let weg = zu_loeschen(&dateien, T0 + 20);
-        for d in 1..=29u64 {
-            let name = format!(
-                "kladdy-automatisch-{}.db",
-                datenbank::utc_stempel(T0 - d * tag)
+        assert!(uebrig.contains(&"kladdy-automatisch-20260630-120000.db".to_string()));
+        // 2016 und älter: alles weg
+        for jahr in 2010..=2016 {
+            assert!(
+                !uebrig.iter().any(|n| n.contains(&format!("-{jahr}"))),
+                "{jahr} sollte weg"
             );
-            assert!(!weg.contains(&name), "Tageskopie {name} gelöscht");
         }
-        // 13.10.: die 10 neuesten Starts bleiben (die neueste des Tages ist darunter)
-        assert_eq!(weg.iter().filter(|n| n.contains("-20261013-")).count(), 5);
-        // der 13.9. liegt außerhalb der 30 Tage, der 14.9. nicht
-        assert!(weg.iter().any(|n| n.contains("-20260913-")));
-        assert!(!weg.iter().any(|n| n.contains("-20260914-")));
-        // vor dem Fenster bleibt nur die neueste je Monat (September: der 30.9., also ist der 1.9. weg)
-        assert!(weg.iter().any(|n| n.contains("-20260901-")));
-        assert_eq!(weg.len(), 5 + 13);
+        assert_eq!(uebrig.len(), 10);
+        // ein Jahr später (2027) fällt 2017 heraus, 2018 bleibt
+        let spaeter = bleibt(&dateien, T0 + 365 * 86_400);
+        assert!(!spaeter.contains(&"kladdy-automatisch-20171231-120000.db".to_string()));
+        assert!(spaeter.contains(&"kladdy-automatisch-20181231-120000.db".to_string()));
     }
 
     #[test]
@@ -1119,7 +1308,13 @@ mod tests {
         // genau die Hälfte oder mehr: in Ordnung
         assert_eq!(deutlich_weniger(10, &liste, T0), None);
         assert_eq!(deutlich_weniger(25, &liste, T0), None);
+        // Fenster VERGLEICH_TAGE (30), nicht das kürzere Tagesfenster der Rotation: 15 Tage zurück zählt,
         // 29 Tage zurück zählt noch, 30 nicht mehr
+        const { assert!(VERGLEICH_TAGE > TAGE_BEHALTEN) };
+        assert!(
+            deutlich_weniger(0, &[kopie(TAGE_BEHALTEN, [Some(2), None, None, None])], T0).is_some()
+        );
+        assert!(deutlich_weniger(0, &[kopie(15, [Some(2), None, None, None])], T0).is_some());
         assert!(deutlich_weniger(0, &[kopie(29, [Some(2), None, None, None])], T0).is_some());
         assert_eq!(
             deutlich_weniger(0, &[kopie(30, [Some(2), None, None, None])], T0),
@@ -1154,7 +1349,7 @@ mod tests {
             .into_iter()
             .map(|s| s.name)
             .collect();
-        assert_eq!(gute.len(), NEUESTE_BEHALTEN);
+        assert_eq!(gute.len(), HEUTE_HOECHSTENS);
 
         // Datenbank plötzlich leer: 12 Neustarts, keine gute Kopie geht verloren, jedes Mal die Warnung
         fs::remove_file(&db).unwrap();
@@ -1167,7 +1362,7 @@ mod tests {
             assert_eq!(w.buchungen, 0);
         }
         let liste = tauri::async_runtime::block_on(auflisten(&sicherungen, "kladdy"));
-        assert_eq!(liste.len(), NEUESTE_BEHALTEN + 12);
+        assert_eq!(liste.len(), HEUTE_HOECHSTENS + 12);
         for name in &gute {
             assert!(liste.iter().any(|s| &s.name == name), "{name} verdrängt");
         }
@@ -1187,7 +1382,43 @@ mod tests {
             Automatisch::default()
         );
         let liste = tauri::async_runtime::block_on(auflisten(&sicherungen, "kladdy"));
-        assert_eq!(liste.len(), NEUESTE_BEHALTEN);
+        assert_eq!(liste.len(), HEUTE_HOECHSTENS);
+        let _ = fs::remove_dir_all(&ordner);
+    }
+
+    #[test]
+    fn schutz_vergleicht_weiter_mit_30_tagen() {
+        // Eine gute Kopie von vor 20 Tagen (außerhalb der 10 Tage der Rotation, innerhalb der 30 zum Vergleich),
+        // dann ist die Datenbank leer: Warnung, und es wird nicht aufgeräumt.
+        let tag = 86_400;
+        let ordner = testordner("schutz-30-tage");
+        let db = ordner.join("kladdy.db");
+        let sicherungen = ordner.join(ORDNER);
+        tauri::async_runtime::block_on(migrieren(&db, MIGRATIONEN.len()));
+        kunde_anlegen(&db, "Anna");
+        kunde_anlegen(&db, "Ben");
+        let vorher = T0 - 20 * tag;
+        assert_eq!(
+            automatisch_beim_start(&db, &sicherungen, vorher),
+            Automatisch::default()
+        );
+        fs::remove_file(&db).unwrap();
+        tauri::async_runtime::block_on(migrieren(&db, MIGRATIONEN.len()));
+        // 12 Starts heute: jedes Mal die Warnung mit der Kopie von vor 20 Tagen, nichts wird gelöscht
+        for i in 0..12 {
+            let a = automatisch_beim_start(&db, &sicherungen, T0 + i);
+            assert_eq!(a.fehler, None);
+            let w = a.weniger.expect("Warnung fehlt");
+            assert_eq!(w.zeitpunkt, datenbank::utc_iso(vorher));
+            assert_eq!(w.zeilen, 2);
+        }
+        let liste = tauri::async_runtime::block_on(auflisten(&sicherungen, "kladdy"));
+        assert_eq!(liste.len(), 1 + 12);
+        assert!(
+            liste
+                .iter()
+                .any(|s| s.zeitpunkt == datenbank::utc_iso(vorher))
+        );
         let _ = fs::remove_dir_all(&ordner);
     }
 
@@ -1215,7 +1446,7 @@ mod tests {
             .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
         uebrig.sort();
-        assert_eq!(uebrig.len(), NEUESTE_BEHALTEN + 2);
+        assert_eq!(uebrig.len(), HEUTE_HOECHSTENS + 2);
         assert!(uebrig.contains(&"notiz.txt".to_string()));
         assert!(uebrig.contains(&"kladdy-dev-automatisch-20200101-000000.db".to_string()));
         assert!(uebrig.contains(&format!(
@@ -1227,6 +1458,122 @@ mod tests {
             datenbank::utc_stempel(T0 + 4)
         )));
         assert!(alt_migration.is_file(), "vor-migration bleibt immer");
+        let _ = fs::remove_dir_all(&ordner);
+    }
+
+    #[test]
+    fn vor_update_behaelt_die_5_neuesten() {
+        assert_eq!(VOR_UPDATE_BEHALTEN, 5);
+        let namen: Vec<_> = (0..6u64)
+            .map(|i| {
+                let s = datenbank::utc_stempel(T0 + i * 86_400);
+                (format!("kladdy-vor-update-{s}.db"), stempel(&s))
+            })
+            .collect();
+        assert!(vor_update_zu_loeschen(&namen[..5]).is_empty());
+        assert_eq!(vor_update_zu_loeschen(&namen), vec![namen[0].0.clone()]);
+
+        let ordner = testordner("vor-update-rotation");
+        let db = ordner.join("kladdy.db");
+        let sicherungen = ordner.join(ORDNER);
+        tauri::async_runtime::block_on(migrieren(&db, MIGRATIONEN.len()));
+        kunde_anlegen(&db, "Anna");
+        // andere Ordner und Dateien, die nie gelöscht werden dürfen
+        let fremd = [
+            sicherungen.join("vor-update/notiz.txt"),
+            sicherungen.join("vor-migration/kladdy-vor-migration-0003-20200101-000000.db"),
+            sicherungen
+                .join("vor-wiederherstellung/kladdy-vor-wiederherstellung-20200101-000000.db"),
+            sicherungen.join("automatisch/kladdy-automatisch-20200101-000000.db"),
+        ];
+        for f in &fremd {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, b"x").unwrap();
+        }
+        let manuell: Vec<PathBuf> = (0..7u64)
+            .map(|i| {
+                tauri::async_runtime::block_on(datei_sichern(
+                    &db,
+                    &sicherungen,
+                    Art::Manuell,
+                    T0 + i,
+                ))
+                .unwrap()
+                .unwrap()
+            })
+            .collect();
+        let vor_update = |t: u64| -> (PathBuf, Vec<String>) {
+            let neu =
+                tauri::async_runtime::block_on(datei_sichern(&db, &sicherungen, Art::VorUpdate, t))
+                    .unwrap()
+                    .unwrap();
+            let fehler =
+                tauri::async_runtime::block_on(vor_update_rotieren(&sicherungen, "kladdy", &neu));
+            (neu, fehler)
+        };
+        let liste = |stamm: &str| -> Vec<String> {
+            let mut l: Vec<String> = dateien_der_art(&sicherungen, stamm, Art::VorUpdate)
+                .unwrap()
+                .into_iter()
+                .map(|(n, _)| n)
+                .collect();
+            l.sort();
+            l
+        };
+        // 6 Updates: 5 bleiben, die älteste ist weg
+        let mut kopien = Vec::new();
+        for i in 0..6u64 {
+            let (neu, fehler) = vor_update(T0 + i * 86_400);
+            assert!(fehler.is_empty(), "{fehler:?}");
+            kopien.push(neu.file_name().unwrap().to_str().unwrap().to_string());
+        }
+        assert_eq!(liste("kladdy"), kopien[1..].to_vec());
+
+        // Entwicklungsdaten (Stamm kladdy-dev) im selben Ordner: eigene Rotation, die andere bleibt unberührt
+        let dev: Vec<PathBuf> = (0..6u64)
+            .map(|i| {
+                let ziel = sicherungen.join(format!(
+                    "vor-update/kladdy-dev-vor-update-{}.db",
+                    datenbank::utc_stempel(T0 + 1000 + i)
+                ));
+                fs::copy(sicherungen.join("vor-update").join(&kopien[5]), &ziel).unwrap();
+                ziel
+            })
+            .collect();
+        let fehler = tauri::async_runtime::block_on(vor_update_rotieren(
+            &sicherungen,
+            "kladdy-dev",
+            &dev[5],
+        ));
+        assert!(fehler.is_empty(), "{fehler:?}");
+        assert_eq!(liste("kladdy-dev").len(), VOR_UPDATE_BEHALTEN);
+        assert!(!dev[0].exists());
+        assert_eq!(liste("kladdy"), kopien[1..].to_vec());
+        let (neu, _) = vor_update(T0 + 10 * 86_400);
+        assert_eq!(liste("kladdy-dev").len(), VOR_UPDATE_BEHALTEN);
+        assert!(neu.is_file());
+
+        // Datenbank plötzlich leer: die Kopien mit Daten bleiben, nur leere werden verdrängt
+        let gute = liste("kladdy");
+        fs::remove_file(&db).unwrap();
+        tauri::async_runtime::block_on(migrieren(&db, MIGRATIONEN.len()));
+        for i in 0..7u64 {
+            let (_, fehler) = vor_update(T0 + (20 + i) * 86_400);
+            assert!(fehler.is_empty(), "{fehler:?}");
+        }
+        let jetzt = liste("kladdy");
+        for g in &gute {
+            assert!(jetzt.contains(g), "{g} verdrängt");
+        }
+        assert_eq!(jetzt.len(), gute.len() + VOR_UPDATE_BEHALTEN);
+
+        // nie angefasst: manuell, vor-migration, vor-wiederherstellung, automatisch, fremde Namen
+        for m in &manuell {
+            assert!(m.is_file(), "{} gelöscht", m.display());
+        }
+        for f in &fremd {
+            assert!(f.is_file(), "{} gelöscht", f.display());
+        }
         let _ = fs::remove_dir_all(&ordner);
     }
 
@@ -1257,7 +1604,7 @@ mod tests {
             );
         }
         let liste = tauri::async_runtime::block_on(auflisten(&sicherungen, "kladdy"));
-        assert_eq!(liste.len(), NEUESTE_BEHALTEN);
+        assert_eq!(liste.len(), HEUTE_HOECHSTENS);
         assert_eq!(liste[0].art, Art::Automatisch);
         assert_eq!(liste[0].zeitpunkt, datenbank::utc_iso(T0 + 11));
         assert_eq!(liste[0].kunden, Some(1));

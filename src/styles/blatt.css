@@ -208,7 +208,6 @@
 .tb-log { margin-top: 8px; }
 .tb-log summary { cursor: pointer; color: var(--muted); }
 .tb-log pre { max-height: 220px; margin: 6px 0 0; padding: 8px 10px; overflow: auto; border-radius: var(--radius-sm); background: var(--surface-2); font-size: .72rem; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
-.tb-vorschau { margin-top: 12px; }
 
 /* Texte aus Einstellungen: auf der Vorlagen-Seite anklickbar und an Ort und Stelle bearbeitbar (FormatEditor) */
 .sheet .blk-tx { cursor: text; border-radius: 1mm; transition: background .15s; }

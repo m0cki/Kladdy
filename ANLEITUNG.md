@@ -95,7 +95,7 @@ Das Menü hat genau fünf Punkte (alle im Prototyp zu sehen):
 | **Belege** | Liste aller Belege nach laufender Nummer (Filter Alle · Offen · Bezahlt, Zeitraum Monat · Quartal · Jahr · Gesamt, Status per Klick aufs Badge), **Eingabemaske mit Live-Vorschau**, Pflichtangaben-Check, **GiroCode (QR)** auf der Rechnung, **Drucken / PDF**; Button **Vorlagen** führt zum **Baukasten** (Bausteine hinzufügen, entfernen, sortieren, einstellen; LaTeX nur als Experten-Ansicht) |
 | **Kunden** | jeder Kunde einer Quittung/Rechnung, mit **Verlauf**: wann man dort war, was gemacht wurde, Betrag, Beleg; Notiz („Hund im Garten“), Kontaktdaten. Keine Lieferanten |
 | **Auswertung** | **großer Umschalter** mit vier Reitern: **Überblick** (Status, Kennzahlen des Zeitraums, Diagramme, angeheftete Kennzahlen) · **Liquidität** (was in 30/60/90 Tagen rein- und rausgeht) · **Kennzahlen** (eigene Formeln, z. B. `TEILEN(GEWINN(); EINNAHMEN(); 0)`) · **Steuer & Export** (EÜR, Wareneingangsbuch, Kleinunternehmer-Check, CSV/PDF-Export) |
-| ⚙ **Einstellungen** (nur oben rechts) | Beleg bei Einnahmen (Quittung oder Rechnung), Firmendaten, Steuerstatus, Belegnummern & Nummernkreise, Steuer-Kennwerte pro Jahr, Darstellung (Hell/Dunkel/System, Themes wie PowerAnalytic), Daten & Backup |
+| ⚙ **Einstellungen** (nur oben rechts) | Beleg bei Einnahmen (Quittung oder Rechnung), Firmendaten, Steuerstatus, Nummernkreise, Steuer-Kennwerte pro Jahr, Darstellung (Hell/Dunkel/System, Themes wie PowerAnalytic), Daten & Backup |
 
 **Verteilung:** als `.dmg` zum Herunterladen für eigene Macs bzw. Bekannte, mit **Updates aus der App heraus**; alle Daten
 bleiben lokal in einer SQLite-Datei auf dem Mac (§3.2).
@@ -433,7 +433,8 @@ für die eigene App.
    gemerkte Version wird nie kleiner. Abschalten über „Solche Hinweise nicht mehr anzeigen“ im Dialog oder den Schalter in
    Einstellungen › Updates (§6.10); gemerkt wird trotzdem weiter. Speicher: localStorage `kladdy.neuigkeiten.v1`.
    **Sicherung vor dem Update (umgesetzt 21.11.2026):** `installUpdate()` ruft vor dem Laden
-   `sicherung_anlegen('vor-update')` (Kopie der offenen Datenbank nach `sicherungen/vor-update/`). Schlägt sie fehl, wird
+   `sicherung_anlegen('vor-update')` (Kopie der offenen Datenbank nach `sicherungen/vor-update/`; erst danach bleiben
+   dort die 5 neuesten, Entscheidung vom 30.11.2026, §5 Sicherungen). Schlägt sie fehl, wird
    **nichts installiert**: Warn-Toast mit Grund und „Erneut versuchen“, die alte Version läuft weiter (§5 Sicherungen).
    **Daten überleben jedes Update (umgesetzt 30.11.2026):** Leiter-Test mit eingefrorenen Datenbanken je Release vor jedem
    Release-Build, geprüfte Sicherung vor Migrationen, Vergleich danach, Sperre bei Downgrade oder abgebrochenem Update;
@@ -739,11 +740,20 @@ Regeln:
 `VACUUM INTO` in `<appDataDir>/sicherungen/<anlass>/<stamm>-<anlass>-JJJJMMTT-hhmmss.db` (UTC, nie überschrieben;
 `kladdy` bzw. `kladdy-dev` trennt Release und Entwicklerversion). Anlässe: `automatisch` (bei jedem Start, ehe die Datenbank
 geöffnet wird; nur wenn die Datei existiert und nicht leer ist), `manuell` („Jetzt sichern“), `vor-update`,
-`vor-migration` (vor offenen Migrationen, wie bisher) und `vor-wiederherstellung`. Nur `automatisch/` rotiert: die 10
-neuesten, je Kalendertag die neueste für 30 Tage und je Kalendermonat die neueste für 12 Monate; alle anderen Ordner
-werden nie gelöscht. Hat die Datenbank (Buchungen + Belege + Kunden + Belegdateien) weniger als die Hälfte der Zeilen der
-zeilenreichsten automatischen Kopie der letzten 30 Tage (oder fehlt sie), wird in diesem Start **nicht** aufgeräumt
-und ein bleibender Warn-Toast nennt die Sicherung („Deine Daten sind deutlich weniger als in der Sicherung vom …“,
+`vor-migration` (vor offenen Migrationen, wie bisher) und `vor-wiederherstellung`. Nur `automatisch/` rotiert, nach
+UTC-Kalender aus dem Dateinamen (Entscheidung vom 30.11.2026, vorher: die 10 neuesten, je Tag eine für 30 Tage, je Monat
+eine für 12 Monate): von heute alle, höchstens die 10 neuesten (`HEUTE_HOECHSTENS`); je Kalendertag die neueste für 10
+Tage (`TAGE_BEHALTEN`), je Kalendermonat die neueste für 12 Monate (`MONATE_BEHALTEN`) und je Kalenderjahr die neueste
+für 10 Jahre (`JAHRE_BEHALTEN`), der laufende Zeitraum zählt jeweils mit; ältere Tage behalten nicht mehr einfach die
+neuesten insgesamt. Außerdem rotiert `vor-update/` (Entscheidung vom 30.11.2026): erst **nach** einer gelungenen neuen
+Kopie bleiben die 5 neuesten (`VOR_UPDATE_BEHALTEN`, `vor_update_rotieren`), nur Dateien des eigenen Stamms mit passendem
+Namen, die neue nie; eine ältere Kopie mit mehr als doppelt so vielen Zeilen wie die neue (Schutz wie unten) oder eine
+unlesbare bleibt trotzdem, und ist die neue nicht lesbar, wird dort nicht aufgeräumt. Ein Fehler beim Aufräumen lässt
+die Sicherung gelten (nur im Log). `manuell/`, `vor-migration/` und `vor-wiederherstellung/` werden nie gelöscht. Hat
+die Datenbank (Buchungen + Belege + Kunden +
+Belegdateien) weniger als die Hälfte der Zeilen der zeilenreichsten automatischen Kopie der letzten 30 Tage
+(`VERGLEICH_TAGE`, bewusst unabhängig vom kürzeren Tagesfenster der Rotation; oder fehlt sie), wird in diesem Start
+**nicht** aufgeräumt und ein bleibender Warn-Toast nennt die Sicherung („Deine Daten sind deutlich weniger als in der Sicherung vom …“,
 Aktion „Sicherungen ansehen“; Issue #52). Fehler beim automatischen Sichern blockieren den Start nicht, sie erscheinen
 als Warn-Toast. Einstellungen › Daten › Sicherungen listet
 alle Kopien (Zeitpunkt, Anlass, Größe, Buchungen/Belege/Kunden, schreibgeschützt aus der Kopie gelesen; fremde oder neuere
@@ -793,8 +803,8 @@ Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration 
 4. **Sicherung vor Migrationen wird geprüft:** Nach dem `VACUUM INTO` wird die Kopie nur lesend geöffnet:
    `integrity_check` und Zeilenzahl jeder Tabelle gleich der Quelle. Klappt das nicht, gilt die Sicherung als
    fehlgeschlagen (Datei bleibt zu, wie bisher), die Kopie wird nicht gelöscht, sondern in `*.db.ungueltig` umbenannt.
-   Sicherungen in `vor-migration/` werden **nie** von der Rotation gelöscht (nur `automatisch/` rotiert; Test
-   `rotation_loescht_nur_automatische_mit_passendem_namen`).
+   Sicherungen in `vor-migration/` werden **nie** von der Rotation gelöscht (nur `automatisch/` und `vor-update/`
+   rotieren; Tests `rotation_loescht_nur_automatische_mit_passendem_namen`, `vor_update_behaelt_die_5_neuesten`).
 5. **Vergleich nach der Migration:** Hat dieser Start vor Migrationen gesichert, ruft `src/lib/db.ts` direkt nach
    `Database.load` einmal `migration_pruefen`: Zeilen jeder Tabelle mit der Sicherung vergleichen (Ausnahmen wie oben),
    `integrity_check`. Fehlt etwas oder ist die Datei beschädigt, blockiert die Sperrseite
@@ -1146,17 +1156,21 @@ Unterreiter (wie im Prototyp): **EÜR · Wareneingangsbuch · Kleinunternehmer �
 - **Anlagen & AfA** (Phase 5): Anlagenverzeichnis mit AfA-Plan (§2.2).
 
 ### 6.10 Einstellungen (Schublade rechts, wie PowerAnalytic)
+**Seitenleiste** (Entscheidung vom 30.11.2026): flach, mit zwei Überschriften statt Unterpunkten, kein Extra-Klick.
+**Buchhaltung:** Firma · Belege · Steuern · Nummernkreise. **App:** Darstellung · Datensicherung · Daten · Updates.
+⚙ öffnet den ersten Bereich (Firma). Reihenfolge und Gruppe stehen in `BEREICHE` (`einstellungen-index.ts`).
+
 Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quittung; gilt auch als Vorauswahl für vorbereitete
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
-PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Belegnummern & Nummernkreise**
-(Schalter für die automatische Vergabe, Muster mit Vorschau; Bereichs-ID bleibt `nummernkreise`) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
-Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Tectonic-Pfad; Demo-Daten
+PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Nummernkreise**
+(Schalter für die automatische Vergabe, Muster mit Vorschau; Suche findet auch „Belegnummern“. Entscheidung vom 30.11.2026: kurzer Name wie in Lexware Office und sevDesk, „Belegnummern & Nummernkreise“ wurde in der Seitenleiste abgeschnitten) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
+Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. Kein Tectonic mehr: es gehört zu Kladdy, fehlt es, sagt die Meldung „Bitte Kladdy neu installieren“; PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
 laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen).
 
 **Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
 automatisch gespeichert“ (Entscheidung vom 30.11.2026).
 
-**Belegnummern & Nummernkreise:** oben der Schalter **„Belegnummern automatisch vergeben“** (`einstellungen['belegnummern_auto']`,
+**Nummernkreise:** oben der Schalter **„Belegnummern automatisch vergeben“** (`einstellungen['belegnummern_auto']`,
 Standard aus; Suchbegriff `belegnummern-auto`). Aus: Belegnummern trägt man beim Ausstellen selbst ein, Muster und Zähler
 der Belegkreise dienen nur **für Vorschläge** (Beschriftung „· für Vorschläge“, Chip „Vorschlag“). An: fortlaufend wie
 bisher, einzelne Belege können trotzdem eine eigene Nummer bekommen (§6.6). Darunter der Hinweis „Rechnungsnummern sollten
@@ -1168,7 +1182,7 @@ Nummer, die als nächste vergeben bzw. vorgeschlagen wird (vergebene übersprung
 
 **Datensicherung** (im Prototyp umgesetzt, Ziel dort simuliert): Umschalter **„Sicherung speichern auf: Diesem Mac · USB-Stick ·
 iCloud Drive“** (in der App: Ordner wählen), darunter ein Statuskasten, dann „Jetzt sichern“ und „Wiederherstellen …“.
-- Die App sichert **täglich automatisch** und **vor jedem Update** (`VACUUM INTO` + Belege als ZIP, die letzten 30 behalten).
+- Die App sichert **täglich automatisch** und **vor jedem Update** (`VACUUM INTO`; Belegdateien und Logo **jede Datei nur einmal** im Ziel, abgelegt nach Prüfsumme, jede Datenbankkopie verweist darauf, kein ZIP: Scans sind schon komprimiert. Entscheidung vom 30.11.2026, Issue #60. Empfohlenes Ziel: iCloud Drive).
 - **Warnung, solange die Sicherung auf demselben Datenträger wie die Datenbank liegt** („Geht der Mac kaputt oder wird er
   gestohlen, ist beides weg“). Erkennen in Rust: `std::fs::metadata(..).dev()` von Backup-Ordner und `appDataDir` vergleichen
   (`std::os::unix::fs::MetadataExt`); iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/…`) gilt als extern.
@@ -1274,8 +1288,8 @@ Firmenkopf mit großem fettem Namen in Versalien, „QUITTUNG“ in Versalien, �
   Klick auf den Firmennamen im Kopf mit Logo und der Hinweis in den Bausteinen mit Firmendaten) öffnet eine Schublade mit
   demselben Formular wie Einstellungen › Firma (`FirmaFormular.tsx`: gleiche Prüfung, Speichern beim Verlassen, Protokoll,
   Logo); die Vorschau zeigt den neuen Stand sofort. Unter den Bausteinen „Nächste Rechnungsnummer: … · Nummernformat
-  ändern …“ (auch im Baustein „Anschrift & Belegdaten“) öffnet den Nummernkreis der Art aus Einstellungen › Belegnummern &
-  Nummernkreise in einer Schublade (`NummernkreisEinzeln`). Kein weiterer Menüpunkt.
+  ändern …“ (auch im Baustein „Anschrift & Belegdaten“) öffnet den Nummernkreis der Art aus Einstellungen › Nummernkreise
+  in einer Schublade (`NummernkreisEinzeln`). Kein weiterer Menüpunkt.
 - **Beleg-Maske und Erfassen-Schublade:** Auswahl „Vorlage“ = Designs und eigene Vorlagen der Art, vorbelegt die aktive.
   Ein Entwurf merkt sich `vorlage_id` (eigene Vorlage, sonst NULL) und das Design (`entwurf_json.vorlage_design`, nur
   wenn ≠ `klassisch`); gesucht wird zuerst über die ID, sonst über das Design. Alte Entwürfe ohne Schlüssel ⇒ `klassisch`.
@@ -2170,7 +2184,7 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      `[A-Za-z0-9_-]` + png/jpg/jpeg/pdf, `tectonic -X compile main.tex --untrusted --keep-logs` ohne Shell und mit
      `TECTONIC_UNTRUSTED_MODE=1`, 60 s Zeitlimit, ein neuer Auftrag beendet den laufenden, PDF roh als ArrayBuffer,
      Fehler mit Datei/Zeile/Meldung aus Ausgabe und main.log) und `pdf_oeffnen` (PDF aus `<App-Cache>/pdf/`);
-     Frontend `src/lib/latex/kompilieren.ts`. Einstellungen › Daten › „Testbeleg erzeugen“: Rechnung oder Quittung an
+     Frontend `src/lib/latex/kompilieren.ts`. Einstellungen › Daten › „Testbeleg erzeugen“ (am 30.11.2026 entfernt, siehe §6.10): Rechnung oder Quittung an
      „Müller & Söhne 100%“ (Entwurf, keine Nummer, Sonderzeichen in den Positionen) setzen und öffnen, Hinweis auf den
      ersten Paket-Download, lesbare Fehler mit Baustein und Zeile, HTML-Vorschau zum Vergleich. **Offen:** Logo im Kopf
      (erledigt mit dem Firmenlogo, siehe unten), GiroCode (erledigt
