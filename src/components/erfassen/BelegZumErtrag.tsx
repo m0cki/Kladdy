@@ -3,11 +3,13 @@
  * - Beleg erstellen: Art Quittung | Rechnung (Vorauswahl aus Einstellungen › Belege), Belegnummer (NummerFeld:
  *   standardmäßig eintragen, mit „Vorschlag: QU-2026-105 übernehmen“; mit der Einstellung „Belegnummern automatisch
  *   vergeben“ „Automatisch · QU-2026-105“ oder „Eigene Nummer“, z. B. vom Quittungsblock), Vorlage, bei
- *   Rechnung „bereits bezahlt | noch offen“ samt Hinweisen zur Bankverbindung, Anschrift (sofern nicht in der
- *   Kundenkartei), Positionen (PositionenEditor wie in der Maske; die Summe ist der Betrag oben), Hinweis zu § 35a und
+ *   Rechnung „bereits bezahlt | noch offen“ samt Hinweisen zur Bankverbindung, Hinweis zu § 35a und
  *   Schritt 2 „Unterschriebenes Exemplar anhängen“ (eine Datei, wird nach dem Ausstellen an den Beleg gehängt).
- *   Umschalter für die Live-Vorschau (TypstVorschau mit dem Typst-Satz, ErfassenSchublade). Die Datumsfelder des Belegs (Leistungsdatum,
- *   Zeitraum, Zahlungsziel) stehen links unter dem Datum: BelegDatumFelder.
+ *   Umschalter für die Live-Vorschau (TypstVorschau mit dem Typst-Satz, ErfassenSchublade).
+ *   Rechts stehen nur Wahl und Einstellungen des Belegs; was auf dem Beleg steht, gehört in die linke Spalte
+ *   (Entscheidung vom 01.12.2026): BelegPositionen (PositionenEditor wie in der Maske samt Gesamtbetrag, an Stelle des
+ *   Betragsfelds oben links), BelegAnschrift (unter „Kunde“) und BelegDatumFelder (Leistungsdatum, Zeitraum,
+ *   Zahlungsziel unter dem Datum).
  * - Offene Rechnung zuordnen: Liste der offenen Rechnungen; die Wahl übernimmt Betrag, Text und Kunde.
  * - Ohne eigenen Beleg: die Dateifläche darunter (zeichnet die Schublade selbst).
  * Nachträglich (`buchung` gesetzt, „Buchung bearbeiten“ einer Einnahme ohne eigenen Beleg): nur „Beleg erstellen“ und
@@ -61,7 +63,6 @@ interface Props {
   fehler?: ErtragFehler;
   /** Beleg wie er ausgestellt würde (Bank-Hinweise, Buchungstext); null solange nicht berechenbar */
   vorbereitet: BelegVorbereitet | null;
-  onPositionen: (p: PositionFormular[]) => void;
   /** Live-Vorschau neben dem Formular ein-/ausblenden */
   vorschau: boolean;
   onVorschau: (an: boolean) => void;
@@ -201,17 +202,14 @@ function BelegKasten({
   nimmtBelege,
   fehler,
   vorbereitet,
-  onPositionen,
   vorschau,
   onVorschau,
   buchung,
 }: Omit<Props, 'stamm'> & { stamm: ErtragStamm; naechste: string | null }) {
   const art = ertrag.art;
-  const abweichung = buchung ? summenAbweichung(ertrag, parseBetrag(form.betrag)) : null;
   const rechnung = art === 'rechnung';
   const vorlagen = stamm.vorlagen[art];
   const vorlage = vorlageFuer(ertrag, stamm.vorlagen);
-  const kartei = karteiAnschrift(form, stamm.kunden);
   const tipp35a = hinweis35a(ertrag, form.zahlungsart);
   const offen = rechnungOffen(ertrag);
   const eigeneNr = ertrag.eigeneNummer?.trim() || null;
@@ -339,53 +337,8 @@ function BelegKasten({
             {x.text}
           </p>
         ))}
-        {kartei ? (
-          <p className="hint full bu-adr-kartei">
-            <User />
-            Anschrift aus der Kundenkartei: {anschriftText(kartei).replace(/\n/g, ', ')}
-          </p>
-        ) : (
-          <div className="field full">
-            <label className="field-label" htmlFor="bf-adresse">
-              Anschrift des Kunden
-              <small className="muted">{rechnung ? 'für die Rechnung nötig' : 'optional, Pflicht über 250 €'}</small>
-            </label>
-            <textarea
-              id="bf-adresse"
-              className="textarea"
-              rows={2}
-              placeholder={'Straße Nr.\nPLZ Ort'}
-              value={ertrag.adresse}
-              onChange={(e) => setErtrag({ adresse: e.target.value })}
-            />
-          </div>
-        )}
-        <div className="field full bu-pos">
-          <span className="field-label">
-            Positionen
-            <small className="muted">{buchung ? 'stehen auf dem Beleg · die Summe muss den Betrag ergeben' : 'stehen auf dem Beleg · die Summe ist der Betrag'}</small>
-          </span>
-          <PositionenEditor
-            positionen={ertrag.positionen}
-            onChange={onPositionen}
-            vorschlaege={stamm.vorschlaege}
-            summe={ertragSumme(ertrag)}
-            summeHinweis={stamm.ustModus === 'klein' ? 'umsatzsteuerfrei nach § 19 UStG' : undefined}
-          />
-          {fehler?.feld === 'positionen' ? (
-            <p className="hint neg bu-err" role="alert">
-              {fehler.text}
-            </p>
-          ) : abweichung ? (
-            <p className="hint warn" role="status">
-              <TriangleAlert />
-              {abweichung}
-            </p>
-          ) : vorbereitet && !offen && !buchung ? (
-            <p className="hint">Die Einnahme heißt in Ein- &amp; Ausgänge „{vorbereitet.buchungstext}“.</p>
-          ) : null}
-        </div>
       </div>
+      {vorbereitet && !offen && !buchung && fehler?.feld !== 'positionen' ? <p className="hint bu-doc-hint">Die Einnahme heißt in Ein- &amp; Ausgänge „{vorbereitet.buchungstext}“.</p> : null}
       <p className="hint bu-doc-hint">{belegHinweis(ertrag, buchung ?? null)}</p>
       {nimmtBelege ? (
         <details className="bu-scan" open={belege.length > 0 || fehler?.feld === 'dateien'}>
@@ -405,6 +358,93 @@ function BelegKasten({
           </div>
         </details>
       ) : null}
+    </div>
+  );
+}
+
+/* ---------- Inhalt des Belegs (linke Spalte, Entscheidung vom 01.12.2026) ---------- */
+
+/** Positionen samt Gesamtbetrag – bei „Beleg erstellen“ an Stelle des Betragsfelds oben links (nachträglich unter dem
+ *  Betrag der Einnahme, den sie genau ergeben müssen). `id` „bf-betrag“: dorthin führen Fehler und Fokus zum Betrag. */
+export function BelegPositionen({
+  form,
+  ertrag,
+  stamm,
+  onPositionen,
+  fehler,
+  betragFehler,
+  buchung,
+}: {
+  form: Formular;
+  ertrag: Ertrag;
+  stamm: ErtragStamm;
+  onPositionen: (p: PositionFormular[]) => void;
+  /** Fehler zu den Positionen (ertragPruefen) */
+  fehler?: ErtragFehler;
+  /** Fehler zum Betrag der Buchung (pruefeFormular), hier: zum Gesamtbetrag */
+  betragFehler?: string;
+  /** Nummer der schon gebuchten Einnahme (nachträglich): die Positionen müssen deren Betrag ergeben */
+  buchung: string | null;
+}) {
+  const abweichung = buchung ? summenAbweichung(ertrag, parseBetrag(form.betrag)) : null;
+  // ohne Preis ist die Summe 0 und das Betragsfeld leer – die Meldung dazu passend zu den Positionen
+  const summenFehler = betragFehler && !buchung && !form.betrag.trim() ? 'Bitte bei einer Position den Preis eintragen – gebucht wird der Gesamtbetrag.' : betragFehler;
+  return (
+    <div className="field bu-pos" id={buchung ? undefined : 'bf-betrag'}>
+      <span className="field-label">
+        Positionen
+        <small className="muted">{buchung ? 'stehen auf dem Beleg · die Summe muss den Betrag ergeben' : 'stehen auf dem Beleg · gebucht wird der Gesamtbetrag'}</small>
+      </span>
+      <PositionenEditor
+        positionen={ertrag.positionen}
+        onChange={onPositionen}
+        vorschlaege={stamm.vorschlaege}
+        summe={ertragSumme(ertrag)}
+        summeHinweis={stamm.ustModus === 'klein' ? 'umsatzsteuerfrei nach § 19 UStG' : undefined}
+      />
+      {fehler?.feld === 'positionen' ? (
+        <p className="hint neg bu-err" role="alert">
+          {fehler.text}
+        </p>
+      ) : summenFehler ? (
+        <p className="hint neg bu-err" role="alert">
+          {summenFehler}
+        </p>
+      ) : abweichung ? (
+        <p className="hint warn" role="status">
+          <TriangleAlert />
+          {abweichung}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** Anschrift des Kunden für den Beleg, direkt unter „Kunde“: aus der Kundenkartei oder hier eintragen. Zelle eines
+ *  .form-grid (volle Breite). */
+export function BelegAnschrift({ form, ertrag, setErtrag, stamm }: { form: Formular; ertrag: Ertrag; setErtrag: (teil: Partial<Ertrag>) => void; stamm: ErtragStamm }) {
+  const kartei = karteiAnschrift(form, stamm.kunden);
+  if (kartei)
+    return (
+      <p className="hint full bu-adr-kartei">
+        <User />
+        Anschrift aus der Kundenkartei: {anschriftText(kartei).replace(/\n/g, ', ')}
+      </p>
+    );
+  return (
+    <div className="field full">
+      <label className="field-label" htmlFor="bf-adresse">
+        Anschrift des Kunden
+        <small className="muted">{ertrag.art === 'rechnung' ? 'für die Rechnung nötig' : 'optional, Pflicht über 250 €'}</small>
+      </label>
+      <textarea
+        id="bf-adresse"
+        className="textarea"
+        rows={2}
+        placeholder={'Straße Nr.\nPLZ Ort'}
+        value={ertrag.adresse}
+        onChange={(e) => setErtrag({ adresse: e.target.value })}
+      />
     </div>
   );
 }
@@ -513,7 +553,7 @@ export function BelegDatumFelder({
             ?
           </span>
         </label>
-        <div className="input-wrap">
+        <div className="input-wrap einheit-lang">
           <input
             id="bf-ziel"
             type="number"

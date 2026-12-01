@@ -903,11 +903,24 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      „Ohne Belegnummer – der Beleg wird ohne Nummer ausgestellt.“ (§5 Regeln). Mit eingeschalteter Automatik „Automatisch · …“ oder „Eigene Nummer“ und „erhält Nr.
      QU-2026-105“ (schon vergebene Nummern übersprungen); ohne Automatik verspricht keine Anzeige eine Nummer. Ein dezenter Hinweis bei Quittung + Bar: „Will der Kunde die Arbeitskosten absetzen
      (§ 35a)? Dann Rechnung – absetzbar nur bei Überweisung.“
-     **Positionen statt Beschreibung:** Bei „Beleg erstellen“ steht im Kasten eine Positionen-Liste wie in der Maske
-     (Beschreibung, Menge, Einzelpreis; Zeilen hinzufügen/entfernen, z. B. jedes Kfz einer Autoreinigung einzeln). Das Feld
-     „Beschreibung“ links entfällt; der Betrag oben ist die Summe der Positionen (bei genau einer Position mit Menge 1 direkt
-     eingebbar, er füllt deren Preis). Die Einnahme heißt wie die Positionen („Autoreinigung VW Golf und 2 weitere“, wie Rust
-     `buchungstext`). Bei „Offene Rechnung zuordnen“ und „Ohne eigenen Beleg“ bleibt die Beschreibung.
+     **Positionen statt Betrag und Beschreibung** (Entscheidung vom 01.12.2026, vorher standen Betrag und Positionen doppelt
+     da): Bei „Beleg erstellen“ steht oben links **an Stelle des Betragsfelds** eine Positionen-Liste wie in der Maske
+     (Beschreibung, Menge, Einheit, Einzelpreis, Zeilenbetrag; Zeilen hinzufügen/entfernen/umsortieren, z. B. jedes Kfz einer
+     Autoreinigung einzeln), darunter groß der **Gesamtbetrag** (nur Anzeige, mit „umsatzsteuerfrei nach § 19 UStG“ bzw. den
+     Steuerzeilen). Gebucht wird der Gesamtbetrag (Summe in ganzen Cent); ein zweites Betragsfeld gibt es nicht, das Feld
+     „Beschreibung“ entfällt. Bei „Offene Rechnung zuordnen“, „Nur buchen“ und Ausgaben bleiben Betragsfeld und Beschreibung.
+     **Wechsel ohne Verlust** (`lib/ertrag.ts` `zuPositionen`/`betragAusPositionen`): Betrag ⇒ Positionen: der Betrag wird
+     Preis der einzigen Position (Menge 1; die Beschreibung ihr Text, solange sie keinen hat), mehrere Positionen kommen
+     unverändert zurück; Positionen ⇒ Betragsfeld: dort steht ihre Summe, die Positionen bleiben im Zustand und sind beim
+     Zurückwechseln wieder da. Die Einnahme heißt wie die Positionen („Autoreinigung VW Golf und 2 weitere“, wie Rust
+     `buchungstext`).
+     **Aufteilung der Spalten** (Entscheidung vom 01.12.2026): **links alles, was man einträgt** – Typ, Betrag bzw.
+     Positionen mit Gesamtbetrag, Kategorie, Angaben (Datum, Leistungsdatum, Zahlungsziel, Kunde und direkt darunter die
+     **Anschrift des Kunden** bzw. „Anschrift aus der Kundenkartei“); **rechts nur Wahl und Einstellungen** – Bezahlt per,
+     „Beleg zur Einnahme“, Quittung | Rechnung, Vorlage, Status, Belegnummer mit Vorschlag und Hinweisen, Bank-Hinweise,
+     „Die Einnahme heißt …“, „Wird beim Speichern … ausgestellt“, „Unterschriebenes Exemplar anhängen“, Vorschau-Schalter.
+     Unter 1000 px stehen die Spalten untereinander, links zuerst. Fokus beim Öffnen bzw. bei einem Fehler zum Betrag: bei
+     Positionen die erste leere Beschreibung bzw. der erste leere Preis.
      **Daten:** Bei Rechnung heißt das Datum „Rechnungsdatum“, darunter **Leistungsdatum** (Standard = Rechnungsdatum,
      umschaltbar auf einen Zeitraum „von – bis“) und **Zahlungsziel** in Tagen (Standard aus Einstellungen → Belege) mit
      „fällig am …“; bei „bereits bezahlt“ der Hinweis Zahlungsdatum = Rechnungsdatum. Bei Quittung bleibt „Zahlungsdatum“
@@ -928,7 +941,7 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      Erlaubt sind **Quittung** oder **Rechnung „bereits bezahlt“** (keine offene Rechnung, kein Zuordnen – das Geld ist schon
      gebucht). Gleiche Bedienung wie beim Erfassen (Positionen, Vorlage, Anschrift, Leistungsdatum, Vorschau), vorbelegt mit
      einer Position aus Betrag und Text der Buchung; Kunde, Zahlungstag und Zahlungsweg kommen aus der Buchung. Der Betrag
-     oben bleibt der Betrag der Einnahme: Ergeben die Positionen eine andere Summe, steht die Meldung „Die Positionen ergeben …,
+     oben bleibt der Betrag der Einnahme (hier bleibt das Betragsfeld stehen, die Positionen stehen direkt darunter): Ergeben die Positionen eine andere Summe, steht die Meldung „Die Positionen ergeben …,
      die Einnahme beträgt … – bitte die Positionen anpassen oder den Betrag oben ändern.“ – nie eine stille Anpassung. Wer
      oben etwas ändert (Betrag, Kunde, Datum …), ändert die Buchung über den normalen Änderungsweg mit Protokoll.
      Speichern = **ein** Rust-Command `beleg_zu_buchung` in **einer** Transaktion: ggf. die Änderung der Buchung, dann
@@ -2271,6 +2284,10 @@ kbd { font: 600 .7rem var(--font); color: var(--muted); border: 1px solid var(--
 .input:focus, .select:focus, .textarea:focus { border-color: var(--accent-line); background: var(--surface); box-shadow: 0 0 0 4px var(--accent-soft); }
 .input.invalid { border-color: var(--neg); box-shadow: 0 0 0 4px color-mix(in oklab, var(--neg) 15%, transparent); }
 .money-input { height: 56px; font-size: 1.6rem; font-weight: 700; letter-spacing: -.02em; text-align: right; font-variant-numeric: tabular-nums; }
+/* Feld mit Einheit dahinter („€“, „%“, „Tage“): .input-wrap + .suffix. Zahlenfelder darin ohne Spinner (er läge unter
+   der Einheit, ↑/↓ zählen weiter); längere Einheiten wie „Tage“ mit .einheit-lang (Entscheidung vom 01.12.2026) */
+.input-wrap .input[type="number"] { appearance: textfield; }
+.input-wrap.einheit-lang .input { padding-right: 52px; }
 
 /* Fortschritt (Kleinunternehmer-Grenze) */
 .progress { height: 8px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }

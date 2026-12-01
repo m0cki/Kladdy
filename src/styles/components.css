@@ -358,6 +358,11 @@ input[type="date"].input { font-variant-numeric: tabular-nums; }
 .input-wrap { position: relative; }
 .input-wrap .suffix { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: .85rem; pointer-events: none; }
 .input-wrap .input { padding-right: 34px; }
+/* Zahlenfeld mit Einheit dahinter („14 Tage“, „30 %“): ohne Spinner, der läge unter der Einheit (↑/↓ zählen weiter);
+   längere Einheit (.einheit-lang, z. B. „Tage“) bekommt mehr Platz */
+.input-wrap .input[type="number"] { appearance: textfield; -moz-appearance: textfield; }
+.input-wrap .input[type="number"]::-webkit-inner-spin-button, .input-wrap .input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.input-wrap.einheit-lang .input { padding-right: 52px; }
 .money-input { height: 58px; font-size: 1.7rem; font-weight: 700; letter-spacing: -.02em; text-align: right; font-family: var(--num-font); font-variant-numeric: tabular-nums; padding-right: 40px; }
 .money-input + .suffix { font-size: 1.2rem; font-weight: 600; }
 /* Vorschlag aus der Belegerkennung */

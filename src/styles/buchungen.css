@@ -363,7 +363,8 @@
 .bu-nrzelle .bu-bnr { margin-top: 2px; }
 .bu-nrzelle .bu-dash { font-size: .74rem; color: var(--muted); }
 
-/* Erfassen-Dialog in zwei Spalten: links Betrag und Angaben, rechts Zahlungsweg und Beleg (unter 1000 px eine Spalte) */
+/* Erfassen-Dialog in zwei Spalten: links alles, was man einträgt (Betrag bzw. Positionen, Angaben, Anschrift), rechts
+   Zahlungsweg und die Wahl des Belegs mit seinen Einstellungen (unter 1000 px eine Spalte, links zuerst) */
 .bu-spalten { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 32px; align-items: start; }
 .bu-spalte { min-width: 0; display: flex; flex-direction: column; }
 .bu-spalte > section { padding: 18px 0; border-bottom: 1px solid var(--border); display: flex; flex-direction: column; gap: 12px; }
@@ -385,9 +386,11 @@
 .bu-vs-btn { margin-left: 2px; }
 .bu-vs-btn.on { color: var(--accent-text); background: var(--accent-soft); }
 
-/* Positionen im Beleg-Kasten: schmaler als in der Maske */
+/* Positionen oben links an Stelle des Betrags (Entscheidung vom 01.12.2026): schmaler als in der Maske, der
+   Gesamtbetrag groß wie sonst der Betrag – er ist der gebuchte Betrag */
 .bu-pos .bl-pos-line2 { grid-template-columns: 50px 62px 8px minmax(70px, 1fr) 8px minmax(70px, auto); gap: 4px; }
-.bu-pos .bl-pos-total b { font-size: 1.05rem; }
+.bu-pos .bl-pos-total { align-items: center; }
+.bu-pos .bl-pos-total b { font-size: 1.6rem; font-weight: 750; }
 .bu-bank-hint { display: flex; align-items: flex-start; gap: 0; }
 .bu-bank-hint .ic { flex: none; margin-top: 3px; }
 .bu-bank-hint:not(.warn) .ic { color: var(--accent-text); }

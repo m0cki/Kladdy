@@ -1161,7 +1161,7 @@ function DatenKarte({ m, i }: { m: MaskeKontext; i: number }) {
           <label className="field-label" htmlFor="bl-ziel">
             {ang ? 'Gültig' : 'Zahlungsziel'}
           </label>
-          <div className="input-wrap">
+          <div className="input-wrap einheit-lang">
             <input id="bl-ziel" type="number" className="input num" min={0} max={365} value={form.zielTage} onChange={(e) => set('zielTage', e.target.value)} />
             <span className="suffix">Tage</span>
           </div>

@@ -9,7 +9,7 @@
  * („Buchung bearbeiten“): ertragNachtraeglich, summenAbweichung, ausgestellt über beleg_zu_buchung.
  * Tests: ertrag.test.ts */
 import { kundeAufloesen, type Formular, type Zahlungsart } from './buchungen';
-import { formatBetrag, parseBetrag } from './money';
+import { betragAlsEingabe, formatBetrag, parseBetrag } from './money';
 import type { Firma } from './firma';
 import {
   eigeneNummerPruefen,
@@ -163,15 +163,9 @@ export function ertragSumme(e: Pick<Ertrag, 'positionen'>): number {
   }
 }
 
-/** Großer Betrag oben direkt eingebbar? Nur bei genau einer Position mit Menge 1 – er ist dann deren Preis. Sonst zeigt
- *  er nur die Summe der Positionen. */
+/** Steht der Betrag der Buchung für genau eine Position? Nur bei genau einer Position mit Menge 1 – er ist dann deren
+ *  Preis. Sonst ergeben die Positionen den Betrag. */
 export const betragEingebbar = (e: Pick<Ertrag, 'positionen'>): boolean => e.positionen.length === 1 && parseMenge(e.positionen[0].menge) === 1;
-
-/** Eingabe im großen Betragsfeld ⇒ Preis der einzigen Position (nur wenn eingebbar). */
-export function betragInPosition(e: Pick<Ertrag, 'positionen'>, eingabe: string): PositionFormular[] {
-  if (!betragEingebbar(e)) return e.positionen;
-  return [{ ...e.positionen[0], preis: eingabe }];
-}
 
 /** Beim Wechsel auf „Beleg erstellen“: Betrag und Beschreibung der Buchung wandern in die einzige Position (Text nur,
  *  solange dort noch keiner steht). Mehrere Positionen bleiben, wie sie sind. */
@@ -181,6 +175,20 @@ export function positionenAusBuchung(e: Pick<Ertrag, 'positionen'>, f: Pick<Form
   const cent = parseBetrag(f.betrag);
   const preis = betragEingebbar(e) && cent !== null && cent > 0 ? preisEingabe(cent) : p.preis;
   return [{ ...p, preis, beschreibung: p.beschreibung.trim() ? p.beschreibung : f.beschreibung.trim() }];
+}
+
+/** Betrag der Buchung aus den Positionen (Eingabeform „43,00“, leer bei Summe 0): bei „Beleg erstellen“ gibt es kein
+ *  eigenes Betragsfeld, gebucht wird der Gesamtbetrag. Beim Wechsel in einen Weg ohne Positionen steht er im Betragsfeld. */
+export function betragAusPositionen(e: Pick<Ertrag, 'positionen'>): string {
+  const summe = ertragSumme(e);
+  return summe > 0 ? betragAlsEingabe(summe) : '';
+}
+
+/** Wechsel vom Betragsfeld zu den Positionen („Beleg erstellen“, Entscheidung vom 01.12.2026): der Betrag wird Preis der
+ *  einzigen Position (positionenAusBuchung), mehrere Positionen kommen unverändert zurück; der Betrag ist danach ihre Summe. */
+export function zuPositionen(e: Pick<Ertrag, 'positionen'>, f: Pick<Formular, 'betrag' | 'beschreibung'>): { positionen: PositionFormular[]; betrag: string } {
+  const positionen = positionenAusBuchung(e, f);
+  return { positionen, betrag: betragAusPositionen({ positionen }) };
 }
 
 /** Text der Einnahme, wenn der Beleg sie bucht (wie Rust: Betreff, sonst die Positionen, „… und 2 weitere“). */
