@@ -222,6 +222,61 @@ fn text_setzen(d: &mut BelegDruck, typ: &str, text: &str) {
     }
 }
 
+/// Betrag in Worten wie `betragInWorten` im Frontend (src/lib/latex/zahl-in-worten.ts), für die Musterdaten bis
+/// 999.999 Euro: „einhundertfünfunddreißig Euro“, „dreihunderteinundzwanzig Euro und dreißig Cent“.
+fn betrag_in_worten(cent: i64) -> String {
+    const EINS: [&str; 20] = [
+        "", "ein", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht", "neun", "zehn", "elf", "zwölf",
+        "dreizehn", "vierzehn", "fünfzehn", "sechzehn", "siebzehn", "achtzehn", "neunzehn",
+    ];
+    const ZEHNER: [&str; 10] = [
+        "", "", "zwanzig", "dreißig", "vierzig", "fünfzig", "sechzig", "siebzig", "achtzig", "neunzig",
+    ];
+    let unter100 = |n: usize| {
+        if n < 20 {
+            EINS[n].to_string()
+        } else {
+            let einer = if n % 10 > 0 { format!("{}und", EINS[n % 10]) } else { String::new() };
+            format!("{einer}{}", ZEHNER[n / 10])
+        }
+    };
+    let unter1000 = |n: usize| {
+        let h = if n >= 100 { format!("{}hundert", EINS[n / 100]) } else { String::new() };
+        format!("{h}{}", unter100(n % 100))
+    };
+    let zahl = |n: usize, vor_nomen: bool| {
+        assert!(n < 1_000_000, "Musterbetrag zu groß");
+        if n == 0 {
+            return "null".to_string();
+        }
+        let tsd = n / 1000;
+        let mut s = if tsd > 0 { format!("{}tausend", unter1000(tsd)) } else { String::new() };
+        s.push_str(&unter1000(n % 1000));
+        if n % 100 == 1 && !(vor_nomen && n == 1) && s.ends_with("ein") {
+            s.push('s');
+        }
+        s
+    };
+    let euro = (cent / 100) as usize;
+    let rest = (cent % 100) as usize;
+    if euro == 0 && rest > 0 {
+        return format!("{} Cent", zahl(rest, true));
+    }
+    let cent_text = if rest > 0 { format!(" und {} Cent", zahl(rest, true)) } else { String::new() };
+    format!("{} Euro{cent_text}", zahl(euro, true))
+}
+
+#[test]
+fn musterbetraege_in_worten() {
+    assert_eq!(betrag_in_worten(13_500), "einhundertfünfunddreißig Euro");
+    assert_eq!(betrag_in_worten(27_000), "zweihundertsiebzig Euro");
+    assert_eq!(betrag_in_worten(32_130), "dreihunderteinundzwanzig Euro und dreißig Cent");
+    assert_eq!(betrag_in_worten(963_900), "neuntausendsechshundertneununddreißig Euro");
+    assert_eq!(betrag_in_worten(10_100), "einhunderteins Euro");
+    assert_eq!(betrag_in_worten(100), "ein Euro");
+    assert_eq!(betrag_in_worten(1), "ein Cent");
+}
+
 fn muster(art: &str, design: &str, steuer: Steuer, positionen: usize) -> BelegDruck {
     let (titel, nummer, label) = match art {
         "rechnung" => ("Rechnung", "RE-2026-014", "Rechnungsnr."),
@@ -240,8 +295,8 @@ fn muster(art: &str, design: &str, steuer: Steuer, positionen: usize) -> BelegDr
         }
         format!("{s},{:02} €", cent % 100)
     };
+    let ust = if steuer == Steuer::Regel { summe_cent * 19 / 100 } else { 0 };
     let summen = if steuer == Steuer::Regel {
-        let ust = summe_cent * 19 / 100;
         Summen {
             zeilen: vec![
                 SummenZeile {
@@ -272,6 +327,7 @@ fn muster(art: &str, design: &str, steuer: Steuer, positionen: usize) -> BelegDr
         design: design.into(),
         entwurf: false,
         storniert: false,
+        blanko: false,
         gestaltung: Gestaltung {
             akzent: "#1f5c4a".into(),
             logo: false,
@@ -298,7 +354,8 @@ fn muster(art: &str, design: &str, steuer: Steuer, positionen: usize) -> BelegDr
             kunde: kunde(),
             positionen: (1..=positionen).map(|i| position(i, steuer)).collect(),
             summen,
-            betrag_in_worten: "einhundertfünfunddreißig Euro".into(),
+            // passend zum Gesamtbetrag (wie belegDruck im Frontend)
+            betrag_in_worten: betrag_in_worten(summe_cent + ust),
             steuerhinweis: if steuer == Steuer::Klein {
                 HINWEIS_19.into()
             } else {
@@ -335,6 +392,52 @@ fn entwurf(mut d: BelegDruck) -> BelegDruck {
     d
 }
 
+/// Blanko-Formular wie `blankoDruck` in src/lib/typst/druck.ts: Werte des Belegs leer, Firmendaten bleiben.
+fn blanko(mut d: BelegDruck) -> BelegDruck {
+    d.blanko = true;
+    d.entwurf = false;
+    let k = &mut d.dokument;
+    k.nummer.clear();
+    k.datum.clear();
+    k.leistung.clear();
+    k.faellig.clear();
+    k.betreff.clear();
+    k.kunde = Kunde::default();
+    k.positionen.clear();
+    k.summen = Summen::default();
+    k.betrag_in_worten.clear();
+    k.zahlung = Zahlung::default();
+    k.zahlungsweg.clear();
+    k.zahlungsweg_text.clear();
+    k.quittung = QuittungAngaben::default();
+    k.eigenbeleg.grund.clear();
+    k.eigenbeleg.gebucht_als.clear();
+    k.unterschrift = Unterschrift::default();
+    // Platzhalter mit Werten des Belegs sind im Frontend schon Lücken
+    for a in &mut d.abschnitte {
+        if a.typ == "zahlung" {
+            a.text = vec![
+                Lauf { text: "Bitte überweisen Sie ".into(), ..Lauf::default() },
+                Lauf { luecke: true, ..Lauf::default() },
+                Lauf { text: " bis zum ".into(), ..Lauf::default() },
+                Lauf { luecke: true, ..Lauf::default() },
+                Lauf { text: " unter Angabe der Rechnungsnummer.".into(), ..Lauf::default() },
+            ];
+        }
+        if a.typ == "betreff" {
+            a.text = vec![Lauf { luecke: true, ..Lauf::default() }];
+        }
+        if a.typ == "freitext" && d.art == "angebot" {
+            a.text = vec![
+                Lauf { text: "Dieses Angebot ist gültig bis zum ".into(), ..Lauf::default() },
+                Lauf { luecke: true, ..Lauf::default() },
+                Lauf { text: ".".into(), ..Lauf::default() },
+            ];
+        }
+    }
+    d
+}
+
 /// Alle Kombinationen Art × Design.
 const KOMBINATIONEN: &[(&str, &str)] = &[
     ("rechnung", "klassisch"),
@@ -351,6 +454,8 @@ struct Inhalt {
     text: String,
     schriften: BTreeSet<String>,
     bilder: usize,
+    /// Linien und Flächen (Schreiblinien im Blanko-Formular, Tabellenlinien, Kästchen)
+    formen: usize,
     /// Glyphen ohne Zeichen in der Schrift (.notdef)
     fehlende_glyphen: usize,
 }
@@ -366,6 +471,7 @@ fn sammeln(frame: &Frame, inhalt: &mut Inhalt) {
                 inhalt.fehlende_glyphen += t.glyphs.iter().filter(|g| g.id == 0).count();
             }
             FrameItem::Image(..) => inhalt.bilder += 1,
+            FrameItem::Shape(..) => inhalt.formen += 1,
             _ => {}
         }
     }
@@ -540,7 +646,7 @@ fn alle_arten_und_designs() {
                             "Quittung",
                             "Betrag",
                             "Betrag in Worten",
-                            "einhundertfünfunddreißig Euro",
+                            d.dokument.betrag_in_worten.as_str(),
                             "Erhalten von",
                             "Für",
                             "Buchungs-Nr.",
@@ -699,6 +805,23 @@ fn sechzig_positionen() {
     }
 }
 
+/// A5 quer: Eine Quittung mit zwei Positionen passt auf eine Seite, auch mit der Unterschrift am Seitenende (vorher
+/// schob der feste Mindestabstand von 6 mm die Unterschrift allein auf Seite 2). Mit der Unterschrift oben braucht das
+/// Blatt keinen Abstand nach unten.
+#[test]
+fn quittung_mit_zwei_positionen_auf_einer_seite() {
+    let d = muster("quittung", "klassisch", Steuer::Klein, 2);
+    assert_eq!(pruefe(&d).0.pages().len(), 1, "Standardreihenfolge");
+    let mut oben = d.clone();
+    let letzter = oben.abschnitte.pop().unwrap();
+    assert_eq!(letzter.typ, "unterschrift");
+    oben.abschnitte.insert(0, letzter);
+    let (doc, _) = pruefe(&oben);
+    assert_eq!(doc.pages().len(), 1, "Unterschrift oben");
+    let t = gesamt_text(&doc);
+    assert!(stelle(&t, "Ort, Datum") < stelle(&t, "Erhalten von"), "Unterschrift steht oben");
+}
+
 #[test]
 fn eine_seite_ohne_seitenzahl() {
     let mut d = muster("rechnung", "klassisch", Steuer::Klein, 2);
@@ -708,6 +831,61 @@ fn eine_seite_ohne_seitenzahl() {
     let (doc, _) = pruefe(&d);
     assert_eq!(doc.pages().len(), 1);
     fehlt(&gesamt_text(&doc), "Seite 1 von 1");
+}
+
+/* ---------- Blanko-Formular (Vorlagen-Seite, Phase 2b) ---------- */
+
+#[test]
+fn blanko_formulare() {
+    for &(art, design) in KOMBINATIONEN {
+        let mut voll = muster(art, design, Steuer::Klein, 1);
+        // auch mit GiroCode-Schalter und Bild: das Formular druckt keinen GiroCode
+        girocode_an(&mut voll, true);
+        voll.girocode = Some(girocode_png());
+        let d = blanko(voll.clone());
+        let (doc, _) = pruefe(&d);
+        let fall = format!("{art}/{design}");
+        assert_eq!(doc.pages().len(), 1, "{fall}: eine Seite");
+        let t = gesamt_text(&doc);
+        // kein Beleg: kein Wasserzeichen, keine Nummer, keine Werte des Belegs
+        for s in ["ENTWURF", "Entwurf", "STORNIERT", "Erika Beispiel", "Gartenstraße 5", "K-0012", "B-2026-0042", "Banking-App", "Gebucht als"] {
+            fehlt(&t, s);
+        }
+        fehlt(&t, &voll.dokument.nummer);
+        fehlt(&t, "30.11.2026");
+        fehlt(&t, &voll.dokument.summen.gesamt);
+        // Firmendaten und Steuerhinweis bleiben gedruckt
+        enthaelt(&t, "Mustermann");
+        if art != "eigenbeleg" {
+            enthaelt(&t, HINWEIS_19);
+        }
+        let erwartet: &[&str] = match (art, design) {
+            ("rechnung", _) => &["Rechnung", "Rechnungsnr.", "Datum", "Leistungsdatum", "Kunden-Nr.", "Steuernummer", "Gesamtbetrag", "Bankverbindung", "Verwendungszweck", "Bitte überweisen Sie", "bis zum", "DE89 3704 0044 0532 0130 00"],
+            ("angebot", _) => &["Angebot", "Angebotsnr.", "Gültig bis", "Angebotssumme", "Dieses Angebot ist gültig bis zum"],
+            ("quittung", "formular") => &["QUITTUNG", "Datum:", "Nr.:", "Erhalten von:", "Für:", "Zahlungsart:", "Bar", "Überweisung", "PayPal", "Gesamtbetrag:", "€", "Unterschrift:"],
+            ("quittung", _) => &["Quittung", "Nr.", "Betrag", "€", "Datum", "Zahlungsart", "Bar", "Überweisung", "PayPal", "Erhalten von", "Für", "Ausgestellt von Mustermann", "Ort, Datum"],
+            _ => &["Eigenbeleg", "Ersatzbeleg für eine Betriebsausgabe", "Datum der Zahlung", "Zahlungsempfänger", "Grund für den Eigenbeleg", "Gegenstand / Zweck der Ausgabe", "Unterschrift Max Mustermann"],
+        };
+        for s in erwartet {
+            enthaelt(&t, s);
+        }
+        // Schreiblinien: mehr Linien als der ausgefüllte Beleg
+        let formen = |doc: &PagedDocument| seiten_inhalt(doc).iter().map(|i| i.formen).sum::<usize>();
+        let (normal, _) = pruefe(&muster(art, design, Steuer::Klein, 1));
+        assert!(formen(&doc) > formen(&normal), "{fall}: Schreiblinien fehlen ({} ≤ {})", formen(&doc), formen(&normal));
+        assert_eq!(seiten_inhalt(&doc)[0].bilder, 0, "{fall}: kein GiroCode");
+    }
+}
+
+#[test]
+fn eigene_fusszeile_auf_jedem_design() {
+    for &(art, design) in KOMBINATIONEN {
+        let mut d = muster(art, design, Steuer::Klein, 1);
+        d.gestaltung.fusszeile = "Termine nach Vereinbarung".into();
+        let (doc, _) = pruefe(&d);
+        assert_eq!(doc.pages().len(), 1, "{art}/{design}");
+        enthaelt(&gesamt_text(&doc), "Termine nach Vereinbarung");
+    }
 }
 
 /* ---------- Sicherheit: Werte werden nie Markup oder Code ---------- */
@@ -772,6 +950,7 @@ fn feindliche_werte_werden_woertlich_gedruckt() {
                             kursiv: true,
                             unterstrichen: true,
                             entwurf: false,
+                            luecke: false,
                         },
                     ],
                     girocode: false,
@@ -951,7 +1130,8 @@ fn jeder_abschnitt_auf_jeder_art() {
                 enthaelt(&t, &format!("Text {}", a.typ));
             }
         }
-        enthaelt(&t, "einhundertfünfunddreißig Euro");
+        assert_eq!(d.dokument.betrag_in_worten, "dreihunderteinundzwanzig Euro und dreißig Cent");
+        enthaelt(&t, &d.dokument.betrag_in_worten);
         enthaelt(&t, if design == "formular" { "Unterschrift:" } else { "Ort, Datum" });
         if art != "eigenbeleg" {
             enthaelt(&t, "Text datenschutz");
@@ -1231,6 +1411,12 @@ fn muster_pdfs() {
             }
             schreibe(&format!("standard-{art}-{design}{name}"), &d);
         }
+        // Blanko-Formular (mit Logo und eigener Fußzeile)
+        let mut b = blanko(muster(art, design, Steuer::Klein, 1));
+        b.gestaltung.logo = true;
+        b.logo = Some(logo_png());
+        b.gestaltung.fusszeile = "Termine nach Vereinbarung · Mo bis Fr 8 bis 17 Uhr".into();
+        schreibe(&format!("blanko-{art}-{design}"), &b);
         // umsortiert: letzter Abschnitt nach vorn, Freitext in der Mitte
         let mut d = muster(art, design, Steuer::Klein, 2);
         let letzter = d.abschnitte.pop().unwrap();

@@ -39,12 +39,12 @@
   let dok = d.dokument
   let zeilen = ()
   if hat-nummer(d) { zeilen.push((txt(dok.nummer_label), text(weight: "bold", nummer(d)))) }
-  zeilen.push(("Datum", txt(dok.datum)))
-  if d.art == "rechnung" and dok.leistung != "" { zeilen.push((txt(dok.leistung_label), txt(dok.leistung))) }
-  if dok.kunde.nummer != "" { zeilen.push(("Kunden-Nr.", txt(dok.kunde.nummer))) }
+  zeilen.push(("Datum", wert(d, dok.datum, linie: luecke(breite: 28mm))))
+  if d.art == "rechnung" and (d.blanko or dok.leistung != "") { zeilen.push((txt(dok.leistung_label), wert(d, dok.leistung, linie: luecke(breite: 28mm)))) }
+  if d.blanko or dok.kunde.nummer != "" { zeilen.push(("Kunden-Nr.", wert(d, dok.kunde.nummer, linie: luecke(breite: 28mm)))) }
   if d.art == "rechnung" and dok.firma.steuernummer != "" { zeilen.push(("Steuernummer", txt(dok.firma.steuernummer))) }
   if d.art == "rechnung" and dok.firma.ust_idnr != "" { zeilen.push(("USt-IdNr.", txt(dok.firma.ust_idnr))) }
-  if d.art == "angebot" and dok.faellig != "" { zeilen.push(("Gültig bis", txt(dok.faellig))) }
+  if d.art == "angebot" and (d.blanko or dok.faellig != "") { zeilen.push(("Gültig bis", wert(d, dok.faellig, linie: luecke(breite: 28mm)))) }
   gr(9, grid(
     columns: (auto, 1fr),
     column-gutter: 4mm,
@@ -55,6 +55,8 @@
 }
 
 #let anschrift(d) = {
+  // Blanko-Formular: drei Linien für den Empfänger
+  if d.blanko { return gr(10, lh: 1.4, for _ in range(3) { block(width: 80mm, height: 7mm, stroke: (bottom: 0.25mm + ink)) }) }
   let k = d.dokument.kunde
   let zeilen = (k.anzeige, k.zusatz, k.strasse, k.ort).filter(z => z != "")
   if zeilen.len() == 0 { leer-text("Empfänger") } else { gr(10, lh: 1.4, zeilen.map(txt).join(linebreak())) }
@@ -66,9 +68,13 @@
   let mit-ust = pos.any(p => p.ust != "")
   let kopf = ("Pos.", "Beschreibung", "Menge") + (if mit-ust { ("USt",) } else { () }) + ("Einzelpreis", "Gesamt")
   let spalten = (8mm, 1fr, 21mm) + (if mit-ust { (15mm,) } else { () }) + (25mm, 25mm)
+  // Blanko-Formular: vier leere Zeilen zum Eintragen
+  if d.blanko {
+    pos = range(4).map(_ => (beschreibung: "", menge: "", einheit: "", einzelpreis: "", gesamt: "", ust: ""))
+  }
   let n = pos.len()
   let zellen = pos.enumerate().map(((i, p)) => (
-    text(fill: grau, str(i + 1)),
+    { text(fill: grau, str(i + 1)); if d.blanko { box(height: 4.5mm) } },
     txt(p.beschreibung),
     txt(verbinde((p.menge, p.einheit), trenner: "\u{00A0}")),
   ) + (if mit-ust { (txt(p.ust),) } else { () }) + (txt(p.einzelpreis), txt(p.gesamt))).flatten()
@@ -91,7 +97,7 @@
     columns: (1fr, auto),
     align: (left + horizon, right + horizon),
     text(weight: "bold", bezeichnung),
-    gr(11, text(weight: "bold", fill: akzent, txt(d.dokument.summen.gesamt))),
+    gr(11, text(weight: "bold", fill: akzent, wert(d, d.dokument.summen.gesamt, linie: betrag-luecke()))),
   ))
 })
 
@@ -117,8 +123,8 @@
         text(fill: grau, "Empfänger"), txt(f.name),
         text(fill: grau, "IBAN"), txt(f.iban),
         text(fill: grau, bic-zeile.at(0)), bic-zeile.at(1),
-        text(fill: grau, "Betrag"), text(weight: "bold", txt(dok.summen.gesamt)),
-        text(fill: grau, "Verwendungszweck"), if dok.zahlung.verwendungszweck != "" { txt(dok.zahlung.verwendungszweck) } else { leer-text("Rechnungsnummer") },
+        text(fill: grau, "Betrag"), text(weight: "bold", wert(d, dok.summen.gesamt, linie: betrag-luecke())),
+        text(fill: grau, "Verwendungszweck"), if d.blanko { luecke(breite: 45mm) } else if dok.zahlung.verwendungszweck != "" { txt(dok.zahlung.verwendungszweck) } else { leer-text("Rechnungsnummer") },
       ))
     }
     let qr = if girocode != none {
@@ -149,7 +155,7 @@
   else if t == "summe" { summe(d, akzent, if d.art == "angebot" { "Angebotssumme" } else { "Gesamtbetrag" }) }
   else if t == "steuerhinweis" { txt(d.dokument.steuerhinweis) }
   else if t == "zahlung" { zahlung(d, a, girocode) }
-  else if t == "betrag_in_worten" { gr(9, text(fill: grau, { "in Worten: "; txt(d.dokument.betrag_in_worten) })) }
+  else if t == "betrag_in_worten" { gr(9, text(fill: grau, { "in Worten: "; wert(d, d.dokument.betrag_in_worten, linie: schreib()) })) }
   else if t == "unterschrift" {
     unterschrift-zwei(txt(d.dokument.unterschrift.ort_datum), "Ort, Datum", txt(verbinde(("Unterschrift", d.dokument.firma.name), trenner: " ")))
   }

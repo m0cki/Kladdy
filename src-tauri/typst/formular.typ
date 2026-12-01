@@ -47,16 +47,16 @@
   grid(
     columns: (1fr, 1fr),
     column-gutter: 8mm,
-    form("Datum", txt(dok.datum)),
-    form("Nr.", nummer(d)),
+    form("Datum", wert(d, dok.datum, linie: schreib())),
+    form("Nr.", if d.blanko { schreib() } else { nummer(d) }),
   )
   line(length: 100%, stroke: 0.25mm + haar)
   v(3mm)
-  form("Erhalten von", kunde-einzeilig(dok.kunde))
-  form("Für", quittung-fuer(d))
+  form("Erhalten von", if d.blanko { schreib() } else { kunde-einzeilig(dok.kunde) })
+  form("Für", if d.blanko { schreib() } else { quittung-fuer(d) })
   form("Zahlungsart", zahlungswege(d))
   v(1mm)
-  gr(13, lh: 1.3, text(weight: "bold", { "Gesamtbetrag: "; txt(dok.summen.gesamt) }))
+  gr(13, lh: 1.3, text(weight: "bold", { "Gesamtbetrag: "; wert(d, dok.summen.gesamt, linie: betrag-luecke(breite: 40mm)) }))
   v(1mm)
   buchungs-nr(d)
 }
@@ -70,7 +70,7 @@
 #let abschnitt(d, a, akzent) = {
   let t = a.typ
   if t == "quittungsangaben" { formular-felder(d) }
-  else if t == "betrag_in_worten" { form("Betrag in Worten", txt(d.dokument.betrag_in_worten)) }
+  else if t == "betrag_in_worten" { form("Betrag in Worten", wert(d, d.dokument.betrag_in_worten, linie: schreib())) }
   else if t == "steuerhinweis" { gr(6.5, text(fill: grau, txt(d.dokument.steuerhinweis))) }
   else if t == "positionen" { positionen-mini(d) }
   else if t == "summe" { summe-kurz(d, akzent) }
@@ -100,8 +100,9 @@
     paper: "a5",
     flipped: true,
     margin: (top: 11mm, bottom: 10mm, x: 14mm),
-    footer: seitenzahl(),
-    footer-descent: 3mm,
+    // Fußzeile innerhalb des gestrichelten Rahmens (der liegt 6 mm über der Papierkante)
+    footer: fuss-a5(d),
+    footer-descent: 0mm,
     background: { rahmen; wasserzeichen(d, false) },
   )
 

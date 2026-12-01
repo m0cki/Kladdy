@@ -95,6 +95,10 @@ pub struct BelegDruck {
     /// Der Beleg wurde storniert: Wasserzeichen STORNIERT
     #[serde(default)]
     pub storniert: bool,
+    /// Blanko-Formular zum Ausfüllen von Hand (Vorlagen-Seite, Phase 2b): Schreiblinien statt der Werte des Belegs,
+    /// kein Wasserzeichen, keine Nummer, kein GiroCode. Kein Beleg, wird nie abgelegt.
+    #[serde(default)]
+    pub blanko: bool,
     pub gestaltung: Gestaltung,
     /// Sichtbare Abschnitte in Druckreihenfolge (Texte schon aufgelöst); fehlende Pflichtabschnitte ergänzt der Satz
     #[serde(default)]
@@ -147,6 +151,8 @@ pub struct Lauf {
     pub unterstrichen: bool,
     /// fehlende Nummer im Entwurf: grau und kursiv
     pub entwurf: bool,
+    /// Blanko-Formular: Platzhalter mit einem Wert des Belegs wird eine kurze Schreiblinie (`text` leer)
+    pub luecke: bool,
 }
 
 const fn girocode_mm_standard() -> u32 {
@@ -467,9 +473,10 @@ fn druck_abschnitte(d: &BelegDruck) -> Vec<Abschnitt> {
     liste
 }
 
-/// GiroCode drucken? Nur auf Rechnungen mit eingeschaltetem GiroCode im Abschnitt „zahlung“.
+/// GiroCode drucken? Nur auf Rechnungen mit eingeschaltetem GiroCode im Abschnitt „zahlung“, nie im Blanko-Formular.
 fn mit_girocode(d: &BelegDruck) -> bool {
     d.art == "rechnung"
+        && !d.blanko
         && !d.dokument.storno
         && d.abschnitte
             .iter()

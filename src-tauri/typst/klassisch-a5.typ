@@ -21,16 +21,22 @@
   line(length: 100%, stroke: 0.45mm + akzent)
 }
 
+// Blanko-Formular: Betrag als Schreibfeld mit „€“ dahinter, Zahlungsart zum Ankreuzen (kleiner, darf umbrechen).
+#let betrag-feld(d) = if d.blanko {
+  grid(columns: (1fr, auto), column-gutter: 1.5mm, align: bottom, schreibfeld(), gr(11, "€"))
+} else { gr(15, lh: 1.3, text(weight: "bold", txt(d.dokument.summen.gesamt))) }
+#let zahlungsart-feld(d) = if d.blanko { gr(8.5, lh: 1.6, zahlungswege(d)) } else { txt(d.dokument.zahlungsweg_text) }
+
 #let quittung-felder(d, worte) = {
   let dok = d.dokument
   raster(
-    feld("Betrag", gr(15, lh: 1.3, text(weight: "bold", txt(dok.summen.gesamt)))),
-    feld("Datum", txt(dok.datum)),
-    feld("Zahlungsart", txt(dok.zahlungsweg_text)),
+    feld("Betrag", betrag-feld(d)),
+    feld("Datum", wert(d, dok.datum, linie: schreibfeld())),
+    feld("Zahlungsart", zahlungsart-feld(d)),
   )
-  if worte { feld("Betrag in Worten", txt(dok.betrag_in_worten)) }
-  feld("Erhalten von", kunde-einzeilig(dok.kunde))
-  feld("Für", quittung-fuer(d))
+  if worte { feld("Betrag in Worten", wert(d, dok.betrag_in_worten, linie: schreibfeld())) }
+  feld("Erhalten von", if d.blanko { schreibfeld() } else { kunde-einzeilig(dok.kunde) })
+  feld("Für", if d.blanko { schreibfeld() } else { quittung-fuer(d) })
   buchungs-nr(d)
 }
 
@@ -43,22 +49,22 @@
     v(3mm)
   }
   raster(
-    feld("Betrag", gr(15, lh: 1.3, text(weight: "bold", txt(dok.summen.gesamt)))),
-    feld("Datum der Zahlung", txt(dok.datum)),
-    feld("Zahlungsart", txt(dok.zahlungsweg_text)),
+    feld("Betrag", betrag-feld(d)),
+    feld("Datum der Zahlung", wert(d, dok.datum, linie: schreibfeld())),
+    feld("Zahlungsart", zahlungsart-feld(d)),
   )
-  if worte { feld("Betrag in Worten", txt(dok.betrag_in_worten)) }
+  if worte { feld("Betrag in Worten", wert(d, dok.betrag_in_worten, linie: schreibfeld())) }
   let k = dok.kunde
   let adresse = verbinde((k.zusatz, k.strasse, k.ort), trenner: ", ")
   raster(
-    feld("Zahlungsempfänger", if k.name == "" { fehlt } else {
+    feld("Zahlungsempfänger", if d.blanko { schreibfeld() } else if k.name == "" { fehlt } else {
       txt(k.name)
       if adresse != "" { v(0.4mm); gr(8.5, txt(adresse)) }
     }),
-    feld("Grund für den Eigenbeleg", txt(dok.eigenbeleg.grund)),
+    feld("Grund für den Eigenbeleg", wert(d, dok.eigenbeleg.grund, linie: schreibfeld())),
   )
-  feld("Gegenstand / Zweck der Ausgabe", if dok.betreff == "" { fehlt } else { txt(dok.betreff) })
-  if dok.eigenbeleg.gebucht_als != "" { gr(8, text(fill: grau, txt("Gebucht als " + dok.eigenbeleg.gebucht_als))); v(3mm) }
+  feld("Gegenstand / Zweck der Ausgabe", if d.blanko { schreibfeld() } else if dok.betreff == "" { fehlt } else { txt(dok.betreff) })
+  if not d.blanko and dok.eigenbeleg.gebucht_als != "" { gr(8, text(fill: grau, txt("Gebucht als " + dok.eigenbeleg.gebucht_als))); v(3mm) }
 }
 
 // § 33 UStDV: vollständiger Name und Anschrift des leistenden Unternehmers (Quittung) bzw. wer den Eigenbeleg
@@ -84,7 +90,7 @@
   let t = a.typ
   if t == "quittungsangaben" { quittung-felder(d, a.worte) }
   else if t == "eigenbelegangaben" { eigenbeleg-felder(d, a.worte) }
-  else if t == "betrag_in_worten" { feld("Betrag in Worten", txt(d.dokument.betrag_in_worten)) }
+  else if t == "betrag_in_worten" { feld("Betrag in Worten", wert(d, d.dokument.betrag_in_worten, linie: schreibfeld())) }
   else if t == "steuerhinweis" { gr(8.5, txt(d.dokument.steuerhinweis)) }
   else if t == "ausgestellt" { ausgestellt(d) }
   else if t == "positionen" { positionen-mini(d) }
@@ -112,7 +118,7 @@
     paper: "a5",
     flipped: true,
     margin: (top: 11mm, bottom: 10mm, x: 14mm),
-    footer: seitenzahl(),
+    footer: fuss-a5(d),
     footer-descent: 3mm,
     background: wasserzeichen(d, false),
   )
@@ -125,8 +131,8 @@
   liste.push((typ: "ausgestellt", text: (), girocode: false, worte: false))
   fluss(liste, abstand, a => abschnitt(d, a, akzent))
   if unten {
-    // mindestens 6 mm Abstand zum Inhalt
-    v(6mm)
+    // mindestens 3 mm Abstand zum Inhalt
+    v(3mm)
     v(1fr)
     unterschrift(d)
   }

@@ -4,6 +4,7 @@
   "design": "klassisch",
   "entwurf": false,
   "storniert": false,
+  "blanko": false,
   "gestaltung": {
     "akzent": "#5052c5",
     "logo": false,
@@ -19,7 +20,8 @@
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         }
       ],
       "girocode": false
@@ -32,21 +34,24 @@
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         },
         {
           "text": "\n",
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         },
         {
           "text": "vielen Dank für Ihren Auftrag. Ich berechne Ihnen folgende Leistungen:",
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         }
       ],
       "girocode": false
@@ -69,35 +74,40 @@
           "fett": true,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         },
         {
           "text": " 24.11.–30.11.2026, ",
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         },
         {
           "text": "Kunde",
           "fett": false,
           "kursiv": true,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         },
         {
           "text": " ",
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         },
         {
           "text": "Müller & Söhne 100%",
           "fett": false,
           "kursiv": false,
           "unterstrichen": true,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         }
       ],
       "girocode": false
@@ -110,7 +120,8 @@
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         }
       ],
       "girocode": false
@@ -123,7 +134,8 @@
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         }
       ],
       "girocode": false
@@ -136,21 +148,24 @@
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         },
         {
           "text": "\n",
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         },
         {
           "text": "Max Mustermann",
           "fett": false,
           "kursiv": false,
           "unterstrichen": false,
-          "entwurf": false
+          "entwurf": false,
+          "luecke": false
         }
       ],
       "girocode": false

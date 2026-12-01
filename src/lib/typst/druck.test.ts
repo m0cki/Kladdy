@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ibanFormat } from '../firma';
-import { BEISPIEL_FIRMA, beispielbeleg, testbeleg } from '../vorlagen/beispiel';
+import { BEISPIEL_FIRMA, beispielbeleg, blankobeleg, testbeleg } from '../vorlagen/beispiel';
 import { HINWEIS_19, leistungText, zweckOhneNummer, type BelegDokument } from '../vorlagen/dokument';
 import { belegAkzent } from '../vorlagen/farbe';
 import { ausBausteinen, standardVorlageNeu, ZAHLUNG_TEXT, type Abschnitt, type BelegVorlage } from '../vorlagen/abschnitte';
@@ -163,8 +163,36 @@ describe('belegDruck', () => {
     expect(belegDruck(rechnung({ nummer: 'RE-1', storniert: true }), V, O).storniert).toBe(true);
   });
 
-  it('Blanko-Formular wird (noch) nicht gedruckt', () => {
-    expect(() => belegDruck({ ...rechnung(), blanko: true }, V, O)).toThrow(/Blanko/);
+  it('Blanko-Formular: alle Werte leer, Lücken statt Platzhaltern, kein GiroCode', () => {
+    const doc = blankobeleg('rechnung', BEISPIEL_FIRMA, 'klein');
+    const d = belegDruck(doc, mitLogo(), { ...O, logo: LOGO, heute: HEUTE });
+    expect(d.blanko).toBe(true);
+    expect(d.entwurf).toBe(false);
+    expect(d.storniert).toBe(false);
+    expect(d.girocode).toBeNull();
+    expect(d.gestaltung.logo).toBe(true);
+    const k = d.dokument;
+    expect(k.nummer).toBe('');
+    expect(k.datum).toBe('');
+    expect(k.datum_iso).toBe(HEUTE);
+    expect(k.kunde.anzeige).toBe('');
+    expect(k.positionen).toEqual([]);
+    expect(k.summen).toEqual({ zeilen: [], gesamt: '' });
+    expect(k.betrag_in_worten).toBe('');
+    expect(k.firma.name).toBe(BEISPIEL_FIRMA.name);
+    const z = d.abschnitte.find((a) => a.typ === 'zahlung')!;
+    expect(z.girocode).toBe(false);
+    // Betrag und Fälligkeit werden zu Schreiblinien, der feste Text bleibt
+    expect(z.text.some((l) => l.luecke)).toBe(true);
+    expect(klar(z)).toMatch(/^Bitte überweisen Sie/);
+    // ein normaler Beleg hat keine Lücken
+    expect(belegDruck(rechnung(), V, O).abschnitte.every((a) => a.text.every((l) => !l.luecke))).toBe(true);
+    for (const art of ['quittung', 'angebot', 'eigenbeleg'] as const) {
+      const b = belegDruck(blankobeleg(art, BEISPIEL_FIRMA, 'klein'), standardVorlageNeu(art), { ...O, heute: HEUTE });
+      expect(b.blanko).toBe(true);
+      expect(b.dokument.eigenbeleg.grund).toBe('');
+      expect(b.dokument.quittung.fuer).toBe('');
+    }
   });
 });
 
@@ -200,18 +228,18 @@ describe('druckAbschnitte', () => {
     const frei = (doc: BelegDokument, text: string) => druckAbschnitte(doc, mit('rechnung', [{ typ: 'freitext', an: true, text }])).find((x) => x.typ === 'freitext')!;
     const a = frei(rechnung(), '<b>Nr.</b> {nr}\n<i>zwei</i>');
     expect(a.text).toEqual([
-      { text: 'Nr.', fett: true, kursiv: false, unterstrichen: false, entwurf: false },
-      { text: ' ', fett: false, kursiv: false, unterstrichen: false, entwurf: false },
-      { text: 'Entwurf', fett: false, kursiv: false, unterstrichen: false, entwurf: true },
-      { text: '\n', fett: false, kursiv: false, unterstrichen: false, entwurf: false },
-      { text: 'zwei', fett: false, kursiv: true, unterstrichen: false, entwurf: false },
+      { text: 'Nr.', fett: true, kursiv: false, unterstrichen: false, entwurf: false, luecke: false },
+      { text: ' ', fett: false, kursiv: false, unterstrichen: false, entwurf: false, luecke: false },
+      { text: 'Entwurf', fett: false, kursiv: false, unterstrichen: false, entwurf: true, luecke: false },
+      { text: '\n', fett: false, kursiv: false, unterstrichen: false, entwurf: false, luecke: false },
+      { text: 'zwei', fett: false, kursiv: true, unterstrichen: false, entwurf: false, luecke: false },
     ]);
     // ohne Nummer ausgestellt: {nr} bleibt leer
     expect(klar(frei(rechnung({ nummer: '' }), 'Nr. {nr}'))).toBe('Nr. ');
   });
   it('Werte bleiben wörtlich (kein Markup aus Werten)', () => {
     const a = druckAbschnitte(rechnung({ betreff: '<b>#panic("x")</b> $x$' }), mit('rechnung', [{ typ: 'betreff', an: true, text: '{betreff}' }]))[0];
-    expect(a.text).toEqual([{ text: '<b>#panic("x")</b> $x$', fett: false, kursiv: false, unterstrichen: false, entwurf: false }]);
+    expect(a.text).toEqual([{ text: '<b>#panic("x")</b> $x$', fett: false, kursiv: false, unterstrichen: false, entwurf: false, luecke: false }]);
   });
   it('Unerlaubtes fällt weg; Zahlung nur auf Rechnungen', () => {
     const q = testbeleg('quittung', BEISPIEL_FIRMA, 'klein', HEUTE);

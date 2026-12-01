@@ -39,9 +39,17 @@
 
 #let leer-text(s) = text(fill: leer, style: "italic", s)
 
+// Blanko-Formular zum Ausfüllen von Hand (`d.blanko`, ANLEITUNG §7.8): Schreiblinien statt der Werte des Belegs.
+// Kurze Linie im Text (Platzhalter, Nummer, Datum), Linie bis zum Zeilenende und Schreibfeld (7 mm hoch, ganze Breite).
+#let luecke(breite: 30mm) = box(width: breite, height: 0.9em, baseline: 0.6mm, stroke: (bottom: 0.25mm + ink))
+#let schreib() = box(width: 1fr, height: 0.9em, baseline: 0.6mm, stroke: (bottom: 0.25mm + ink))
+#let schreibfeld(hoehe: 7mm) = block(width: 100%, height: hoehe, stroke: (bottom: 0.25mm + ink))
+// Betrag zum Eintragen: Linie, dahinter „€“.
+#let betrag-luecke(breite: 35mm) = luecke(breite: breite) + "\u{00A0}€"
+
 // Aufgelöster Text eines Abschnitts (Liste von Textteilen mit fett, kursiv, unterstrichen, entwurf). Jeder Teil wird
 // nur als Text gesetzt (txt); die Formatierung kommt aus Wahrheitswerten, nie aus dem Text.
-#let laeufe(teile) = teile.map(l => {
+#let laeufe(teile) = teile.map(l => if l.luecke { luecke() } else {
   let t = txt(l.text)
   if l.fett { t = text(weight: "bold", t) }
   if l.kursiv { t = text(style: "italic", t) }
@@ -89,11 +97,15 @@
   }
 }
 
-// Nummer im Titel und in den Belegdaten: im Entwurf ein graues „Entwurf“, ohne Nummer ausgestellt nichts.
+// Nummer im Titel und in den Belegdaten: im Entwurf ein graues „Entwurf“, ohne Nummer ausgestellt nichts, im
+// Blanko-Formular eine Linie (die Nummer schreibt man von Hand ein).
 #let nummer(d) = {
-  if d.dokument.nummer != "" { txt(d.dokument.nummer) } else if d.entwurf { leer-text("Entwurf") } else { none }
+  if d.blanko { luecke(breite: 28mm) } else if d.dokument.nummer != "" { txt(d.dokument.nummer) } else if d.entwurf { leer-text("Entwurf") } else { none }
 }
-#let hat-nummer(d) = d.dokument.nummer != "" or d.entwurf
+#let hat-nummer(d) = d.blanko or d.dokument.nummer != "" or d.entwurf
+
+// Wert des Belegs als Text, im Blanko-Formular stattdessen `linie` (Standard: kurze Linie).
+#let wert(d, s, linie: auto) = if d.blanko { if linie == auto { luecke() } else { linie } } else { txt(s) }
 
 // Nicht leere Teile mit Trennzeichen verbinden („Lindenweg 12 · 12345 Musterstadt“).
 #let verbinde(teile, trenner: " · ") = teile.filter(t => t != none and t != "").join(trenner, default: "")
@@ -108,7 +120,8 @@
 
 // Wasserzeichen ENTWURF bzw. STORNIERT hinter dem Text (wie .sh-wm in blatt.css, deckende Farben auf weißem Papier).
 #let wasserzeichen(d, a4) = {
-  let wort = if d.storniert { "STORNIERT" } else if d.entwurf { "ENTWURF" } else { none }
+  // das Blanko-Formular ist kein Beleg: nie ein Wasserzeichen
+  let wort = if d.blanko { none } else if d.storniert { "STORNIERT" } else if d.entwurf { "ENTWURF" } else { none }
   if wort == none { return none }
   let farbe = if d.storniert { rgb("#fae3e3") } else { rgb("#f2f2f3") }
   let rand = if d.storniert { rgb("#fbe7e7") } else { rgb("#f3f3f4") }
@@ -155,14 +168,19 @@
 
 #let zahlungswege(d) = {
   let w = d.dokument.zahlungsweg
-  kreuz(w == "bar", "Bar") + h(5mm) + kreuz(w == "bank", "Überweisung") + h(5mm) + kreuz(w == "paypal", "PayPal")
+  // im Blanko-Formular alle leer; zwischen den Kästchen darf die Zeile umbrechen
+  let abstand = if d.blanko { h(2.5mm) + " " } else { h(5mm) }
+  (kreuz(w == "bar", "Bar"), kreuz(w == "bank", "Überweisung"), kreuz(w == "paypal", "PayPal")).join(abstand)
 }
 
 // „Erhalten von“: Name, dahinter die Anschrift in einer Zeile.
 #let kunde-einzeilig(k) = txt(verbinde((k.anzeige, verbinde((k.zusatz, k.strasse, k.ort), trenner: ", ")), trenner: ", "))
 
+// Leere Zeilen zum Eintragen (Blanko-Formular): `n` Linien über die ganze Breite.
+#let leere-zeilen(n, hoehe: 6mm) = for _ in range(n) { block(width: 100%, height: hoehe, stroke: (bottom: 0.2mm + haar)) }
+
 // Kurze Positionsliste der Quittung („3 Std. ×  Heckenschnitt …  135,00 €“, \KPositionMini).
-#let positionen-mini(d) = gr(9, table(
+#let positionen-mini(d) = if d.blanko { leere-zeilen(4) } else { gr(9, table(
   columns: (auto, 1fr, auto),
   stroke: none,
   inset: (x, y) => (left: if x == 0 { 0pt } else if x == 1 { 2.5mm } else { 3mm }, right: 0pt, y: 0.4mm),
@@ -172,7 +190,7 @@
     txt(p.beschreibung),
     txt(p.gesamt),
   )).flatten(),
-))
+)) }
 
 // „Für“: mehrere Positionen ⇒ Betreff und kurze Liste, sonst der fertige Text.
 #let quittung-fuer(d) = {
@@ -184,7 +202,7 @@
 }
 
 #let buchungs-nr(d) = {
-  if d.dokument.quittung.buchung_nr != "" {
+  if not d.blanko and d.dokument.quittung.buchung_nr != "" {
     v(1mm)
     gr(8.5, text(fill: beschriftung, "Buchungs-Nr.")) + h(1.5mm) + gr(10, text(weight: "bold", txt(d.dokument.quittung.buchung_nr)))
     v(1mm)
@@ -200,7 +218,7 @@
   block(width: 100%, inset: (y: 1.2mm), stroke: (top: 0.25mm + ink), grid(
     columns: (1fr, auto),
     text(weight: "bold", "Gesamtbetrag"),
-    text(weight: "bold", fill: akzent, txt(d.dokument.summen.gesamt)),
+    text(weight: "bold", fill: akzent, wert(d, d.dokument.summen.gesamt, linie: betrag-luecke())),
   ))
 }))
 
@@ -234,3 +252,13 @@
   set table.cell(breakable: false)
   body
 }
+
+// Fußzeile der A5-Designs: links die eigene Zeile der Vorlage (klein, grau), rechts „Seite x von y“ ab zwei Seiten.
+// Steht im unteren Rand, kostet also keine Höhe im Blatt (die A5-Belege sind oft schon voll).
+#let fuss-a5(d) = grid(
+  columns: (1fr, auto),
+  column-gutter: 6mm,
+  align: (left + bottom, right + bottom),
+  if d.gestaltung.fusszeile != "" { gr(6.5, lh: 1.25, text(fill: grau, txt(d.gestaltung.fusszeile))) },
+  seitenzahl(),
+)

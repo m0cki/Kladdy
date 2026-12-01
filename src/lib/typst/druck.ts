@@ -42,6 +42,7 @@ import { ABSCHNITTE, abschnittErlaubt, normalisieren, type AbschnittTyp, type Be
 import { ersetzteZeilen } from '../vorlagen/formatierung';
 import { metaStandardLabel } from '../vorlagen/meta';
 import { designSchluessel } from '../vorlagen/standard';
+import { heute } from '../zeitraum';
 
 /** Version des Datenvertrags (typst_beleg.rs `VERSION`). */
 export const DRUCK_VERSION = 2;
@@ -131,6 +132,8 @@ export interface DruckLauf {
   unterstrichen: boolean;
   /** fehlende Nummer im Entwurf: grau „Entwurf“ */
   entwurf: boolean;
+  /** Blanko-Formular: Platzhalter mit einem Wert des Belegs wird eine kurze Schreiblinie (`text` leer) */
+  luecke: boolean;
 }
 
 /** Ein sichtbarer Abschnitt (typst_beleg.rs `Abschnitt`). */
@@ -147,6 +150,8 @@ export interface BelegDruck {
   design: DruckDesign;
   entwurf: boolean;
   storniert: boolean;
+  /** Blanko-Formular zum Ausfüllen von Hand: Schreiblinien statt Werten, kein Wasserzeichen, nie abgelegt */
+  blanko: boolean;
   gestaltung: BelegDruckGestaltung;
   abschnitte: DruckAbschnitt[];
   dokument: DruckDokument;
@@ -161,6 +166,8 @@ export interface DruckOptionen {
   akzent: string;
   logo?: Uint8Array | null;
   girocodeMm?: number;
+  /** 'YYYY-MM-DD': Dokumentdatum des PDF beim Blanko-Formular (hat kein Belegdatum); fehlt ⇒ heute */
+  heute?: string;
 }
 
 const t = (s: string | null | undefined): string => (s ?? '').trim();
@@ -188,11 +195,12 @@ export function druckAbschnitte(doc: BelegDokument, vorlage: Pick<BelegVorlage, 
       const zeilen = ersetzteZeilen(markup, werte, lk, entwurf);
       if (!zeilen && a.typ !== 'zahlung') continue;
       text = (zeilen ?? []).flatMap((zeile, i) => [
-        ...(i > 0 ? [{ text: '\n', fett: false, kursiv: false, unterstrichen: false, entwurf: false }] : []),
-        ...zeile.map((s) => ({ text: s.text, fett: s.fett, kursiv: s.kursiv, unterstrichen: s.unterstrichen, entwurf: s.entwurf })),
+        ...(i > 0 ? [{ text: '\n', fett: false, kursiv: false, unterstrichen: false, entwurf: false, luecke: false }] : []),
+        ...zeile.map((s) => ({ text: s.text, fett: s.fett, kursiv: s.kursiv, unterstrichen: s.unterstrichen, entwurf: s.entwurf, luecke: !!s.luecke })),
       ]);
     }
-    out.push({ typ: a.typ, text, girocode: a.typ === 'zahlung' && !!a.girocode });
+    // Blanko-Formular: kein GiroCode (es gibt keinen Betrag)
+    out.push({ typ: a.typ, text, girocode: a.typ === 'zahlung' && !!a.girocode && !doc.blanko });
   }
   return out;
 }
@@ -200,7 +208,47 @@ export function druckAbschnitte(doc: BelegDokument, vorlage: Pick<BelegVorlage, 
 /** Beleg mit Vorlage ⇒ Druckauftrag. Das Logo wird nur mit `vorlage.gestaltung.logo` und vorhandenen Bytes gedruckt,
  *  der GiroCode nur mit eingeschaltetem GiroCode im Abschnitt „Zahlung“ auf offenen Rechnungen. */
 export function belegDruck(doc: BelegDokument, vorlage: BelegVorlage, optionen: DruckOptionen): BelegDruck {
-  if (doc.blanko) throw new Error('Blanko-Formulare druckt der Typst-Satz noch nicht.');
+  const d = belegDruckVoll(doc, vorlage, optionen);
+  return doc.blanko ? blankoDruck(d, optionen.heute ?? heute()) : d;
+}
+
+/**
+ * Blanko-Formular (Vorlagen-Seite, §7.8 Phase 2b): Firmendaten, Titel, Steuerhinweis und Texte bleiben, alle Werte des
+ * Belegs sind leer; die Designs drucken an ihrer Stelle Schreiblinien (`blanko`). Kein Wasserzeichen, keine Nummer,
+ * kein GiroCode. Dokumentdatum des PDF = heute (das Formular hat kein Belegdatum).
+ */
+function blankoDruck(d: BelegDruck, heuteIso: string): BelegDruck {
+  const k = d.dokument;
+  return {
+    ...d,
+    blanko: true,
+    entwurf: false,
+    storniert: false,
+    girocode: null,
+    dokument: {
+      ...k,
+      nummer: '',
+      datum: '',
+      datum_iso: heuteIso,
+      leistung: '',
+      faellig: '',
+      betreff: '',
+      storno: false,
+      kunde: { name: '', anzeige: '', zusatz: '', strasse: '', ort: '', nummer: '' },
+      positionen: [],
+      summen: { zeilen: [], gesamt: '' },
+      betrag_in_worten: '',
+      zahlung: { quittiert: '', verwendungszweck: '' },
+      zahlungsweg: '',
+      zahlungsweg_text: '',
+      quittung: { fuer: '', buchung_nr: '' },
+      eigenbeleg: { ...k.eigenbeleg, grund: '', gebucht_als: '' },
+      unterschrift: { ort_datum: '' },
+    },
+  };
+}
+
+function belegDruckVoll(doc: BelegDokument, vorlage: BelegVorlage, optionen: DruckOptionen): BelegDruck {
   const F = doc.firma;
   const emp = empfaenger(doc);
   const summeCent = belegSumme(doc);
@@ -217,6 +265,7 @@ export function belegDruck(doc: BelegDokument, vorlage: BelegVorlage, optionen: 
     design: designSchluessel(doc.art, vorlage.design) as DruckDesign,
     entwurf: istEntwurf(doc),
     storniert: doc.storniert,
+    blanko: false,
     gestaltung: {
       akzent: '#' + belegAkzent(vorlage.gestaltung.akzent ?? optionen.akzent).toLowerCase(),
       logo: !!druckLogo,
