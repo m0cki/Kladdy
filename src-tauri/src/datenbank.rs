@@ -130,6 +130,11 @@ pub const MIGRATIONEN: &[MigrationsDatei] = &[
         beschreibung: "vorlagen_abschnitte",
         sql: include_str!("../migrations/0014_vorlagen_abschnitte.sql"),
     },
+    MigrationsDatei {
+        version: 15,
+        beschreibung: "kunden_loeschen_storno",
+        sql: include_str!("../migrations/0015_kunden_loeschen_storno.sql"),
+    },
 ];
 
 /// Verbindungs-URL zu einer Datei im App-Verzeichnis, wie sie das Plugin und `Database.load` erwarten.
@@ -1040,6 +1045,180 @@ mod tests {
         });
     }
 
+    /// 0015: An ausgestellten Belegen darf kunde_id genau dann von einem Wert auf NULL gehen, wenn der Beleg storniert
+    /// bzw. ein Stornobeleg ist (Kunde löschen). Alles andere bleibt gesperrt wie seit 0007.
+    #[test]
+    fn trigger_erlaubt_kunde_nur_bei_storno_loesen() {
+        tauri::async_runtime::block_on(async {
+            let mut c = testhilfe::test_db().await;
+            sqlx::query(
+                "INSERT INTO kunden (id, nummer, name, erstellt_am) VALUES (1, 'K-0001', 'Anna', 'x'), (2, 'K-0002', 'Bob', 'x')",
+            )
+            .execute(&mut c)
+            .await
+            .unwrap();
+            // 1 Quittung (bezahlt) · 2 Rechnung (storniert) · 3 Stornobeleg zu 2 · 4 Entwurf · 5 Angebot (abgelehnt)
+            sqlx::query(
+                "INSERT INTO rechnungen (id, art, nummer, status, kunde_id, kunde_name, kunde_nummer, datum, summe_cent, storno_von_id, snapshot_json, erstellt_am, geaendert_am) VALUES
+                   (1, 'quittung', 'QU-1', 'bezahlt', 1, 'Anna', 'K-0001', '2026-10-01', 1000, NULL, '{\"v\":1}', 'x', 'x'),
+                   (2, 'rechnung', 'RE-1', 'storniert', 1, 'Anna', 'K-0001', '2026-10-02', 2000, NULL, '{\"v\":2}', 'x', 'x'),
+                   (3, 'storno', '', 'storniert', 1, 'Anna', 'K-0001', '2026-10-03', -2000, 2, '{\"v\":3}', 'x', 'x'),
+                   (4, 'rechnung', NULL, 'entwurf', 1, NULL, NULL, '2026-10-04', 500, NULL, NULL, 'x', 'x'),
+                   (5, 'angebot', 'AN-1', 'abgelehnt', 1, 'Anna', 'K-0001', '2026-10-05', 700, NULL, NULL, 'x', 'x')",
+            )
+            .execute(&mut c)
+            .await
+            .unwrap();
+            let gesperrt = "Der Beleg ist ausgestellt und kann nicht mehr geändert werden (GoBD). Korrektur nur per Storno.";
+            for sql in [
+                // nicht storniert: weder Quittung noch Angebot
+                "UPDATE rechnungen SET kunde_id = NULL WHERE id = 1",
+                "UPDATE rechnungen SET kunde_id = NULL WHERE id = 5",
+                // stornieren und lösen in einem Schritt: es zählt der Stand vorher
+                "UPDATE rechnungen SET status = 'storniert', kunde_id = NULL WHERE id = 1",
+                // Wert ⇒ anderer Wert, auch storniert
+                "UPDATE rechnungen SET kunde_id = 2 WHERE id = 2",
+                "UPDATE rechnungen SET kunde_id = 2 WHERE id = 3",
+                "UPDATE rechnungen SET kunde_id = 2 WHERE id = 1",
+                // Schnappschuss und Beträge bleiben, auch beim Lösen
+                "UPDATE rechnungen SET kunde_id = NULL, kunde_name = NULL WHERE id = 2",
+                "UPDATE rechnungen SET kunde_id = NULL, kunde_nummer = 'K-0009' WHERE id = 2",
+                "UPDATE rechnungen SET kunde_id = NULL, snapshot_json = '{}' WHERE id = 3",
+                "UPDATE rechnungen SET summe_cent = 1 WHERE id = 2",
+                "UPDATE rechnungen SET betreff = 'x' WHERE id = 3",
+            ] {
+                let f = sqlx::query(sql)
+                    .execute(&mut c)
+                    .await
+                    .map_err(db_fehler)
+                    .unwrap_err();
+                assert_eq!(f, gesperrt, "{sql}");
+            }
+            // stornierter Beleg und Stornobeleg: Wert ⇒ NULL geht
+            sqlx::query(
+                "UPDATE rechnungen SET kunde_id = NULL, geaendert_am = 'y' WHERE id IN (2, 3)",
+            )
+            .execute(&mut c)
+            .await
+            .unwrap();
+            // NULL ⇒ Wert: nein, auch nicht zurück
+            for sql in [
+                "UPDATE rechnungen SET kunde_id = 1 WHERE id = 2",
+                "UPDATE rechnungen SET kunde_id = 2 WHERE id = 3",
+            ] {
+                let f = sqlx::query(sql)
+                    .execute(&mut c)
+                    .await
+                    .map_err(db_fehler)
+                    .unwrap_err();
+                assert_eq!(f, gesperrt, "{sql}");
+            }
+            // storniert bleibt endgültig, Entwürfe bleiben frei
+            assert!(
+                sqlx::query("UPDATE rechnungen SET status = 'offen' WHERE id = 2")
+                    .execute(&mut c)
+                    .await
+                    .is_err()
+            );
+            sqlx::query("UPDATE rechnungen SET kunde_id = 2 WHERE id = 4")
+                .execute(&mut c)
+                .await
+                .unwrap();
+            type Zeile = (
+                i64,
+                Option<i64>,
+                Option<String>,
+                Option<String>,
+                Option<String>,
+            );
+            let z: Vec<Zeile> =
+                sqlx::query_as(
+                    "SELECT id, kunde_id, kunde_name, kunde_nummer, snapshot_json FROM rechnungen ORDER BY id",
+                )
+                .fetch_all(&mut c)
+                .await
+                .unwrap();
+            let s = |t: &str| Some(t.to_string());
+            assert_eq!(
+                z,
+                vec![
+                    (1, Some(1), s("Anna"), s("K-0001"), s("{\"v\":1}")),
+                    (2, None, s("Anna"), s("K-0001"), s("{\"v\":2}")),
+                    (3, None, s("Anna"), s("K-0001"), s("{\"v\":3}")),
+                    (4, Some(2), None, None, None),
+                    (5, Some(1), s("Anna"), s("K-0001"), None),
+                ]
+            );
+        });
+    }
+
+    /// 0015 ersetzt nur den Trigger rechnungen_ausgestellt_aendern, und zwar Wort für Wort wie in 0007 bis auf die
+    /// eine Zeile zu kunde_id. Daten, andere Trigger, Indizes und Tabellen bleiben, wie sie sind.
+    #[test]
+    fn migration_0015_lockert_nur_kunde_id() {
+        let ordner = testordner("migration-0015");
+        let db = ordner.join("kladdy.db");
+        tauri::async_runtime::block_on(async {
+            migrieren(&db, 14).await;
+            let mut c = verbinden(&db).await;
+            fuellen(&mut c, 14).await;
+            belege_fuer_0013(&mut c).await;
+            let spalten = spalten_lesen(&mut c).await;
+            let daten = abbild(&mut c, &spalten).await;
+            type Schema = std::collections::BTreeMap<(String, String), Option<String>>;
+            async fn schema(c: &mut SqliteConnection) -> Schema {
+                let z: Vec<(String, String, Option<String>)> = sqlx::query_as(
+                    "SELECT type, name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name <> '_sqlx_migrations'",
+                )
+                .fetch_all(&mut *c)
+                .await
+                .unwrap();
+                z.into_iter().map(|(t, n, s)| ((t, n), s)).collect()
+            }
+            let vorher = schema(&mut c).await;
+            c.close().await.unwrap();
+
+            migrieren(&db, 15).await;
+            let mut c = verbinden(&db).await;
+            assert_eq!(spalten_lesen(&mut c).await, spalten);
+            assert_eq!(abbild(&mut c, &spalten).await, daten);
+            let nachher = schema(&mut c).await;
+            let name = (
+                "trigger".to_string(),
+                "rechnungen_ausgestellt_aendern".to_string(),
+            );
+            let ohne = |s: &Schema| {
+                let mut s = s.clone();
+                s.remove(&name);
+                s
+            };
+            assert_eq!(
+                ohne(&nachher),
+                ohne(&vorher),
+                "nur dieser Trigger ändert sich"
+            );
+            let alt = vorher[&name].clone().unwrap();
+            let neu = nachher[&name].clone().unwrap();
+            let zeile = "  AND NEW.kunde_id IS OLD.kunde_id\n";
+            assert_eq!(alt.matches(zeile).count(), 1);
+            assert_eq!(
+                neu,
+                alt.replace(
+                    zeile,
+                    "  AND (NEW.kunde_id IS OLD.kunde_id\n       OR (OLD.kunde_id IS NOT NULL AND NEW.kunde_id IS NULL AND (OLD.status = 'storniert' OR OLD.art = 'storno')))\n"
+                )
+            );
+            assert!(
+                crate::datenpruefung::integritaet(&mut c)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            c.close().await.unwrap();
+        });
+        let _ = std::fs::remove_dir_all(&ordner);
+    }
+
     /// 0009: Protokoll und Festschreibungen sind nur anfügbar. Nur alt_json/neu_json dürfen sich
     /// ändern (Anonymisierung nach Fristablauf), alles andere und jedes Löschen bricht ab.
     #[test]
@@ -1592,6 +1771,10 @@ mod tests {
         (
             14,
             "5c146dca5e5744624db73e7b08bbf4a02364aac07b4dd8d4fb77ebf075865480",
+        ),
+        (
+            15,
+            "1dd4d90f79f287f2d20cdf98c4f9835b8021448f73489b213ae14faae09d8846",
         ),
     ];
 

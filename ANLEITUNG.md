@@ -296,7 +296,12 @@ soll es aber leicht machen (keine Rechtsberatung):
   Religion o. Ä. Die App zeigt den Hinweis direkt unter dem Notizfeld.
 - **Löschen vs. Aufbewahren:** Kunden ohne Buchungen und ausgestellte Belege sind jederzeit löschbar. Sonst gehen die Daten
   erst nach Ablauf der Fristen (§2.5: Belege 8, Aufzeichnungen 10 Jahre, Beginn am Ende des Kalenderjahres; es gilt die
-  längere): Die App zeigt in der Kunden-Schublade „Löschen ab 2037“ und bietet danach **„Anonymisieren“** (§6.8).
+  längere): Die App zeigt in der Kunden-Schublade „Aufzubewahren bis 31.12.2036, danach anonymisierbar“ und bietet danach
+  **„Anonymisieren“** (§6.8). **Neutralisierte Paare halten nicht** (Entscheidung vom 10.12.2026): ein stornierter Beleg
+  samt Stornobeleg und eine Buchung samt Gegenbuchung (z. B. die Zahlung einer stornierten Quittung). Hängt nur noch so
+  etwas am Kunden, ist er löschbar; die Belege und Buchungen bleiben (GoBD) mit ihrem Schnappschuss (Name, Anschrift,
+  Kundennummer) und verlieren nur die Verknüpfung (`kunde_id` NULL, je Zeile protokolliert). Liegt ein solches Paar im
+  festgeschriebenen Zeitraum, hält es den Kunden weiter (dort ändert sich nichts mehr) und zählt zur Frist.
 - **Sicherheit (Art. 32):** FileVault an (Festplattenverschlüsselung), Bildschirmsperre, Sicherung außerhalb des Macs
   (§6.10 Datensicherung). Sicherungen in iCloud Drive am besten mit „Erweiterter Datenschutz für iCloud“ (Ende-zu-Ende)
   oder verschlüsselt (Phase 7).
@@ -724,6 +729,14 @@ Regeln:
   Migration bei Abweichung ab. Tests in `datenbank.rs` (`migration_0013_hebt_nur_unique_auf`, `sicherung_vor_0013`,
   `umbenennen_zieht_fremdschluessel_mit`): alle Zeilen gleich, Schema bis auf den Index gleich, integrity/foreign_key_check
   sauber, GoBD-Trigger greifen weiter; vorher die übliche Sicherung `kladdy-vor-migration-0013-…`.
+- **Migration 0015** `kunden_loeschen_storno` (§2.10): legt den Trigger `rechnungen_ausgestellt_aendern` mit gleichem Namen
+  neu an, Wort für Wort wie in 0007 bis auf **eine** Lockerung: `kunde_id` darf von einem Wert auf NULL gehen, wenn der
+  Beleg storniert oder selbst ein Stornobeleg ist. NULL ⇒ Wert, Wert ⇒ anderer Wert und Wert ⇒ NULL an nicht stornierten
+  Belegen bleiben verboten, Schnappschuss-Spalten unverändert geschützt. Nur `kunden.rs` (`loeschen`) nutzt das, in der
+  Lösch-Transaktion und mit Protokoll. Tests in `datenbank.rs` (`trigger_erlaubt_kunde_nur_bei_storno_loesen`,
+  `migration_0015_lockert_nur_kunde_id`: auf gefüllter 0014-Datenbank alle Daten und Spalten gleich, nur dieser Trigger
+  anders) und zwei neue Einträge in `MUSS_SCHEITERN` der Fixture-Leiter. Keine neue Fixture (0014 ist nicht ausgeliefert,
+  `kladdy-v0013` bleibt der jüngste ausgelieferte Stand).
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
   Storno-Buchung (`storno_von_id`), die ursprüngliche Buchung bleibt erhalten.
@@ -1112,11 +1125,19 @@ sind Freitext), keine Unterteilung, keine Statistik-Kacheln.
   Termine, offene Rechnungen), **Notiz** (z. B. „Hund im Garten – Tor schließen“, speichert automatisch), Stammdaten bearbeiten
   (bereits ausgestellte Belege behalten ihre Angaben), **Verlauf** neueste zuerst (Datum · Leistung mit Positionen · Betrag ·
   Beleg-Nr. als Link · Zahlungsweg · Status). Fuß: **„Termin eintragen“** (öffnet die Termin-Schublade) und **„Neuen Auftrag
-  erfassen“** (öffnet die Erfassen-Schublade mit diesem Kunden). Löschen (🗑 im Fuß) nur, solange nichts am Kunden hängt.
+  erfassen“** (öffnet die Erfassen-Schublade mit diesem Kunden). **Löschen** nicht im Fuß, sondern unten im aufgeklappten
+  Bereich „Stammdaten bearbeiten“, abgesetzt unter dem Formular: Hält nichts den Kunden (§2.10), steht dort der
+  Gefahr-Knopf **„🗑 Kunde löschen“** mit Rückfrage; hängen nur neutralisierte Paare daran, ergänzt die Rückfrage, dass die
+  stornierten Belege erhalten bleiben (GoBD), Name und Anschrift behalten und danach keinem Kunden mehr zugeordnet sind.
+  Sonst ein Schloss mit Satz: „Löschen nicht möglich: Es hängen noch 1 Rechnung und 2 Termine daran.“, bei Entwürfen
+  „Den Entwurf vorher verwerfen.“, bei Buchungen oder ausgestellten Belegen „Aufzubewahren bis 31.12.2036, danach
+  anonymisierbar.“. Die Regel steht in **einer** SQL-Datei `src-tauri/sql/kunde_bezuege.sql` (Spalten `bez_*` halten,
+  `frei_*` sind neutralisierte Paare, `frist_datum`), die Rust (`kunden.rs` → `bezuege`, entscheidet in der
+  Lösch-Transaktion) und die Kundenliste (`lib/queries/kunden.ts`, per `?raw`) gleich lesen.
 - **Datenschutz (§2.10):** Unter der Notiz der Hinweis „Nur notieren, was du für den Auftrag brauchst – keine Angaben zu
-  Gesundheit, Religion o. Ä.“. Hängen Buchungen oder ausgestellte Belege am Kunden, steht im Fuß statt 🗑 dezent
-  **„🔒 Löschen ab 2037“** (Tooltip: aufzubewahren bis 31.12.2036, danach anonymisierbar; Jahr = Jahr der letzten Buchung bzw. des
-  letzten Belegs + 10, ab dem 1.1. des Folgejahres). Ist die Frist vorbei, erscheint **„Anonymisieren“** (mit Rückfrage, nicht
+  Gesundheit, Religion o. Ä.“. Hängen Buchungen oder ausgestellte Belege am Kunden, nennt der Satz beim Schloss (s. o.)
+  die Frist: **„Aufzubewahren bis 31.12.2036, danach anonymisierbar“** (Jahr der letzten haltenden Buchung bzw. des letzten
+  haltenden Belegs + 10, ab dem 1.1. des Folgejahres; neutralisierte Paare zählen nicht). Ist die Frist vorbei, erscheint **„Anonymisieren“** (mit Rückfrage, nicht
   rückgängig zu machen): Name wird „Ehemaliger Kunde K-0012“, Anschrift, Kontakt und Notiz werden geleert – auch in den
   Schnappschüssen seiner Belege, Buchungen und Termine; Nummer, Beträge und Daten bleiben für die Auswertung.
 - Kunden entstehen automatisch beim Finalisieren eines Belegs bzw. beim Erfassen einer Einnahme oder eines Termins mit neuem
@@ -2402,7 +2423,7 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      (ohne Protokoll je Zeile, nichts festgeschrieben). Tectonic: `src-tauri/src/tectonic.rs` (`tectonic_finden` in der
      Reihenfolge aus §3.1, für `compile_latex` wiederverwendbar; `tectonic_suchen`, `tectonic_pfad_pruefen`,
      `tectonic_pruefen` mit `--version` und Zeitlimit), eigener Pfad in `einstellungen['tectonic_pfad']`
-- **Nächste Migration:** `0014` (`0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
+- **Nächste Migration:** `0016` (`0015` = `kunden_loeschen_storno`: Trigger erlaubt `rechnungen.kunde_id` Wert ⇒ NULL nur an stornierten Belegen und Stornobelegen, §5, §2.10; `0014` = `vorlagen_abschnitte`; `0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
 - **Phase 1 abgeschlossen.** Weiter mit **Phase 2** in Teilen (je ein PR): 1. Diagramm-Komponenten (§9.6, §9.5) ·
   2. Auswertung mit großem Umschalter + Überblick (§6.9.1) · 3. Liquidität (§6.9.2) · 4. Suche/Befehlspalette ⌘K (§6.2)
 - **Phase 2 in Teilen:**

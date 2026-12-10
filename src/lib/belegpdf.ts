@@ -195,7 +195,9 @@ export function dokumentAusZeile(b: BelegVoll, positionen: readonly PositionZeil
 export function ausgestellterBeleg(b: BelegVoll, positionen: readonly PositionZeile[], firma: Firma, ustModus: UstModus): Schnappschuss {
   const s = schnappschussLesen(b.snapshot_json) ?? dokumentAusZeile(b, positionen, firma, ustModus);
   const storniert = b.status === 'storniert' && b.art !== 'storno';
-  return { ...s, dokument: { ...s.dokument, storniert } };
+  // Kunde gelöscht (§2.10, nur bei stornierten Belegen): Schnappschuss bleibt, nur ohne Verknüpfung (kein „Kunde öffnen“)
+  const kunde = s.dokument.kunde && b.kunde_id == null ? { ...s.dokument.kunde, id: null } : s.dokument.kunde;
+  return { ...s, dokument: { ...s.dokument, kunde, storniert } };
 }
 
 /** Logo-Bytes nur, wenn die Vorlage das Logo zeigt (sonst stört ein fehlendes Logo nicht). */

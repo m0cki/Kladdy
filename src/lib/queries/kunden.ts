@@ -2,17 +2,15 @@
  * Protokoll, Löschprüfung). Keine Abfrage je Kunde: ladeKunden() und ladeVerlauf() holen alles in je einer Abfrage,
  * zusammengeführt wird in lib/kunden.ts (kundenIndex). Die Schublade lädt dieselben Formen für einen Kunden. */
 import { invoke } from '@tauri-apps/api/core';
+import BEZUEGE_SQL from '../../../src-tauri/sql/kunde_bezuege.sql?raw';
 import { abfrage, nacheinander } from '../db';
 import type { KundeDaten, KundeZeile, VerlaufZeile } from '../kunden';
 
+/** Kunde samt „was hängt daran“ (gebunden, Aufbewahrungsfrist). Die Regel steht in EINER Datei, die auch Rust beim
+ * Löschen liest (src-tauri/src/kunden.rs → bezuege), damit Liste, Schublade und Löschen nie auseinanderlaufen. */
 const KUNDE_SQL = `
   SELECT k.id, k.nummer, k.name, k.zusatz, k.strasse, k.plz, k.ort, k.email, k.telefon, k.notiz, k.erstellt_am,
-         CASE WHEN EXISTS (SELECT 1 FROM buchungen b WHERE b.kunde_id = k.id)
-                OR EXISTS (SELECT 1 FROM rechnungen r WHERE r.kunde_id = k.id)
-                OR EXISTS (SELECT 1 FROM termine t WHERE t.kunde_id = k.id)
-                OR EXISTS (SELECT 1 FROM fahrten f WHERE f.kunde_id = k.id) THEN 1 ELSE 0 END AS gebunden,
-         NULLIF(MAX(COALESCE((SELECT MAX(b.zahlungsdatum) FROM buchungen b WHERE b.kunde_id = k.id), ''),
-                    COALESCE((SELECT MAX(r.datum) FROM rechnungen r WHERE r.kunde_id = k.id AND r.nummer IS NOT NULL), '')), '') AS frist_datum
+${BEZUEGE_SQL}
     FROM kunden k`;
 
 /** Verlauf aus drei Quellen in einer Form (VerlaufZeile). `$1` = Kunden-ID oder NULL für alle. */
