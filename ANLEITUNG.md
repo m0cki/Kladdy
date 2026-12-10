@@ -1028,6 +1028,12 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   dafür. „Offen“ = offene Rechnungen plus für geplante Termine vorbereitete Belege; „Bezahlt“ = bezahlte Rechnungen,
   Quittungen und gebuchte Eigenbelege; Entwürfe, Angebote und Stornos nur unter „Alle“. Spalten: Nr. · Art · Kunde · Betreff ·
   Datum · Fällig/Zahlung · Betrag · Status; Kunde als Text; unten nur die Anzahl.
+- **„Stornierte ausblenden“:** kleiner Schalter rechts in der Reiterleiste, **Standard an**, je Gerät gemerkt
+  (`localStorage` `kladdy.belege.stornierteAus`, '0'/'1'). Blendet stornierte Belege, Stornobelege und Scans mit
+  stornierter Buchung aus (Status 'storniert' bzw. Art `storno`, `istStorniertZeile` in `lib/rechnungen.ts`); die Zähler an
+  den Reitern zählen sie dann nicht mit. Im Fuß steht dezent „2 stornierte Belege ausgeblendet“ (nur Text, Zeitraum und
+  Reiter wie die Liste; der Fuß hat keine Summen, die sich verschieben könnten). Die Suche ignoriert den Schalter und
+  findet auch Stornierte (wie Reiter und Zeitraum). Einen eigenen Filter „Storniert“ gibt es nicht.
 - **Belegdateien in der Liste (Art „Scan“):** Belege ist der Ort zum Erstellen **und** zum Wiederfinden der abgelegten
   Dateien. Jede Zeile aus `belege`, die **nicht** zu einem Kladdy-Beleg gehört, erscheint als eigene Zeile: ausgeschlossen
   sind Dateien mit `rechnung_id` (das abgelegte PDF eines ausgestellten Belegs – Art `rechnung_pdf`, hängt zusätzlich an

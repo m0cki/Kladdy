@@ -28,6 +28,8 @@ import {
   listenBetrag,
   listenZeitraum,
   statusSchluessel,
+  stornierteAusLaden,
+  stornierteAusMerken,
   type BelegZeile,
   type ListenArt,
   type ListenZeile,
@@ -310,6 +312,12 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
   const [modus, setModus] = useState<ListenZeitraumModus>(gemerkt.modus);
   const [anker, setAnker] = useState(gemerkt.anker);
   const [q, setQ] = useState('');
+  // „Stornierte ausblenden“ (§6.6): je Gerät gemerkt, Standard an
+  const [stornierteAus, setStornierteAus] = useState(() => stornierteAusLaden(localStorage));
+  const stornierteUmschalten = (an: boolean) => {
+    setStornierteAus(an);
+    stornierteAusMerken(localStorage, an);
+  };
 
   // „Offen“ sortiert nach Fälligkeit (älteste überfällige zuerst), die anderen nach Nummer
   const waehleReiter = (r: Reiter) => {
@@ -333,7 +341,10 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
   }, [reiter, sortierung, modus, anker]);
 
   const zr = listenZeitraum(modus, anker);
-  const r = useMemo(() => filtere(zeilen, { reiter, q, zeitraum: zr, sortierung, heute: h }), [zeilen, reiter, q, zr?.von, zr?.bis, sortierung, h]); // eslint-disable-line react-hooks/exhaustive-deps
+  const r = useMemo(
+    () => filtere(zeilen, { reiter, q, zeitraum: zr, sortierung, heute: h, stornierteAus }),
+    [zeilen, reiter, q, zr?.von, zr?.bis, sortierung, h, stornierteAus], // eslint-disable-line react-hooks/exhaustive-deps
+  );
   // überfällige Rechnungen, die filtere() bei der Standard-Sortierung vorne einreiht (Gruppenzeilen erklären das)
   const angeheftet =
     !q.trim() && (sortierung.feld === 'nr' || sortierung.feld === 'datum') && sortierung.richtung < 0 && (reiter === 'alle' || reiter === 'offen') ? r.zeilen.filter((z) => istUeberfaellig(z, h)).length : 0;
@@ -460,6 +471,16 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
               </span>
             ) : null}
           </div>
+          <label
+            className={`toggle-row bl-storno-aus ${r.ohneZeitraum ? 'off' : ''}`}
+            title={r.ohneZeitraum ? 'Die Suche findet auch stornierte Belege' : 'Stornierte Belege und Stornobelege nicht zeigen'}
+          >
+            <span>Stornierte ausblenden</span>
+            <span className="switch">
+              <input type="checkbox" checked={stornierteAus} onChange={(e) => stornierteUmschalten(e.target.checked)} />
+              <span />
+            </span>
+          </label>
         </div>
         {!r.ohneZeitraum && r.offenFrueher > 0 ? (
           <div className="bl-hinweiszeile">
@@ -534,6 +555,7 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
         </div>
         <div className="bl-tfoot">
           <span>{fussText}</span>
+          {r.ausgeblendet > 0 ? <span className="bl-ausgeblendet">{anzahlText(r.ausgeblendet, 'stornierter Beleg', 'stornierte Belege')} ausgeblendet</span> : null}
         </div>
       </section>
       {/* der Erfassen-Weg bleibt der eine: Einnahmen ohne eigenen Beleg über „+ Erfassen“ */}

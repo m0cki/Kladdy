@@ -10,6 +10,7 @@ import { formatBetrag, parseBetrag } from './money';
 import type { UstModus } from './queries/einstellungen';
 import type { ScanZeile } from './scans';
 import { istAusgestellt, nummerText, ohneNummer } from './numbering';
+import type { KeyValueStore } from './settings';
 import { normalize } from './suche';
 import {
   EIGENBELEG_GRUENDE,
@@ -234,6 +235,28 @@ export function vergleiche(a: ListenZeile, b: ListenZeile, s: Sortierung): numbe
   return r * text(a.nummer || a.datum || '', b.nummer || b.datum || '') || r * (a.id - b.id);
 }
 
+/** Storniert: stornierter Beleg, Stornobeleg (beide Status 'storniert') oder Scan mit stornierter Buchung. */
+export const istStorniertZeile = (z: ListenZeile): boolean => z.status === 'storniert' || z.art === 'storno';
+
+/** „Stornierte ausblenden“ (§6.6) je Gerät merken; Standard an. */
+export const STORNIERTE_AUS_KEY = 'kladdy.belege.stornierteAus';
+
+export function stornierteAusLaden(store: KeyValueStore | undefined): boolean {
+  try {
+    return store?.getItem(STORNIERTE_AUS_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function stornierteAusMerken(store: KeyValueStore | undefined, an: boolean): void {
+  try {
+    store?.setItem(STORNIERTE_AUS_KEY, an ? '1' : '0');
+  } catch {
+    /* Speicher gesperrt: gilt dann nur bis zum Neustart */
+  }
+}
+
 export interface ListenErgebnis {
   zeilen: ListenZeile[];
   /** Zähler an den Reitern: alle im selben Zeitraum (Ausgestellt = Offen + Bezahlt + Angebote/Stornos) */
@@ -243,15 +266,29 @@ export interface ListenErgebnis {
   ohneZeitraum: boolean;
   /** offene Rechnungen mit Belegdatum vor dem Zeitraum (Hinweis „aus früheren Monaten“) */
   offenFrueher: number;
+  /** wegen „Stornierte ausblenden“ nicht gezeigte Zeilen dieses Reiters und Zeitraums (Hinweis im Tabellenfuß) */
+  ausgeblendet: number;
 }
 
 export function filtere(
   alle: readonly ListenZeile[],
-  o: { reiter: Reiter; q: string; zeitraum: Pick<Zeitraum, 'von' | 'bis'> | null; sortierung: Sortierung; heute: string },
+  o: {
+    reiter: Reiter;
+    q: string;
+    zeitraum: Pick<Zeitraum, 'von' | 'bis'> | null;
+    sortierung: Sortierung;
+    heute: string;
+    /** Stornierte und Stornobelege ausblenden (nicht bei der Suche, die findet alles) */
+    stornierteAus?: boolean;
+  },
 ): ListenErgebnis {
   const woerter = normalize(o.q.trim()).split(/\s+/).filter(Boolean);
+  const suche = woerter.length > 0;
   const imZeitraum = (z: ListenZeile) => !o.zeitraum || (!!z.datum && z.datum >= o.zeitraum.von && z.datum <= o.zeitraum.bis);
-  const imZr = alle.filter(imZeitraum);
+  const zeitraumZeilen = alle.filter(imZeitraum);
+  const aus = !suche && !!o.stornierteAus;
+  const imZr = aus ? zeitraumZeilen.filter((z) => !istStorniertZeile(z)) : zeitraumZeilen;
+  const ausgeblendet = aus ? zeitraumZeilen.filter((z) => istStorniertZeile(z) && passtReiter(z, o.reiter)).length : 0;
   const reiter: Record<Reiter, number> = {
     alle: imZr.filter((z) => passtReiter(z, 'alle')).length,
     offen: imZr.filter((z) => passtReiter(z, 'offen')).length,
@@ -260,7 +297,6 @@ export function filtere(
     entwuerfe: imZr.filter((z) => passtReiter(z, 'entwuerfe')).length,
   };
   const offenFrueher = o.zeitraum ? alle.filter((z) => passtReiter(z, 'offen') && !!z.datum && z.datum < (o.zeitraum?.von ?? '')).length : 0;
-  const suche = woerter.length > 0;
   const ohneZeitraum = suche;
   const basis = ohneZeitraum ? alle : imZr;
   const zeilen = basis
@@ -276,7 +312,7 @@ export function filtere(
     const ueber = (z: ListenZeile) => istUeberfaellig(z, o.heute);
     zeilen.sort((a, b) => Number(ueber(b)) - Number(ueber(a)));
   }
-  return { zeilen, reiter, ueberfaellig: anzahlUeberfaellig(alle, o.heute), ohneZeitraum, offenFrueher };
+  return { zeilen, reiter, ueberfaellig: anzahlUeberfaellig(alle, o.heute), ohneZeitraum, offenFrueher, ausgeblendet };
 }
 
 /** Spalte „Fällig / Zahlung“ (Prototyp faelligHTML). `klasse`: 'neg' | 'warn' | 'muted' | ''. */
