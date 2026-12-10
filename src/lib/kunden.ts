@@ -27,9 +27,23 @@ export interface KundeZeile {
   notiz: string | null;
   /** ISO-Zeitstempel (UTC) */
   erstellt_am: string;
-  /** 1, wenn Buchungen, Belege (auch Entwürfe), Termine oder Fahrten am Kunden hängen ⇒ nicht löschbar */
-  gebunden: number;
-  /** jüngstes Zahlungsdatum einer Buchung bzw. Datum eines ausgestellten Belegs (Aufbewahrungsfrist), sonst null */
+  /* Was am Kunden hängt (Anzahl Zeilen, src-tauri/sql/kunde_bezuege.sql, dieselbe Datei prüft Rust beim Löschen).
+   * bez_* halten ihn (⇒ nicht löschbar), frei_* sind neutralisierte Paare (stornierter Beleg samt Stornobeleg,
+   * Buchung samt Gegenbuchung außerhalb des festgeschriebenen Zeitraums): Sie bleiben, verlieren beim Löschen nur
+   * die Verknüpfung. */
+  bez_rechnungen: number;
+  bez_quittungen: number;
+  bez_angebote: number;
+  bez_eigenbelege: number;
+  bez_entwuerfe: number;
+  bez_buchungen: number;
+  /** stornierte Buchungen im festgeschriebenen Zeitraum */
+  bez_storno_fest: number;
+  bez_termine: number;
+  bez_fahrten: number;
+  frei_belege: number;
+  frei_buchungen: number;
+  /** jüngstes Datum einer haltenden Buchung bzw. eines haltenden ausgestellten Belegs (Aufbewahrungsfrist), sonst null */
   frist_datum: string | null;
 }
 
@@ -462,6 +476,43 @@ export function loeschenAb(fristDatum: string | null): { bis: string; ab: number
   if (!fristDatum || !/^\d{4}/.test(fristDatum)) return null;
   const j = Number(fristDatum.slice(0, 4)) + AUFBEWAHRUNG_JAHRE;
   return { bis: `${j}-12-31`, ab: j + 1 };
+}
+
+/* ---------- Löschen (§2.10) ---------- */
+
+type Bezuege = Pick<KundeZeile, Extract<keyof KundeZeile, `bez_${string}` | `frei_${string}`>>;
+
+/** Was den Kunden hält, als Teile für den Satz („1 Rechnung“, „2 Termine“). Leer ⇒ löschbar.
+ * Spiegel von `Bezuege::haltend` in src-tauri/src/kunden.rs (Rust entscheidet beim Löschen). */
+export function haltend(k: Bezuege): string[] {
+  const teile: [number, string, string][] = [
+    [k.bez_rechnungen, 'Rechnung', 'Rechnungen'],
+    [k.bez_quittungen, 'Quittung', 'Quittungen'],
+    [k.bez_angebote, 'Angebot', 'Angebote'],
+    [k.bez_eigenbelege, 'Eigenbeleg', 'Eigenbelege'],
+    [k.bez_entwuerfe, 'Entwurf', 'Entwürfe'],
+    [k.bez_buchungen, 'Buchung', 'Buchungen'],
+    [k.bez_storno_fest, 'stornierte Buchung im festgeschriebenen Zeitraum', 'stornierte Buchungen im festgeschriebenen Zeitraum'],
+    [k.bez_termine, 'Termin', 'Termine'],
+    [k.bez_fahrten, 'Fahrt', 'Fahrten'],
+  ];
+  return teile.filter(([n]) => n > 0).map(([n, eins, mehr]) => anzahlText(n, eins, mehr));
+}
+
+/** Kann der Kunde gelöscht werden? (neutralisierte Paare halten nicht) */
+export const loeschbar = (k: Bezuege): boolean => haltend(k).length === 0;
+
+/** Halten Buchungen oder ausgestellte Belege den Kunden? Dann gilt die Aufbewahrungsfrist (danach anonymisierbar). */
+export const aufbewahren = (k: Bezuege): boolean =>
+  k.bez_rechnungen + k.bez_quittungen + k.bez_angebote + k.bez_eigenbelege + k.bez_buchungen + k.bez_storno_fest > 0;
+
+/** Hängen neutralisierte Paare am Kunden, die beim Löschen bleiben und nur die Verknüpfung verlieren? */
+export const nurEntknuepfen = (k: Bezuege): boolean => k.frei_belege + k.frei_buchungen > 0;
+
+/** „a“, „a und b“, „a, b und c“ */
+export function undListe(teile: readonly string[]): string {
+  if (teile.length < 2) return teile[0] ?? '';
+  return `${teile.slice(0, -1).join(', ')} und ${teile[teile.length - 1]}`;
 }
 
 /** Kurz für die Liste: „Gartenweg 3, Musterstadt“ */

@@ -55,6 +55,9 @@ const MUSS_SCHEITERN: &[&str] = &[
     "UPDATE buchungen SET betrag_cent = betrag_cent + 1 WHERE festgeschrieben <> 0",
     "DELETE FROM rechnungen WHERE nummer IS NOT NULL",
     "UPDATE rechnungen SET summe_cent = summe_cent + 1 WHERE nummer IS NOT NULL",
+    // 0015 lockert nur kunde_id Wert ⇒ NULL an stornierten Belegen; an anderen und samt Schnappschuss bleibt es gesperrt
+    "UPDATE rechnungen SET kunde_id = NULL WHERE nummer IS NOT NULL AND kunde_id IS NOT NULL AND status <> 'storniert'",
+    "UPDATE rechnungen SET kunde_id = NULL, kunde_name = NULL WHERE nummer IS NOT NULL AND kunde_id IS NOT NULL AND status = 'storniert'",
 ];
 
 /// Markierung für gefährliche Befehle in einer Migrationsdatei (Format: ANLEITUNG §5).

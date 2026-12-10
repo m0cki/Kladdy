@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dokumentAusZeile, schnappschussLesen } from './belegpdf';
+import { ausgestellterBeleg, dokumentAusZeile, schnappschussLesen } from './belegpdf';
 import type { BelegVoll } from './queries/rechnungen';
 import { BEISPIEL_FIRMA, testbeleg } from './vorlagen/beispiel';
 import { belegTitel, istEntwurf } from './vorlagen/dokument';
@@ -65,6 +65,20 @@ describe('Stornobeleg ohne Schnappschuss nachgebaut', () => {
     const s = dokumentAusZeile(storno({ nummer: 'QU-2026-002', storno_von_nummer: 'QU-2026-001' }), [], BEISPIEL_FIRMA, 'klein');
     expect(s.dokument.nummer).toBe('QU-2026-002');
     expect(s.dokument.storno_von?.nummer).toBe('QU-2026-001');
+  });
+  it('Kunde gelöscht (§2.10): Name und Nummer aus dem Schnappschuss bleiben, nur die Verknüpfung fällt weg', () => {
+    const mit = { kunde_name: 'Anna Schmidt', kunde_nummer: 'K-0001', kunde_adresse: 'Gartenweg 3\n12345 Musterstadt' };
+    const verknuepft = ausgestellterBeleg(storno({ ...mit, kunde_id: 7 }), [], BEISPIEL_FIRMA, 'klein').dokument.kunde;
+    expect(verknuepft).toMatchObject({ id: 7, name: 'Anna Schmidt', nummer: 'K-0001' });
+    const snap = dokumentAusZeile(storno({ ...mit, kunde_id: 7 }), [], BEISPIEL_FIRMA, 'klein');
+    const geloest = ausgestellterBeleg(
+      // Zeile mit anderem Namen: der Schnappschuss gilt
+      storno({ ...mit, kunde_name: 'Zeile', kunde_id: null, snapshot_json: JSON.stringify(snap) }),
+      [],
+      BEISPIEL_FIRMA,
+      'klein',
+    );
+    expect(geloest.dokument.kunde).toEqual({ ...verknuepft, id: null });
   });
 });
 

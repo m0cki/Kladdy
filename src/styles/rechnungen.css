@@ -40,6 +40,11 @@
 .bl-tabs { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; flex-wrap: wrap; padding: 12px 14px 10px; border-bottom: 1px solid var(--border); }
 .bl-tabsl { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; min-width: 0; }
 .bl-tabs .cnt.alarm { color: var(--neg); }
+/* „Stornierte ausblenden“ (§6.6): kleiner Schalter rechts in der Reiterleiste; Anzahl Ausgeblendeter nur als Text im Fuß */
+.bl-storno-aus { gap: 8px; font-size: .8rem; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.bl-storno-aus .switch { transform: scale(.75); transform-origin: right center; margin-left: -11px; }
+.bl-storno-aus.off { opacity: .55; }
+.bl-ausgeblendet { color: var(--muted); }
 .bl-zrhint { display: inline-flex; align-items: center; gap: 5px; font-size: .74rem; color: var(--muted); }
 .bl-zrhint .ic { width: 13px; height: 13px; }
 .bl-filter { position: relative; display: block; width: min(260px, 100%); }

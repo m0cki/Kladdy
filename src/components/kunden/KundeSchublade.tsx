@@ -41,8 +41,10 @@ import {
   ART_NAME,
   STATUS_BADGE,
   adresseVoll,
+  aufbewahren,
   formularAus,
   gleicherName,
+  haltend,
   kartenLink,
   kennzeile,
   kundenIndex,
@@ -50,9 +52,11 @@ import {
   loeschenAb,
   mailLink,
   notizWert,
+  nurEntknuepfen,
   pruefeKunde,
   telLink,
   terminLang,
+  undListe,
   vorText,
   zeitspanne,
   type Eintrag,
@@ -467,7 +471,9 @@ function KundeAnsicht({ id, open, fuss }: { id: number; open: boolean; fuss: HTM
     };
     ui.showToast({
       key: LOESCH_FRAGE,
-      text: `${kunde.name} (${kunde.nummer}) löschen? Die Kundennummer wird nicht wieder vergeben, das Protokoll behält die Angaben.`,
+      text: [`${kunde.name} (${kunde.nummer}) löschen? Die Kundennummer wird nicht wieder vergeben, das Protokoll behält die Angaben.`, entknuepfenText(kunde)]
+        .filter(Boolean)
+        .join(' '),
       icon: 'warn',
       sticky: true,
       actions: [
@@ -579,6 +585,7 @@ function KundeAnsicht({ id, open, fuss }: { id: number; open: boolean; fuss: HTM
               </button>
             </div>
           </form>
+          <Loeschen k={kunde} h={h} onLoeschen={() => loeschen(kunde)} />
         </details>
       </section>
 
@@ -587,13 +594,6 @@ function KundeAnsicht({ id, open, fuss }: { id: number; open: boolean; fuss: HTM
       {fuss
         ? createPortal(
             <>
-              {kunde.gebunden ? (
-                <FristHinweis k={kunde} h={h} />
-              ) : (
-                <button type="button" className="btn danger ku-del" title="Kunde löschen" aria-label="Kunde löschen" onClick={() => loeschen(kunde)}>
-                  <Trash2 />
-                </button>
-              )}
               <span className="spacer" />
               {/* „Termin eintragen“ öffnet die eine Termin-Schublade, vorbelegt mit diesem Kunden (§6.8) */}
               <button type="button" className="btn subtle" onClick={() => terminNeu({ kunde: kunde.id })}>
@@ -864,34 +864,47 @@ function VerlaufEintrag({ e, h }: { e: Eintrag; h: string }) {
   );
 }
 
-/* ---------- Fuß: Aufbewahrungsfrist statt Löschen ---------- */
+/* ---------- Löschen (§2.10): unter „Stammdaten bearbeiten“, nicht im Fuß ---------- */
 
-function FristHinweis({ k, h }: { k: KundeZeile; h: string }) {
-  const f = loeschenAb(k.frist_datum);
-  if (!f) {
+/** Zusatz für die Löschfrage, wenn neutralisierte Paare nur entknüpft werden (sie bleiben, GoBD). */
+function entknuepfenText(k: KundeZeile): string {
+  if (!nurEntknuepfen(k)) return '';
+  if (k.frei_belege > 0) {
+    return `Die stornierten Belege bleiben erhalten (GoBD), behalten Name und Anschrift und sind danach keinem Kunden mehr zugeordnet${
+      k.frei_buchungen > 0 ? ', ebenso die stornierten Buchungen' : ''
+    }.`;
+  }
+  return 'Die stornierten Buchungen bleiben erhalten (GoBD) und sind danach keinem Kunden mehr zugeordnet.';
+}
+
+/** Löschknopf, solange nichts den Kunden hält; sonst Schloss mit dem, was daran hängt, und der Aufbewahrungsfrist. */
+function Loeschen({ k, h, onLoeschen }: { k: KundeZeile; h: string; onLoeschen: () => void }) {
+  const teile = haltend(k);
+  if (teile.length === 0) {
     return (
-      <span
-        className="ku-frist"
-        tabIndex={0}
-        title="An diesem Kunden hängen noch Termine, Fahrten oder Entwürfe. Löschen geht erst, wenn nichts mehr daran hängt."
-      >
-        <Lock />
-        Löschen gesperrt
-      </span>
+      <div className="ku-loeschen">
+        <button type="button" className="btn danger" onClick={onLoeschen}>
+          <Trash2 />
+          Kunde löschen
+        </button>
+      </div>
     );
   }
-  if (Number(h.slice(0, 4)) >= f.ab) {
-    return (
-      <span className="ku-frist" tabIndex={0} title={`Aufbewahrungsfrist bis ${datumKurz(f.bis)} abgelaufen. Anonymisieren kommt mit einem späteren Update.`}>
-        <Lock />
-        Frist abgelaufen
-      </span>
-    );
-  }
+  const f = aufbewahren(k) ? loeschenAb(k.frist_datum) : null;
   return (
-    <span className="ku-frist" tabIndex={0} title={`Aufzubewahren bis ${datumKurz(f.bis)}, danach anonymisierbar`}>
-      <Lock />
-      Löschen ab {f.ab}
-    </span>
+    <div className="ku-loeschen">
+      <p className="hint ku-gobd">
+        <Lock />
+        <span>
+          Löschen nicht möglich: Es hängen noch {undListe(teile)} daran.
+          {k.bez_entwuerfe > 0 ? ` ${k.bez_entwuerfe === 1 ? 'Den Entwurf' : 'Die Entwürfe'} vorher verwerfen.` : ''}
+          {f
+            ? Number(h.slice(0, 4)) >= f.ab
+              ? ` Aufbewahrungsfrist bis ${datumKurz(f.bis)} abgelaufen, Anonymisieren kommt mit einem späteren Update.`
+              : ` Aufzubewahren bis ${datumKurz(f.bis)}, danach anonymisierbar.`
+            : ''}
+        </span>
+      </p>
+    </div>
   );
 }

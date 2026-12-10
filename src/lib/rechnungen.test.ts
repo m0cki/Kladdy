@@ -15,6 +15,7 @@ import {
   formularZuDaten,
   formularZuDokument,
   heuhaufen,
+  istStorniertZeile,
   listenBetrag,
   neuesFormular,
   parseMenge,
@@ -24,6 +25,8 @@ import {
   preisEingabe,
   statusMenue,
   statusSchluessel,
+  stornierteAusLaden,
+  stornierteAusMerken,
   vergleiche,
   type BelegFormular,
   type BelegZeile,
@@ -142,6 +145,51 @@ describe('Liste', () => {
     expect(betrag.zeilen.map((z) => z.id)).toEqual([2]);
     const entwurf = filtere(alle, { reiter: 'alle', q: 'entwurf', zeitraum: null, sortierung: nr, heute: HEUTE });
     expect(entwurf.zeilen.map((z) => z.id)).toEqual([3]);
+  });
+
+  it('Stornierte ausblenden: Original und Stornobeleg; Suche findet sie trotzdem', () => {
+    const mit = [
+      ...alle,
+      zeile({ id: 5, art: 'rechnung', nummer: 'RE-2026-002', status: 'storniert', datum: '2026-10-06', kunde_name: 'Kaiser' }),
+      zeile({ id: 6, art: 'storno', nummer: 'RE-2026-003', status: 'storniert', datum: '2026-10-07', summe_cent: -15_300, kunde_name: 'Kaiser' }),
+    ];
+    expect(mit.filter(istStorniertZeile).map((z) => z.id)).toEqual([5, 6]);
+    const zeig = filtere(mit, { reiter: 'alle', q: '', zeitraum: oktober, sortierung: nr, heute: HEUTE });
+    expect(zeig.zeilen.map((z) => z.id)).toEqual([4, 6, 5, 2]);
+    expect(zeig.reiter.alle).toBe(4);
+    expect(zeig.ausgeblendet).toBe(0);
+    const aus = filtere(mit, { reiter: 'alle', q: '', zeitraum: oktober, sortierung: nr, heute: HEUTE, stornierteAus: true });
+    expect(aus.zeilen.map((z) => z.id)).toEqual([4, 2]);
+    expect(aus.reiter).toEqual({ alle: 2, offen: 0, bezahlt: 1, angebote: 1, entwuerfe: 1 });
+    expect(aus.ausgeblendet).toBe(2);
+    // in Reitern ohne Stornierte nichts ausgeblendet
+    expect(filtere(mit, { reiter: 'bezahlt', q: '', zeitraum: oktober, sortierung: nr, heute: HEUTE, stornierteAus: true }).ausgeblendet).toBe(0);
+    // außerhalb des Zeitraums zählt nicht
+    expect(filtere(mit, { reiter: 'alle', q: '', zeitraum: { von: '2026-11-01', bis: '2026-11-30' }, sortierung: nr, heute: HEUTE, stornierteAus: true }).ausgeblendet).toBe(0);
+    const suche = filtere(mit, { reiter: 'alle', q: 'kaiser', zeitraum: oktober, sortierung: nr, heute: HEUTE, stornierteAus: true });
+    expect(suche.zeilen.map((z) => z.id).sort()).toEqual([1, 4, 5, 6]);
+    expect(suche.ausgeblendet).toBe(0);
+  });
+
+  it('Stornierte ausblenden merkt sich das Gerät, Standard an', () => {
+    const daten = new Map<string, string>();
+    const store = { getItem: (k: string) => daten.get(k) ?? null, setItem: (k: string, v: string) => void daten.set(k, v) };
+    expect(stornierteAusLaden(store)).toBe(true);
+    stornierteAusMerken(store, false);
+    expect(stornierteAusLaden(store)).toBe(false);
+    stornierteAusMerken(store, true);
+    expect(stornierteAusLaden(store)).toBe(true);
+    expect(stornierteAusLaden(undefined)).toBe(true);
+    const kaputt = {
+      getItem: (): string | null => {
+        throw new Error('gesperrt');
+      },
+      setItem: () => {
+        throw new Error('gesperrt');
+      },
+    };
+    expect(stornierteAusLaden(kaputt)).toBe(true);
+    expect(() => stornierteAusMerken(kaputt, false)).not.toThrow();
   });
 
   it('Sortierung nach Betrag und Kunde', () => {

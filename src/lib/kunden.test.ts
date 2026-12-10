@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import bezuegeSql from '../../src-tauri/sql/kunde_bezuege.sql?raw';
 import {
   SORT_START,
   adresseKurz,
+  aufbewahren,
   adresseVoll,
   eintragStatus,
   farbton,
   formularAus,
   gleicherName,
+  haltend,
   initialen,
   istBesuch,
   kartenLink,
@@ -14,16 +17,19 @@ import {
   kundenIndex,
   kundenListe,
   leeresKundeFormular,
+  loeschbar,
   loeschenAb,
   mailLink,
   monatJahr,
   notizWert,
+  nurEntknuepfen,
   pruefeKunde,
   suchTreffer,
   tageZwischen,
   telLink,
   terminKurz,
   terminLang,
+  undListe,
   vorText,
   zaehleFilter,
   type KundeZeile,
@@ -32,6 +38,20 @@ import {
 } from './kunden';
 
 const HEUTE = '2026-10-15';
+
+const OHNE_BEZUEGE = {
+  bez_rechnungen: 0,
+  bez_quittungen: 0,
+  bez_angebote: 0,
+  bez_eigenbelege: 0,
+  bez_entwuerfe: 0,
+  bez_buchungen: 0,
+  bez_storno_fest: 0,
+  bez_termine: 0,
+  bez_fahrten: 0,
+  frei_belege: 0,
+  frei_buchungen: 0,
+};
 
 const kunde = (k: Partial<KundeZeile> & { id: number; name: string }): KundeZeile => ({
   nummer: `K-${String(k.id).padStart(4, '0')}`,
@@ -43,7 +63,7 @@ const kunde = (k: Partial<KundeZeile> & { id: number; name: string }): KundeZeil
   telefon: null,
   notiz: null,
   erstellt_am: '2025-03-10T09:00:00Z',
-  gebunden: 0,
+  ...OHNE_BEZUEGE,
   frist_datum: null,
   ...k,
 });
@@ -364,6 +384,35 @@ describe('Anzeige', () => {
     expect(loeschenAb('2019-12-31')).toEqual({ bis: '2029-12-31', ab: 2030 });
     expect(loeschenAb(null)).toBeNull();
     expect(loeschenAb('')).toBeNull();
+  });
+
+  it('Löschen: neutralisierte Paare halten nicht, alles andere schon (wie kunden.rs → haltend)', () => {
+    const nurStorno = { ...OHNE_BEZUEGE, frei_belege: 2, frei_buchungen: 2 };
+    expect(haltend(nurStorno)).toEqual([]);
+    expect(loeschbar(nurStorno)).toBe(true);
+    expect(nurEntknuepfen(nurStorno)).toBe(true);
+    expect(aufbewahren(nurStorno)).toBe(false);
+    expect(nurEntknuepfen(OHNE_BEZUEGE)).toBe(false);
+
+    const voll = { ...OHNE_BEZUEGE, bez_rechnungen: 1, bez_angebote: 2, bez_entwuerfe: 2, bez_termine: 1, frei_belege: 4 };
+    expect(haltend(voll)).toEqual(['1 Rechnung', '2 Angebote', '2 Entwürfe', '1 Termin']);
+    expect(loeschbar(voll)).toBe(false);
+    expect(aufbewahren(voll)).toBe(true);
+    expect(undListe(haltend(voll))).toBe('1 Rechnung, 2 Angebote, 2 Entwürfe und 1 Termin');
+    expect(undListe(['1 Termin', '1 Fahrt'])).toBe('1 Termin und 1 Fahrt');
+    expect(undListe(['1 Termin'])).toBe('1 Termin');
+
+    // nur Entwürfe, Termine oder Fahrten: keine Aufbewahrungsfrist
+    expect(aufbewahren({ ...OHNE_BEZUEGE, bez_entwuerfe: 1, bez_termine: 3, bez_fahrten: 1 })).toBe(false);
+    expect(aufbewahren({ ...OHNE_BEZUEGE, bez_storno_fest: 2 })).toBe(true);
+    expect(haltend({ ...OHNE_BEZUEGE, bez_storno_fest: 1 })).toEqual(['1 stornierte Buchung im festgeschriebenen Zeitraum']);
+  });
+
+  it('Bezüge kommen aus derselben SQL-Datei wie in Rust, mit genau diesen Spalten', () => {
+    const spalten = [...bezuegeSql.matchAll(/\bAS (\w+)/g)].map((m) => m[1]);
+    expect(spalten).toEqual([...Object.keys(OHNE_BEZUEGE), 'frist_datum']);
+    // ohne Parameter, damit die Liste ($1) und Rust (?) sie gleichermaßen einsetzen können
+    expect(bezuegeSql.replace(/--.*$/gm, '')).not.toMatch(/[?$]/);
   });
 
   it('Adresse und Links', () => {

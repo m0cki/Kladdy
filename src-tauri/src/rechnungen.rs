@@ -3110,6 +3110,48 @@ mod tests {
         });
     }
 
+    /// Ende zu Ende (§2.10): Quittung samt Einnahme ausgestellt und storniert ⇒ der Kunde lässt sich löschen. Beleg,
+    /// Stornobeleg, Einnahme und Gegenbuchung bleiben mit Schnappschuss, nur ohne Kunden-Verknüpfung.
+    #[test]
+    fn kunde_nach_storno_loeschbar() {
+        lauf(async {
+            let mut c = test_db_auto().await;
+            let q = stelle_aus(&mut c, &quittung()).await.unwrap();
+            let k = q.kunde_id.unwrap();
+            assert!(
+                crate::kunden::loeschen(&mut c, k, SPAETER)
+                    .await
+                    .unwrap_err()
+                    .contains("1 Quittung und 1 Buchung")
+            );
+            let s = stornieren(&mut c, q.id, "2026-10-16", None, SPAETER)
+                .await
+                .unwrap();
+            crate::kunden::loeschen(&mut c, k, SPAETER).await.unwrap();
+            assert_eq!(anzahl(&mut c, "SELECT count(*) FROM kunden").await, 0);
+            assert_eq!(
+                anzahl(
+                    &mut c,
+                    "SELECT (SELECT count(*) FROM rechnungen WHERE kunde_id IS NULL) * 10 + (SELECT count(*) FROM buchungen WHERE kunde_id IS NULL)",
+                )
+                .await,
+                22
+            );
+            for id in [q.id, s.storno_id.unwrap()] {
+                assert_eq!(
+                    spalte(&mut c, "rechnungen", "kunde_name", id)
+                        .await
+                        .as_deref(),
+                    Some("Anna Schmidt")
+                );
+                assert_eq!(
+                    schnappschuss(&mut c, id).await["dokument"]["kunde"]["name"],
+                    "Anna Schmidt"
+                );
+            }
+        });
+    }
+
     #[test]
     fn stornieren_mit_stornobeleg_und_gegenbuchung() {
         lauf(async {

@@ -4,13 +4,17 @@
 //! - Die Kundennummer (Kreis 'kunde', z. B. K-0012) wird beim Anlegen vergeben und nie geändert oder wiederverwendet.
 //!   Dieselbe Funktion (`anlegen_in`) legt auch neue Kunden aus der Erfassen-Schublade an (buchungen.rs).
 //! - Ausgestellte Belege behalten ihren Schnappschuss (rechnungen.kunde_name …); Änderungen hier gelten nur für Neues.
-//! - Löschen nur, solange nichts am Kunden hängt (Buchungen, Belege, Termine, Fahrten); geprüft in der Transaktion.
-//!   Sonst bleiben die Daten bis zum Ablauf der Aufbewahrungsfrist und werden dann anonymisiert (Phase 5).
+//! - Löschen nur, solange nichts am Kunden hängt (Buchungen, Belege, Entwürfe, Termine, Fahrten); geprüft in der
+//!   Transaktion über `sql/kunde_bezuege.sql` (dieselbe Datei liest die Kundenliste im Frontend). Nicht mehr halten
+//!   neutralisierte Paare (Entscheidung vom 10.12.2026): stornierter Beleg samt Stornobeleg und Buchung samt
+//!   Gegenbuchung außerhalb des festgeschriebenen Zeitraums. Sie bleiben (GoBD) mit ihrem Schnappschuss (Name, Adresse,
+//!   Nummer), nur `kunde_id` wird in derselben Transaktion NULL (je Zeile protokolliert; Trigger aus 0015). Sonst
+//!   bleiben die Daten bis zum Ablauf der Aufbewahrungsfrist und werden dann anonymisiert (Phase 5).
 //! - `link_oeffnen`: Karten-, Telefon- und Mail-Links der Kunden-Schublade mit der Standard-App des Macs öffnen.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use sqlx::SqliteConnection;
+use sqlx::{Row, SqliteConnection};
 use tauri_plugin_sql::DbInstances;
 
 use crate::buchungen::{
@@ -260,34 +264,155 @@ pub async fn notiz(
 
 /* ---------- Löschen ---------- */
 
-/// Was am Kunden hängt (Anzahl Zeilen je Tabelle). Leer ⇒ löschbar.
-async fn bezuege(tx: &mut SqliteConnection, id: i64) -> Result<Vec<&'static str>, String> {
-    let (b, r, t, f): (i64, i64, i64, i64) = sqlx::query_as(
-        "SELECT (SELECT count(*) FROM buchungen WHERE kunde_id = ?),
-                (SELECT count(*) FROM rechnungen WHERE kunde_id = ?),
-                (SELECT count(*) FROM termine WHERE kunde_id = ?),
-                (SELECT count(*) FROM fahrten WHERE kunde_id = ?)",
-    )
-    .bind(id)
-    .bind(id)
-    .bind(id)
-    .bind(id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(db_fehler)?;
-    Ok([
-        (b, "Buchungen"),
-        (r, "Belege"),
-        (t, "Termine"),
-        (f, "Fahrten"),
-    ]
-    .into_iter()
-    .filter(|(n, _)| *n > 0)
-    .map(|(_, was)| was)
-    .collect())
+/// Spaltenausdrücke „was hängt am Kunden“ (für `SELECT … FROM kunden k`). Dieselbe Datei nutzt die Kundenliste im
+/// Frontend (src/lib/queries/kunden.ts), damit Liste, Schublade und Löschen dieselbe Regel haben.
+pub const BEZUEGE_SQL: &str = include_str!("../sql/kunde_bezuege.sql");
+
+/// Was am Kunden hängt (Anzahl Zeilen). `bez_*` halten ihn, `frei_*` sind neutralisierte Paare, die beim Löschen nur
+/// entknüpft werden. Spiegel: `Bezuege` in src/lib/kunden.ts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Bezuege {
+    pub rechnungen: i64,
+    pub quittungen: i64,
+    pub angebote: i64,
+    pub eigenbelege: i64,
+    pub entwuerfe: i64,
+    pub buchungen: i64,
+    /// stornierte Buchungen im festgeschriebenen Zeitraum (dort lässt sich nichts mehr entknüpfen)
+    pub storno_fest: i64,
+    pub termine: i64,
+    pub fahrten: i64,
+    pub frei_belege: i64,
+    pub frei_buchungen: i64,
+    pub frist_datum: Option<String>,
 }
 
-/// Löscht einen Kunden, an dem nichts hängt (§2.10), und protokolliert die ganze Zeile ('geloescht').
+impl Bezuege {
+    /// Was den Kunden hält, als Teile für den Satz („1 Rechnung“, „2 Termine“). Leer ⇒ löschbar.
+    pub fn haltend(&self) -> Vec<String> {
+        [
+            (self.rechnungen, "Rechnung", "Rechnungen"),
+            (self.quittungen, "Quittung", "Quittungen"),
+            (self.angebote, "Angebot", "Angebote"),
+            (self.eigenbelege, "Eigenbeleg", "Eigenbelege"),
+            (self.entwuerfe, "Entwurf", "Entwürfe"),
+            (self.buchungen, "Buchung", "Buchungen"),
+            (
+                self.storno_fest,
+                "stornierte Buchung im festgeschriebenen Zeitraum",
+                "stornierte Buchungen im festgeschriebenen Zeitraum",
+            ),
+            (self.termine, "Termin", "Termine"),
+            (self.fahrten, "Fahrt", "Fahrten"),
+        ]
+        .into_iter()
+        .filter(|(n, _, _)| *n > 0)
+        .map(|(n, eins, mehr)| format!("{n} {}", if n == 1 { eins } else { mehr }))
+        .collect()
+    }
+
+    /// Halten Buchungen oder ausgestellte Belege den Kunden (dann gilt die Aufbewahrungsfrist)?
+    fn aufbewahren(&self) -> bool {
+        self.rechnungen
+            + self.quittungen
+            + self.angebote
+            + self.eigenbelege
+            + self.buchungen
+            + self.storno_fest
+            > 0
+    }
+}
+
+/// Was am Kunden hängt (`sql/kunde_bezuege.sql`). None, wenn es den Kunden nicht gibt.
+pub async fn bezuege(tx: &mut SqliteConnection, id: i64) -> Result<Option<Bezuege>, String> {
+    let sql = format!("SELECT\n{BEZUEGE_SQL}\n  FROM kunden k WHERE k.id = ?");
+    let Some(z) = sqlx::query(&sql)
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(db_fehler)?
+    else {
+        return Ok(None);
+    };
+    let n = |spalte: &str| z.try_get::<i64, _>(spalte).map_err(db_fehler);
+    Ok(Some(Bezuege {
+        rechnungen: n("bez_rechnungen")?,
+        quittungen: n("bez_quittungen")?,
+        angebote: n("bez_angebote")?,
+        eigenbelege: n("bez_eigenbelege")?,
+        entwuerfe: n("bez_entwuerfe")?,
+        buchungen: n("bez_buchungen")?,
+        storno_fest: n("bez_storno_fest")?,
+        termine: n("bez_termine")?,
+        fahrten: n("bez_fahrten")?,
+        frei_belege: n("frei_belege")?,
+        frei_buchungen: n("frei_buchungen")?,
+        frist_datum: z.try_get("frist_datum").map_err(db_fehler)?,
+    }))
+}
+
+/// Satz, warum der Kunde nicht gelöscht werden kann (None = löschbar).
+fn loeschen_gesperrt(nummer: &str, b: &Bezuege) -> Option<String> {
+    let teile = b.haltend();
+    if teile.is_empty() {
+        return None;
+    }
+    let teile: Vec<&str> = teile.iter().map(String::as_str).collect();
+    let mut satz = format!(
+        "{nummer} kann nicht gelöscht werden: Es hängen noch {} daran.",
+        und_liste(&teile)
+    );
+    if b.entwuerfe > 0 {
+        satz.push_str(" Entwürfe lassen sich vorher verwerfen.");
+    }
+    if b.aufbewahren() {
+        satz.push_str(" Die Daten bleiben bis zum Ende der Aufbewahrungsfrist.");
+    }
+    Some(satz)
+}
+
+/// Löst die neutralisierten Paare vom Kunden (`kunde_id` ⇒ NULL, je Zeile protokolliert). Läuft nur, wenn nichts
+/// mehr hält (`bezuege`): Dann sind alle Belege und Buchungen dieses Kunden neutralisiert. Schnappschüsse bleiben.
+async fn entknuepfen(tx: &mut SqliteConnection, id: i64, zeitpunkt: &str) -> Result<(), String> {
+    for tabelle in ["rechnungen", "buchungen"] {
+        // Tabellennamen sind feste Texte, nie Eingaben
+        let ids: Vec<i64> = sqlx::query_scalar(&format!(
+            "SELECT id FROM {tabelle} WHERE kunde_id = ? ORDER BY id"
+        ))
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_fehler)?;
+        for zeile in ids {
+            sqlx::query(&format!(
+                "UPDATE {tabelle} SET kunde_id = NULL, geaendert_am = ? WHERE id = ?"
+            ))
+            .bind(zeitpunkt)
+            .bind(zeile)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_fehler)?;
+            let mut alt = Map::new();
+            alt.insert("kunde_id".into(), id.into());
+            let mut neu = Map::new();
+            neu.insert("kunde_id".into(), Value::Null);
+            protokollieren(
+                tx,
+                zeitpunkt,
+                tabelle,
+                zeile,
+                "geaendert",
+                Some(&alt),
+                Some(&neu),
+            )
+            .await?;
+        }
+    }
+    Ok(())
+}
+
+/// Löscht einen Kunden, an dem nichts mehr hängt (§2.10), und protokolliert die ganze Zeile ('geloescht'). Neutralisierte
+/// Paare (stornierte Belege, Storno-Buchungen) werden vorher in derselben Transaktion entknüpft.
 /// Die Nummer wird nie wieder vergeben (der Kreis läuft nur vorwärts).
 pub async fn loeschen(
     conn: &mut SqliteConnection,
@@ -299,13 +424,11 @@ pub async fn loeschen(
             return Err("Den Kunden gibt es nicht (mehr).".into());
         };
         let nummer = feld_text(&alt, "nummer");
-        let haengt = bezuege(tx, id).await?;
-        if !haengt.is_empty() {
-            return Err(format!(
-                "{nummer} kann nicht gelöscht werden: Es hängen noch {} daran. Die Daten bleiben bis zum Ende der Aufbewahrungsfrist.",
-                und_liste(&haengt)
-            ));
+        let b = bezuege(tx, id).await?.unwrap_or_default();
+        if let Some(grund) = loeschen_gesperrt(&nummer, &b) {
+            return Err(grund);
         }
+        entknuepfen(tx, id, zeitpunkt).await?;
         sqlx::query("DELETE FROM kunden WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -767,7 +890,7 @@ mod tests {
             let f = loeschen(&mut c, mit_buchung.id, SPAETER).await.unwrap_err();
             assert_eq!(
                 f,
-                "K-0002 kann nicht gelöscht werden: Es hängen noch Buchungen daran. Die Daten bleiben bis zum Ende der Aufbewahrungsfrist."
+                "K-0002 kann nicht gelöscht werden: Es hängen noch 1 Buchung daran. Die Daten bleiben bis zum Ende der Aufbewahrungsfrist."
             );
             assert!(kunde(&mut c, mit_buchung.id).await.is_some());
 
@@ -788,7 +911,10 @@ mod tests {
             .await
             .unwrap();
             let f = loeschen(&mut c, mit_termin.id, SPAETER).await.unwrap_err();
-            assert!(f.contains("Termine und Fahrten"), "{f}");
+            assert_eq!(
+                f,
+                "K-0003 kann nicht gelöscht werden: Es hängen noch 1 Termin und 1 Fahrt daran."
+            );
             let anzahl: i64 =
                 sqlx::query_scalar("SELECT count(*) FROM protokoll WHERE aktion = 'geloescht'")
                     .fetch_one(&mut c)
@@ -796,6 +922,246 @@ mod tests {
                     .unwrap();
             assert_eq!(anzahl, 1);
         });
+    }
+
+    /// Einnahme für einen Kunden (bar, Kategorie 1).
+    async fn einnahme(c: &mut SqliteConnection, kunde_id: i64, datum: &str) -> i64 {
+        buchungen::anlegen(
+            c,
+            Path::new("/kladdy-test-ohne-belegablage"),
+            &BuchungEingabe {
+                typ: "einnahme".into(),
+                zahlungsdatum: datum.into(),
+                belegdatum: None,
+                betrag_cent: 12_000,
+                privatanteil_prozent: 0,
+                kategorie_id: 1,
+                kunde_id: Some(kunde_id),
+                neuer_kunde: None,
+                lieferant: None,
+                zahlungsart: "bar".into(),
+                belegnummer: None,
+                beschreibung: "Rasen mähen".into(),
+                heute: "2026-10-15".into(),
+                belege: vec![],
+                termin_id: None,
+            },
+            JETZT,
+        )
+        .await
+        .unwrap()
+        .id
+    }
+
+    /// Stornierte Rechnung samt Stornobeleg (ausgestellt, mit Schnappschuss) für einen Kunden; gibt die ids zurück.
+    async fn storno_paar(c: &mut SqliteConnection, kunde_id: i64, nr: &str) -> (i64, i64) {
+        let rein = |art: &str, nummer: &str, datum: &str, summe: i64, von: Option<i64>| {
+            sqlx::query(
+                "INSERT INTO rechnungen (art, nummer, status, kunde_id, kunde_name, kunde_adresse, kunde_nummer, datum, summe_cent, storno_von_id, snapshot_json, erstellt_am, geaendert_am)
+                 VALUES (?, ?, 'storniert', ?, 'Anna Schmidt', 'Gartenweg 3', 'K-0001', ?, ?, ?, '{\"v\":2}', 'x', 'x')",
+            )
+            .bind(art.to_string())
+            .bind(nummer.to_string())
+            .bind(kunde_id)
+            .bind(datum.to_string())
+            .bind(summe)
+            .bind(von)
+        };
+        let original = rein("rechnung", nr, "2026-10-12", 9_000, None)
+            .execute(&mut *c)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+        let storno = rein("storno", "", "2026-10-13", -9_000, Some(original))
+            .execute(&mut *c)
+            .await
+            .unwrap()
+            .last_insert_rowid();
+        (original, storno)
+    }
+
+    async fn kunde_ids(c: &mut SqliteConnection, tabelle: &str) -> Vec<(i64, Option<i64>)> {
+        sqlx::query_as(&format!("SELECT id, kunde_id FROM {tabelle} ORDER BY id"))
+            .fetch_all(c)
+            .await
+            .unwrap()
+    }
+
+    /// Hängen nur stornierte Belege und Storno-Buchungen am Kunden, wird er gelöscht: erst entknüpfen (je Zeile
+    /// protokolliert), dann löschen. Belege und Buchungen bleiben mit Schnappschuss.
+    #[test]
+    fn loeschen_entknuepft_neutralisierte_paare() {
+        lauf(async {
+            let mut c = test_db().await;
+            let k = anlegen(&mut c, &anna(), "2026-10-15", JETZT).await.unwrap();
+            let (re, st) = storno_paar(&mut c, k.id, "RE-1").await;
+            let b = einnahme(&mut c, k.id, "2026-10-14").await;
+            let gb = buchungen::stornieren(&mut c, b, "2026-10-15", JETZT)
+                .await
+                .unwrap()
+                .id;
+            assert_eq!(
+                bezuege(&mut c, k.id).await.unwrap().unwrap(),
+                Bezuege {
+                    frei_belege: 2,
+                    frei_buchungen: 2,
+                    ..Bezuege::default()
+                }
+            );
+            let vorher: Vec<(String, String, String, String)> = sqlx::query_as(
+                "SELECT kunde_name, kunde_adresse, kunde_nummer, snapshot_json FROM rechnungen ORDER BY id",
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+            let p0 = protokoll(&mut c).await.len();
+
+            loeschen(&mut c, k.id, SPAETER).await.unwrap();
+            assert!(kunde(&mut c, k.id).await.is_none());
+            assert_eq!(
+                kunde_ids(&mut c, "rechnungen").await,
+                vec![(re, None), (st, None)]
+            );
+            assert_eq!(
+                kunde_ids(&mut c, "buchungen").await,
+                vec![(b, None), (gb, None)]
+            );
+            let nachher: Vec<(String, String, String, String)> = sqlx::query_as(
+                "SELECT kunde_name, kunde_adresse, kunde_nummer, snapshot_json FROM rechnungen ORDER BY id",
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(vorher, nachher);
+
+            let p = protokoll(&mut c).await.split_off(p0);
+            let kurz: Vec<(&str, i64, &str)> = p
+                .iter()
+                .map(|z| (z.0.as_str(), z.1, z.2.as_str()))
+                .collect();
+            assert_eq!(
+                kurz,
+                vec![
+                    ("rechnungen", re, "geaendert"),
+                    ("rechnungen", st, "geaendert"),
+                    ("buchungen", b, "geaendert"),
+                    ("buchungen", gb, "geaendert"),
+                    ("kunden", k.id, "geloescht"),
+                ]
+            );
+            for z in &p[..4] {
+                assert_eq!(json(&z.3), serde_json::json!({ "kunde_id": k.id }));
+                assert_eq!(json(&z.4), serde_json::json!({ "kunde_id": null }));
+            }
+        });
+    }
+
+    /// Alles andere hält den Kunden; dann wird nichts entknüpft und nichts protokolliert.
+    #[test]
+    fn loeschen_verweigert_bei_haltenden_bezuegen() {
+        lauf(async {
+            let mut c = test_db().await;
+
+            // stornierte Rechnung und eine aktive Quittung
+            let k = anlegen(&mut c, &anna(), "2026-10-15", JETZT).await.unwrap();
+            storno_paar(&mut c, k.id, "RE-1").await;
+            sqlx::query(
+                "INSERT INTO rechnungen (art, nummer, status, kunde_id, kunde_name, datum, summe_cent, snapshot_json, erstellt_am, geaendert_am)
+                 VALUES ('quittung', 'QU-1', 'bezahlt', ?, 'Anna Schmidt', '2026-10-11', 6500, '{}', 'x', 'x')",
+            )
+            .bind(k.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
+            let p0 = protokoll(&mut c).await.len();
+            assert_eq!(
+                loeschen(&mut c, k.id, SPAETER).await.unwrap_err(),
+                "K-0001 kann nicht gelöscht werden: Es hängen noch 1 Quittung daran. Die Daten bleiben bis zum Ende der Aufbewahrungsfrist."
+            );
+            assert!(
+                kunde_ids(&mut c, "rechnungen")
+                    .await
+                    .iter()
+                    .all(|(_, kid)| *kid == Some(k.id))
+            );
+            assert_eq!(protokoll(&mut c).await.len(), p0);
+            // Frist nur aus der Quittung, nicht aus dem jüngeren stornierten Paar
+            let b = bezuege(&mut c, k.id).await.unwrap().unwrap();
+            assert_eq!(b.frist_datum.as_deref(), Some("2026-10-11"));
+            assert_eq!((b.quittungen, b.frei_belege), (1, 2));
+
+            // Entwurf: Hinweis zum Verwerfen, keine Aufbewahrungsfrist
+            let k2 = anlegen(&mut c, &anna(), "2026-10-15", JETZT).await.unwrap();
+            sqlx::query(
+                "INSERT INTO rechnungen (art, status, kunde_id, datum, summe_cent, erstellt_am, geaendert_am)
+                 VALUES ('rechnung', 'entwurf', ?, '2026-10-15', 500, 'x', 'x')",
+            )
+            .bind(k2.id)
+            .execute(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(
+                loeschen(&mut c, k2.id, SPAETER).await.unwrap_err(),
+                "K-0002 kann nicht gelöscht werden: Es hängen noch 1 Entwurf daran. Entwürfe lassen sich vorher verwerfen."
+            );
+            assert_eq!(
+                bezuege(&mut c, k2.id).await.unwrap().unwrap().frist_datum,
+                None
+            );
+
+            // Storno-Buchungspaar im festgeschriebenen Zeitraum: lässt sich nicht entknüpfen
+            let k3 = anlegen(&mut c, &anna(), "2026-10-15", JETZT).await.unwrap();
+            let b = einnahme(&mut c, k3.id, "2026-10-14").await;
+            buchungen::stornieren(&mut c, b, "2026-10-15", JETZT)
+                .await
+                .unwrap();
+            assert_eq!(
+                bezuege(&mut c, k3.id)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .frei_buchungen,
+                2
+            );
+            sqlx::query("INSERT INTO festschreibungen (bis_datum, am) VALUES ('2026-10-31', 'x')")
+                .execute(&mut c)
+                .await
+                .unwrap();
+            let b3 = bezuege(&mut c, k3.id).await.unwrap().unwrap();
+            assert_eq!((b3.storno_fest, b3.frei_buchungen), (2, 0));
+            assert!(b3.frist_datum.is_some());
+            assert_eq!(
+                loeschen(&mut c, k3.id, SPAETER).await.unwrap_err(),
+                "K-0003 kann nicht gelöscht werden: Es hängen noch 2 stornierte Buchungen im festgeschriebenen Zeitraum daran. Die Daten bleiben bis zum Ende der Aufbewahrungsfrist."
+            );
+            assert!(kunde(&mut c, k3.id).await.is_some());
+
+            assert_eq!(bezuege(&mut c, 999).await.unwrap(), None);
+        });
+    }
+
+    #[test]
+    fn haltend_nennt_anzahl_und_einzahl() {
+        let b = Bezuege {
+            rechnungen: 1,
+            angebote: 2,
+            entwuerfe: 2,
+            termine: 1,
+            frei_belege: 4,
+            ..Bezuege::default()
+        };
+        assert_eq!(
+            b.haltend(),
+            vec!["1 Rechnung", "2 Angebote", "2 Entwürfe", "1 Termin"]
+        );
+        assert!(b.aufbewahren());
+        let nur_frei = Bezuege {
+            frei_belege: 2,
+            frei_buchungen: 2,
+            ..Bezuege::default()
+        };
+        assert!(nur_frei.haltend().is_empty());
+        assert_eq!(loeschen_gesperrt("K-0001", &nur_frei), None);
     }
 
     #[test]
