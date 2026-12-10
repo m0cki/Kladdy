@@ -759,13 +759,8 @@ pub async fn vormerken(db: &Path, sicherungen: &Path, name: &str) -> Result<(), 
     let (pfad, _) = pfad_pruefen(sicherungen, stamm_von(db), name)?;
     inhalt_pruefen(&pfad, true).await?;
     let marker = marker_pfad(db);
-    let tmp = marker.with_extension("wiederherstellen-tmp");
-    fs::write(&tmp, name.as_bytes())
-        .and_then(|_| fs::rename(&tmp, &marker))
-        .map_err(|e| {
-            let _ = fs::remove_file(&tmp);
-            format!("Wiederherstellung vormerken ({}): {e}", marker.display())
-        })
+    crate::atomar::schreiben(&marker, name.as_bytes())
+        .map_err(|e| format!("Wiederherstellung vormerken ({}): {e}", marker.display()))
 }
 
 fn entfernen_falls_da(pfad: &Path) -> Result<(), String> {

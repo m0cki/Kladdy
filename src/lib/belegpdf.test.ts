@@ -4,6 +4,7 @@ import type { BelegVoll } from './queries/rechnungen';
 import { BEISPIEL_FIRMA, testbeleg } from './vorlagen/beispiel';
 import { belegTitel, istEntwurf } from './vorlagen/dokument';
 import { standardVorlage } from './vorlagen/standard';
+import { ausBausteinen, druckBausteine, standardVorlageNeu } from './vorlagen/abschnitte';
 
 const NAME = `logo-${'c3'.repeat(32)}.png`;
 const snapshot = (dokument: Record<string, unknown>) =>
@@ -64,5 +65,48 @@ describe('Stornobeleg ohne Schnappschuss nachgebaut', () => {
     const s = dokumentAusZeile(storno({ nummer: 'QU-2026-002', storno_von_nummer: 'QU-2026-001' }), [], BEISPIEL_FIRMA, 'klein');
     expect(s.dokument.nummer).toBe('QU-2026-002');
     expect(s.dokument.storno_von?.nummer).toBe('QU-2026-001');
+  });
+});
+
+describe('Schnappschuss Version 1 und 2 (§7.8)', () => {
+  const quittung = () => ({ ...testbeleg('quittung', BEISPIEL_FIRMA, 'klein', '2026-10-22'), nummer: 'QU-2026-007' });
+
+  it('Version 1: Bausteine bleiben, die Vorlage wird übersetzt (auch das Formular-Design)', () => {
+    const bausteine = standardVorlage('quittung', 'formular');
+    const s = schnappschussLesen(JSON.stringify({ version: 1, dokument: quittung(), bausteine }));
+    expect(s?.bausteine).toEqual(bausteine);
+    expect(s?.vorlage).toEqual(ausBausteinen('quittung', bausteine));
+    expect(s?.vorlage.design).toBe('formular');
+    // ohne Bausteine: Standard der Art
+    const leer = schnappschussLesen(JSON.stringify({ version: 1, dokument: ausgestellt(), bausteine: [] }));
+    expect(leer?.bausteine).toEqual(standardVorlage('rechnung'));
+    expect(leer?.vorlage).toEqual(ausBausteinen('rechnung', standardVorlage('rechnung')));
+  });
+
+  it('Version 2: Vorlage wie eingefroren, Bausteine = was das Design druckt', () => {
+    const vorlage = standardVorlageNeu('rechnung');
+    vorlage.gestaltung = { akzent: '#123456', logo: false, fusszeile: 'Danke' };
+    vorlage.abschnitte = [...vorlage.abschnitte].reverse();
+    // so schreibt rechnungen.rs den Schnappschuss: Vorlage plus Dokument
+    const s = schnappschussLesen(JSON.stringify({ ...vorlage, version: 2, dokument: { ...ausgestellt(), akzent: '#0ea5e9' } }));
+    expect(s?.vorlage).toEqual(vorlage);
+    expect(s?.bausteine).toEqual(druckBausteine('rechnung', vorlage));
+    expect(s?.akzent).toBe('#0ea5e9');
+    expect(s?.dokument.nummer).toBe('RE-2026-014');
+  });
+
+  it('Version 2 unvollständig: Pflichtabschnitte ergänzt, unbekanntes Design ⇒ klassisch, kaputt ⇒ Standard', () => {
+    const s = schnappschussLesen(JSON.stringify({ version: 2, design: 'gibtsnicht', gestaltung: {}, abschnitte: [{ typ: 'freitext', an: true, text: 'Hallo' }], dokument: ausgestellt() }));
+    expect(s?.vorlage.design).toBe('klassisch');
+    expect(s?.vorlage.abschnitte.filter((a) => a.an).map((a) => a.typ)).toEqual(expect.arrayContaining(['positionen', 'summe', 'freitext']));
+    const kaputt = schnappschussLesen(JSON.stringify({ version: 2, dokument: ausgestellt(), abschnitte: 'x' }));
+    expect(kaputt?.vorlage).toEqual(standardVorlageNeu('rechnung'));
+  });
+
+  it('ohne Schnappschuss nachgebaut: Standardvorlage der Art', () => {
+    const b = { id: 1, art: 'quittung', nummer: 'QU-1', status: 'bezahlt', datum: '2026-10-01', summe_cent: 100 } as BelegVoll;
+    const s = dokumentAusZeile(b, [], BEISPIEL_FIRMA, 'klein');
+    expect(s.vorlage).toEqual(standardVorlageNeu('quittung'));
+    expect(s.bausteine).toEqual(druckBausteine('quittung', standardVorlageNeu('quittung')));
   });
 });

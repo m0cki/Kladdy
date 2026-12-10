@@ -1,4 +1,4 @@
-/* Beleg-Dokument: die eine Eingabe für Vorschau (components/beleg/Blatt.tsx), LaTeX (lib/latex/) und
+/* Beleg-Dokument: die eine Eingabe für den Typst-Satz (Vorschau und PDF, lib/typst/druck.ts) und den
  * Pflichtangaben-Check (pflicht.ts). ANLEITUNG §5 (rechnungen, rechnungspositionen), §6.6, §7.
  *
  * - Die Beleg-Maske (Phase 3 Teil 2) baut es aus dem Formular, das Finalisieren friert es als `snapshot_json` ein:
@@ -15,7 +15,7 @@ import type { Firma } from '../firma';
 import { ibanFormat } from '../firma';
 import { formatBetrag, pruefeCent, summe } from '../money';
 import type { UstModus } from '../queries/einstellungen';
-import { betragInWorten } from '../latex/zahl-in-worten';
+import { betragInWorten } from '../zahl-in-worten';
 
 export type Belegart = 'rechnung' | 'quittung' | 'angebot' | 'eigenbeleg';
 /** a4 = A4 hochkant, a5q = A5 quer */
@@ -39,7 +39,6 @@ export const ARTEN: Readonly<Record<Belegart, ArtInfo>> = {
 };
 
 export const istBelegart = (v: unknown): v is Belegart => typeof v === 'string' && (BELEGARTEN as readonly string[]).includes(v);
-export const formatVon = (art: Belegart): Blattformat => ARTEN[art].format;
 
 export const HINWEIS_19 = 'Umsatzsteuerfrei aufgrund der Kleinunternehmerregelung gemäß § 19 UStG.';
 /** Aufbewahrungshinweis (§ 14 Abs. 4 Satz 1 Nr. 9, § 14b UStG): Pflicht bei Leistungen im Zusammenhang mit einem Grundstück
@@ -170,9 +169,6 @@ export function datumLang(iso: string | null | undefined): string {
   const m = monatName(iso);
   return m && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${tagZahl(iso)}. ${m} ${iso.slice(0, 4)}` : datumText(iso);
 }
-
-/** Datum im gewählten Format. */
-export const datumFormat = (iso: string | null | undefined, format: Datumsformat = 'kurz'): string => (format === 'lang' ? datumLang(iso) : datumText(iso));
 
 /** Leistungsdatum oder -zeitraum: „01.10.2026“, „01.10.–07.10.2026“, über den Jahreswechsel voll.
  *  Lang: „1. Oktober 2026“, „1.–7. Oktober 2026“, „28. Oktober – 3. November 2026“, über den Jahreswechsel voll. */

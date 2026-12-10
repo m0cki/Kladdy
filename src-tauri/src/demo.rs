@@ -13,8 +13,7 @@
 //! - Die Daten erzeugt das Frontend (src/lib/seed/demo-daten.ts, deterministisch); hier wird alles geprüft (Cent ganz,
 //!   Datum gültig, Verweise, Beträge) und eingefügt. Nummern vergibt der echte Nummernkreis (`nummern::vergeben`), sie
 //!   müssen mit den mitgeschickten übereinstimmen; danach zählen die Kreise lückenlos weiter.
-//! - Kein Protokoll je Zeile (es sind Beispieldaten), nichts festgeschrieben. Rechner-Einstellungen (Tectonic-Pfad)
-//!   werden aus der echten Datenbank übernommen.
+//! - Kein Protokoll je Zeile (es sind Beispieldaten), nichts festgeschrieben.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -45,8 +44,6 @@ pub const DEMO_BELEGE_ORDNER: &str = "belege-dev-demo";
 pub const DEMO_ASSETS_ORDNER: &str = "assets-dev-demo";
 /// Markierungsdatei im App-Verzeichnis: vorhanden = Demo-Modus an.
 pub const MARKER: &str = "demo-aktiv-dev";
-/// Einstellungen, die zum Rechner gehören und in die Demo-Datenbank übernommen werden.
-const RECHNER_EINSTELLUNGEN: &[&str] = &["tectonic_pfad"];
 
 static AKTIV: AtomicBool = AtomicBool::new(false);
 
@@ -436,11 +433,10 @@ async fn nummer_vergeben(
     Ok(())
 }
 
-/// Füllt eine frisch migrierte, leere Datenbank in EINER Transaktion. `einstellungen`: (schluessel, JSON-Text).
+/// Füllt eine frisch migrierte, leere Datenbank in EINER Transaktion.
 pub async fn fuellen(
     conn: &mut SqliteConnection,
     d: &DemoDaten,
-    einstellungen: &[(String, String)],
     jetzt: &str,
 ) -> Result<DemoErgebnis, String> {
     pruefen(d)?;
@@ -659,16 +655,11 @@ pub async fn fuellen(
             .map_err(db_fehler)?;
         }
 
-        let mut werte = vec![("firma".to_string(), Value::Object(d.firma.clone()).to_string())];
-        werte.extend(einstellungen.iter().cloned());
-        for (schluessel, wert) in werte {
-            sqlx::query("INSERT INTO einstellungen (schluessel, wert) VALUES (?, ?)")
-                .bind(schluessel)
-                .bind(wert)
-                .execute(&mut *tx)
-                .await
-                .map_err(db_fehler)?;
-        }
+        sqlx::query("INSERT INTO einstellungen (schluessel, wert) VALUES ('firma', ?)")
+            .bind(Value::Object(d.firma.clone()).to_string())
+            .execute(&mut *tx)
+            .await
+            .map_err(db_fehler)?;
 
         // Steuer-Kennwerte für Vorjahr und laufendes Jahr, falls die Migrationen sie (noch) nicht mitbringen:
         // Werte des nächstgelegenen vorhandenen Jahres (nur für die Demo, echte Werte pflegt der Nutzer).
@@ -702,7 +693,6 @@ pub async fn fuellen(
 pub async fn anlegen_in_ordner(
     ordner: &Path,
     d: &DemoDaten,
-    einstellungen: &[(String, String)],
     jetzt: &str,
 ) -> Result<DemoErgebnis, String> {
     pruefen(d)?;
@@ -723,7 +713,7 @@ pub async fn anlegen_in_ordner(
                 .run_direct(&mut c)
                 .await
                 .map_err(|e| format!("Migrationen: {e}"))?;
-            fuellen(&mut c, d, einstellungen, jetzt).await
+            fuellen(&mut c, d, jetzt).await
         }
         .await;
         let _ = c.close().await;
@@ -764,27 +754,6 @@ async fn pool_schliessen(instanzen: &DbInstances) {
     }
 }
 
-/// Rechner-Einstellungen aus der echten Datenbank (falls sie schon geöffnet ist), roh als JSON-Text.
-async fn rechner_einstellungen(instanzen: &DbInstances) -> Vec<(String, String)> {
-    let Ok(pool) = datenbank::pool(instanzen).await else {
-        return Vec::new();
-    };
-    let mut werte = Vec::new();
-    for schluessel in RECHNER_EINSTELLUNGEN {
-        let wert: Option<String> =
-            sqlx::query_scalar("SELECT wert FROM einstellungen WHERE schluessel = ?")
-                .bind(schluessel)
-                .fetch_optional(&pool)
-                .await
-                .ok()
-                .flatten();
-        if let Some(w) = wert {
-            werte.push((schluessel.to_string(), w));
-        }
-    }
-    werte
-}
-
 fn app_ordner<R: Runtime>(app: &tauri::AppHandle<R>) -> Result<(PathBuf, PathBuf), String> {
     let p = app.path();
     match (p.app_config_dir(), p.app_data_dir()) {
@@ -819,11 +788,9 @@ pub async fn demo_laden(
         return Err("Die Demo-Daten sind schon geladen.".into());
     }
     let (ordner, daten_ordner) = app_ordner(&app)?;
-    let einstellungen = rechner_einstellungen(&instanzen).await;
     pool_schliessen(&instanzen).await;
     entfernen_in_ordner(&ordner, &daten_ordner)?;
-    let zahlen =
-        anlegen_in_ordner(&ordner, &daten, &einstellungen, &datenbank::zeitstempel()).await?;
+    let zahlen = anlegen_in_ordner(&ordner, &daten, &datenbank::zeitstempel()).await?;
     umschalten(true);
     Ok(zahlen)
 }
@@ -1054,14 +1021,8 @@ mod tests {
         std::fs::create_dir_all(daten_ordner.join(BELEGE_ORDNER)).unwrap();
         std::fs::create_dir_all(daten_ordner.join(DEMO_ASSETS_ORDNER)).unwrap();
 
-        let einstellungen = vec![("tectonic_pfad".to_string(), "\"/opt/tectonic\"".to_string())];
-        let zahlen = tauri::async_runtime::block_on(anlegen_in_ordner(
-            &ordner,
-            &beispiel(),
-            &einstellungen,
-            JETZT,
-        ))
-        .unwrap();
+        let zahlen =
+            tauri::async_runtime::block_on(anlegen_in_ordner(&ordner, &beispiel(), JETZT)).unwrap();
         assert_eq!(
             zahlen,
             DemoErgebnis {
@@ -1152,18 +1113,15 @@ mod tests {
                 .await
                 .unwrap();
             assert_eq!(ohne, vec![0, 0, 1]);
-            // Einstellungen: Firma und Tectonic-Pfad; kein Protokoll, Kennwerte fürs Vorjahr
+            // Einstellungen: nur die Firma; kein Protokoll, Kennwerte fürs Vorjahr
             let werte: Vec<(String, String)> =
                 sqlx::query_as("SELECT schluessel, wert FROM einstellungen ORDER BY schluessel")
                     .fetch_all(&mut c)
                     .await
                     .unwrap();
+            assert_eq!(werte.len(), 1);
             assert_eq!(werte[0].0, "firma");
             assert!(werte[0].1.contains("Mustermann"));
-            assert_eq!(
-                werte[1],
-                ("tectonic_pfad".into(), "\"/opt/tectonic\"".into())
-            );
             assert_eq!(zahl(&mut c, "SELECT count(*) FROM protokoll").await, 0);
             assert_eq!(
                 zahl(
@@ -1205,8 +1163,7 @@ mod tests {
         let ordner = testordner("fehler");
         let mut d = beispiel();
         d.buchungen[2].nummer = "2026-0007".into(); // passt nicht zum Nummernkreis
-        let f =
-            tauri::async_runtime::block_on(anlegen_in_ordner(&ordner, &d, &[], JETZT)).unwrap_err();
+        let f = tauri::async_runtime::block_on(anlegen_in_ordner(&ordner, &d, JETZT)).unwrap_err();
         assert!(f.contains("2026-0002"), "{f}");
         assert!(!ordner.join(DEMO_DB_DATEI).exists());
         assert!(!ordner.join(MARKER).exists());
@@ -1220,7 +1177,7 @@ mod tests {
             let mut c = test_db().await;
             let mut d = beispiel();
             d.buchungen[2].nummer = "2026-0099".into();
-            assert!(fuellen(&mut c, &d, &[], JETZT).await.is_err());
+            assert!(fuellen(&mut c, &d, JETZT).await.is_err());
             assert_eq!(zahl(&mut c, "SELECT count(*) FROM kunden").await, 0);
             assert_eq!(zahl(&mut c, "SELECT count(*) FROM buchungen").await, 0);
             assert_eq!(
@@ -1228,8 +1185,8 @@ mod tests {
                 6
             );
 
-            fuellen(&mut c, &beispiel(), &[], JETZT).await.unwrap();
-            let f = fuellen(&mut c, &beispiel(), &[], JETZT).await.unwrap_err();
+            fuellen(&mut c, &beispiel(), JETZT).await.unwrap();
+            let f = fuellen(&mut c, &beispiel(), JETZT).await.unwrap_err();
             assert!(f.contains("nicht leer"), "{f}");
             assert_eq!(zahl(&mut c, "SELECT count(*) FROM kunden").await, 2);
         });

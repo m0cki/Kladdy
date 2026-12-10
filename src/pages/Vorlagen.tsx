@@ -1,108 +1,128 @@
-/* Vorlagen-Baukasten (ANLEITUNG §7.0, §6.7; Prototyp js/pages/vorlagen.js): Belege aus Bausteinen zusammenstellen.
- * - Art-Umschalter Quittung · Rechnung · Angebot · Eigenbeleg, auch aus der Adresse (?art=rechnung), damit die
- *   Beleg-Maske direkt hierher verlinken kann. Ohne ?art= gilt die zuletzt gewählte Art, zu Beginn die Quittung.
- * - Leiste über dem Baukasten: alle mitgelieferten Designs (lib/vorlagen/standard.ts) und die eigenen Vorlagen der Art
+/* Vorlagen (ANLEITUNG §7.0, §7.8, §6.7; Typst-Umstieg Phase 2b, Entscheidung vom 30.11.2026): So sehen die Belege aus.
+ * - Art-Umschalter Quittung · Rechnung · Angebot · Eigenbeleg, auch aus der Adresse (?art=rechnung). Ohne ?art= gilt die
+ *   zuletzt gewählte Art, zu Beginn die Quittung.
+ * - Leiste: alle mitgelieferten Designs (lib/vorlagen/standard.ts) und die eigenen Vorlagen der Art
  *   (lib/vorlagen/eigene.ts), gezeigt wird die gewählte (?design=formular bzw. ?design=eigen:12; sonst die zuletzt
  *   gezeigte je Art, sonst die aktive). Zeigen ändert nie, was neue Belege nehmen – das tun „Diese verwenden“
- *   (Einstellung 'vorlagen_design') und die erste Änderung am aktiven Design (die Kopie wird aktiv). „Neue Vorlage“ legt mit Namen eine eigene an (Bausteine der gezeigten),
- *   Stift = umbenennen, Papierkorb = entfernen (archiviert, mit Rückgängig; Belege, die sie nutzen, bleiben gültig).
- * - Links: Bausteinliste (Griff zum Ziehen per Zeiger, ↑/↓ auf dem Griff; Auge = ausblenden, × = entfernen mit
- *   Rückgängig; Bausteine mit einer Pflichtangabe tragen nur einen Hinweis, entfernen lässt sich jeder), „+ Baustein hinzufügen“ (Palette mit allen Bausteinen der Art, eingefügt unter dem ausgewählten),
- *   darunter die Einstellungen des gewählten Bausteins mit Platzhalter-Chips (fügen {name} an der Schreibmarke ein) und
- *   der Pflichtangaben-Check (§2.3) mit den Daten der Vorschau – ohne „Steuerhinweis (§ 19)“ sofort rot.
- * - Rechts: Live-Vorschau, Umschalter „Blanko · Beispiel · Letzter Beleg“ (lib/vorlagen/vorschau.ts). Standard ist
- *   „Blanko“: Formular zum Ausdrucken und Ausfüllen von Hand (beispiel.ts `blankobeleg`: Firmendaten gedruckt, Werte
- *   als Schreiblinien, kein Wasserzeichen, keine Nummer, nichts gespeichert). „Beispiel“ zeigt Musterdaten (eigene
- *   Firmendaten, sobald eingetragen) und wird nicht gemerkt; „Letzter Beleg“ (nur wenn es einen gibt, je Art gemerkt)
- *   den letzten Beleg der Art in den aktuellen Bausteinen (nur gelesen, ohne Nummer ⇒ Wasserzeichen ENTWURF). Klick ins Blatt wählt den
- *   Baustein; Klick auf einen Text aus einer Einstellung bearbeitet ihn direkt im Blatt (FormatEditor: fett, kursiv,
- *   unterstrichen, Platzhalter als Chips; Esc oder Klick daneben beendet). Die Einstellungskarte nutzt denselben Editor.
- *   Jede Eingabe läuft über `einstellen` (Autosave, eigene Kopie, Protokoll wie bisher). „PDF“ setzt das Blatt mit Tectonic wie der Testbeleg (Entwurf, keine Nummer, nichts wird abgelegt) und
- *   öffnet es, Fehler mit Baustein und Zeile. „LaTeX“ zeigt die erzeugte main.tex (nur lesen).
+ *   (Einstellung 'vorlagen_design') und die erste Änderung am aktiven Design (die eigene Vorlage wird aktiv).
+ *   „Neue Vorlage“ legt mit Namen eine eigene an (Stand der gezeigten), Stift = umbenennen, Papierkorb = entfernen
+ *   (archiviert, mit Rückgängig; Belege, die sie nutzen, bleiben gültig).
+ * - Links der Abschnitte-Editor (einziger Editor; Logik lib/vorlagen/editor.ts, Modell abschnitte.ts):
+ *   Karte „Design“ mit der Galerie der Designs der Art (kleine Typst-Bilder) und der Gestaltung (Logo, Akzentfarbe,
+ *   eigene Fußzeile); Karte „Abschnitte“ mit der geordneten Liste: Griff zum Ziehen (Zeiger) bzw. ↑/↓ auf dem Griff
+ *   und als Knöpfe, Schalter an/aus (Pflichtabschnitte mit Schloss und Begründung statt Schalter), Klick klappt den
+ *   Text auf (FormatEditor: fett, kursiv, unterstrichen, Platzhalter), „Zahlung“ mit GiroCode-Schalter, beliebig viele
+ *   Freitexte (hinzufügen, entfernen mit Rückgängig). Darunter der Pflichtangaben-Check (§2.3) mit dem, was das Design
+ *   druckt (druckBausteine).
+ * - Rechts die Typst-Vorschau (TypstVorschau, genau das, was gedruckt wird) mit „Vorschau mit Blanko · Beispiel ·
+ *   Letzter Beleg“ (lib/vorlagen/vorschau.ts). „Blanko drucken“ setzt das Formular zum Ausfüllen von Hand mit Typst
+ *   (Kladdy-Blanko-<Art>.pdf, ohne Nummer, nichts wird abgelegt), sonst „Drucken / PDF“ mit den gezeigten Daten.
  * - Speichern: Mitgelieferte Designs bleiben unverändert. Die erste Änderung an einem Design legt sofort eine eigene
- *   Vorlage an („Meine Quittung“, bei Bedarf mit Nummer; war das Design aktiv, wird sie es auch), der Baukasten bleibt
- *   dabei offen. Danach automatisch (entprellt, beim Verlassen sofort). „Zurücksetzen“ (nur eigene) holt die Bausteine
- *   des Designs, von dem sie stammt (mit Rückgängig).
+ *   Vorlage an („Meine Quittung“, bei Bedarf mit Nummer; war das Design aktiv, wird sie es auch), der Editor bleibt
+ *   dabei offen. Danach automatisch (entprellt, beim Verlassen sofort) über `speichereVorlageAbschnitte`
+ *   (abschnitte_json; bloecke_json bleibt). „Zurücksetzen“ (nur eigene) holt die Abschnitte ihres Designs (Gestaltung
+ *   bleibt, mit Rückgängig). Bei einer eigenen Vorlage wechselt die Galerie ihr Design, bei einem Design zeigt sie das
+ *   andere.
+ * - Einmaliger Hinweis „Deine Vorlagen wurden in den neuen Baukasten übernommen“, solange es eigene Vorlagen ohne neues
+ *   Modell gibt und er nicht weggeklickt ist (Einstellung 'vorlagen_umstieg_gesehen'; editor.ts).
  * - „Damit ausstellen“ im Seitenkopf (je Art: „Quittung ausstellen“, „Rechnung ausstellen“, „Angebot schreiben“,
  *   „Eigenbeleg ausstellen“): derselbe Weg wie Belege › Neu – Quittung/Rechnung über die Erfassen-Schublade
- *   (Vorbelegung `vorlage`), Angebot/Eigenbeleg in der Beleg-Maske (?vorlage=eigen:12 bzw. ?vorlage=formular) – mit der
- *   gezeigten Vorlage; ausstehende Änderungen werden vorher geschrieben. Ohne Datenbank gesperrt („Nur in der Mac-App“).
- *   Blanko bleibt zum Ausfüllen von Hand (Hinweise unter dem Blatt, BLANKO_HINWEIS).
- * - Firmendaten und Nummernformat ohne Umweg: Knopf „Firmendaten“ (bzw. Klick auf den Firmennamen im Kopf) öffnet eine
- *   Schublade mit dem Formular aus Einstellungen › Firma (FirmaFormular.tsx), „Nummernformat ändern …“ eine mit dem
- *   Nummernkreis der Art (NummernkreisEinzeln); gespeichert wird dort wie in den Einstellungen.
- *   Bedeutung der Tabelle `vorlagen`: lib/queries/vorlagen.ts. Im Browser ohne Datenbank: nur die Designs,
- *   Änderungen nur auf dieser Seite.
- * Logik in lib/vorlagen/baukasten.ts, Stile in styles/vorlagen.css. */
-import { Fragment, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
+ *   (Vorbelegung `vorlage`), Angebot/Eigenbeleg in der Beleg-Maske – mit der gezeigten Vorlage; ausstehende Änderungen
+ *   werden vorher geschrieben. Ohne Datenbank gesperrt („Nur in der Mac-App“).
+ * - Firmendaten und Nummernformat ohne Umweg: Schublade mit dem Formular aus Einstellungen › Firma bzw. dem Nummernkreis
+ *   der Art. Im Browser ohne Datenbank: nur die Designs, Änderungen nur auf dieser Seite.
+ * Bedeutung der Tabelle `vorlagen`: lib/queries/vorlagen.ts. Stile: styles/vorlagen.css (.vl-*). */
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowDown, ArrowUp, Asterisk, Blocks, Building2, Check, CircleCheck, Clock, Eye, EyeOff, FileText, GripVertical, Hash, Heading, Info, Landmark, List, LoaderCircle, Lock, Mail, Minus, MoveVertical, Package, PanelTop, Pencil, Plus, Printer, QrCode, ReceiptEuro, RotateCcw, Send, Sigma, Signature, SquareDashed, Stamp, Trash2, TriangleAlert, Type, Users, X, type LucideIcon } from 'lucide-react';
-import { BlattVorschau, type BlattBearbeitung } from '../components/belege/Blatt';
+import {
+  ArrowDown,
+  ArrowUp,
+  Blocks,
+  Building2,
+  Check,
+  ChevronDown,
+  CircleCheck,
+  Clock,
+  FileText,
+  GripVertical,
+  Hash,
+  Info,
+  LoaderCircle,
+  Lock,
+  Package,
+  Palette,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Trash2,
+  TriangleAlert,
+  X,
+} from 'lucide-react';
 import { FormatEditor, type FormatEditorHandle } from '../components/belege/FormatEditor';
+import { TypstGross, TypstVorschau } from '../components/belege/TypstVorschau';
 import { Drawer } from '../components/ui/Drawer';
 import { PageHead, reveal } from '../components/ui/PageHead';
 import { Seg, type SegOption } from '../components/ui/Seg';
 import { Switch } from '../components/ui/Switch';
+import { entwurfOeffnenAls } from '../lib/belegpdf';
 import { datenbankVerfuegbar } from '../lib/db';
+import { erfassen } from '../lib/erfassen';
 import { fehlerText } from '../lib/fehler';
 import type { Firma } from '../lib/firma';
-import { texTeile, type TexTeilArt } from '../lib/latex/hervorheben';
-import { KompilierFehler, belegLogo, belegTex, fehlerZeilen, kompiliere, pdfOeffnen } from '../lib/latex/kompilieren';
-import { mainTex } from '../lib/latex/vorlage';
 import { useFirmenlogo } from '../lib/logoablage';
 import { inTauri } from '../lib/menu';
+import { istAusgestellt, kreisVorschau, nummerText, NUMMER_NAMEN } from '../lib/numbering';
 import { UST_MODUS_STANDARD, ladeFirma, ladeUstModus, type UstModus } from '../lib/queries/einstellungen';
+import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
 import { ladeBelege } from '../lib/queries/rechnungen';
 import {
   ladeAktivenSchluessel,
   ladeEigeneVorlagen,
+  ladeUmstiegHinweis,
   speichereAktiveVorlage,
-  speichereVorlage,
+  speichereVorlageAbschnitte,
+  umstiegHinweisGesehen,
   vorlageAnlegen,
   vorlageEntfernen,
   vorlageUmbenennen,
   vorlageWiederherstellen,
   type EigeneVorlage,
+  type UmstiegVorlage,
 } from '../lib/queries/vorlagen';
 import type { BelegZeile } from '../lib/rechnungen';
-import { BAUSTEINE, aufloesen, type Aufgeloest, type Baustein, type BausteinTyp, type Einstellung } from '../lib/vorlagen/bausteine';
-import { META_NAME, labelKey, metaReihenfolge, metaStandardLabel, metaVerschieben, type MetaAngabe } from '../lib/vorlagen/meta';
-import { klartext } from '../lib/vorlagen/formatierung';
-import { erfassen } from '../lib/erfassen';
-import { istAusgestellt, kreisVorschau, nummerText, NUMMER_NAMEN } from '../lib/numbering';
-import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
-import { ART_SYMBOL } from './Belege';
-import { FirmaBearbeiten } from './einstellungen/FirmaFormular';
-import { NummernkreisEinzeln } from './einstellungen/Nummernkreise';
+import { akzentPapier } from '../lib/settings';
+import { belegVorschauTypst } from '../lib/typst/befehle';
+import { belegDruck } from '../lib/typst/druck';
+import { ABSCHNITTE, MAX_FUSSZEILE, druckBausteine, standardVorlageNeu, type BelegVorlage, type VorlagenGestaltung } from '../lib/vorlagen/abschnitte';
+import { istBausteinTyp } from '../lib/vorlagen/bausteine';
+import { BEISPIEL_FIRMA, beispielbeleg, blankobeleg, firmaOderBeispiel } from '../lib/vorlagen/beispiel';
+import { ARTEN, BELEGARTEN, PLATZHALTER, PLATZHALTER_KURZ, bausteineFuer, istBelegart, zerlegen, type BelegDokument, type Belegart, type PlatzhalterName } from '../lib/vorlagen/dokument';
 import {
-  einfuegen,
-  einstellen,
-  entfernen,
-  erlaubteTypen,
+  UMSTIEG_TEXT,
+  UMSTIEG_TOAST,
+  abschnittKurz,
+  abschnittName,
+  designWechseln,
+  freitextEntfernen,
+  freitextHinzufuegen,
+  freitextMoeglich,
+  gestaltungSetzen,
+  girocodeSetzen,
+  schalten,
+  schieben,
+  sperrGrund,
   stelleAusMitten,
-  umschalten,
-  verschieben,
+  textSetzen,
+  wiederEinfuegen,
   ziehen,
   ziehenAendert,
-  zurueckEinfuegen,
-  zusammenfassung,
-} from '../lib/vorlagen/baukasten';
-import { BEISPIEL_FIRMA, beispielbeleg, blankobeleg, firmaOderBeispiel } from '../lib/vorlagen/beispiel';
-import { ARTEN, BELEGARTEN, PLATZHALTER, PLATZHALTER_KURZ, istBelegart, zerlegen, type BelegDokument, type Belegart, type PlatzhalterName, type Textteil } from '../lib/vorlagen/dokument';
+  zuruecksetzen,
+} from '../lib/vorlagen/editor';
+import { NAME_MAX, designName, eigenSchluessel, istWaehlbar, nameBereinigen, namePruefen, vergebeneNamen, wahlListe, type VorlagenWahl } from '../lib/vorlagen/eigene';
 import { pflichtCheck, type Pflichtangabe } from '../lib/vorlagen/pflicht';
-import {
-  NAME_MAX,
-  designName,
-  eigenSchluessel,
-  istWaehlbar,
-  nameBereinigen,
-  namePruefen,
-  vergebeneNamen,
-  wahlListe,
-  type VorlagenWahl,
-} from '../lib/vorlagen/eigene';
-import { designFuer, designSchluessel, standardVorlage } from '../lib/vorlagen/standard';
+import { designFuer, designSchluessel, designsFuer } from '../lib/vorlagen/standard';
 import {
   ladeGezeigteDesigns,
   ladeQuellen,
@@ -114,51 +134,23 @@ import {
 } from '../lib/vorlagen/vorschau';
 import { heute } from '../lib/zeitraum';
 import { useUi } from '../store/ui';
-import { BlattGross } from '../components/belege/BlattGross';
-import { akzentPapier } from '../lib/settings';
+import { ART_SYMBOL } from './Belege';
+import { FirmaBearbeiten } from './einstellungen/FirmaFormular';
 import { Ladeansicht } from './einstellungen/Laden';
-
-/** Symbol je Baustein (wie App.sheet.BLOCKS im Prototyp) */
-const ICON: Readonly<Record<BausteinTyp, LucideIcon>> = {
-  kopf: PanelTop,
-  absenderzeile: Send,
-  anschrift_meta: Users,
-  titel: Heading,
-  betreff: Pencil,
-  text: Type,
-  positionen: List,
-  summe: Sigma,
-  betrag_worte: Pencil,
-  steuerhinweis: Info,
-  zahlung: QrCode,
-  quittung_felder: ReceiptEuro,
-  eigenbeleg_felder: Stamp,
-  gruss: Mail,
-  unterschrift: Signature,
-  trennlinie: Minus,
-  abstand: MoveVertical,
-  fusszeile: Landmark,
-  datenschutz: Lock,
-  firmenblock: Building2,
-  rahmen: SquareDashed,
-};
+import { NummernkreisEinzeln } from './einstellungen/Nummernkreise';
 
 const ART_OPTIONEN: readonly SegOption<Belegart>[] = BELEGARTEN.map((a) => ({ value: a, label: ARTEN[a].label }));
-
-type Ansicht = 'vorschau' | 'latex';
 
 /** Autosave: so lange nach der letzten Änderung warten (sonst landet jeder Tastendruck im Protokoll) */
 const SPEICHERN_MS = 600;
 /** Toast mit „Rückgängig“: ein neuer ersetzt den alten, beim Verlassen der Seite verschwindet er */
 const RUECKGAENGIG = 'vorlage-rueckgaengig';
-/** Rechtsgrundlage im Pflichtangaben-Check (wie im Prototyp) */
+/** Rechtsgrundlage im Pflichtangaben-Check */
 const GRUNDLAGE: Readonly<Record<Belegart, string>> = { rechnung: '§ 34a UStDV', quittung: '§ 33/§ 34a UStDV', angebot: '', eigenbeleg: '' };
-const KEINE_OPTIONEN: readonly (readonly [string, string])[] = [];
-const TX_KLASSE: Readonly<Record<TexTeilArt, string>> = { kommentar: 'tx-c', befehl: 'tx-k', klammer: 'tx-b', text: '' };
 /** Hinweis unter dem Blanko-Formular: von Hand ausgefüllt heißt nicht gebucht */
 const BLANKO_HINWEIS: Readonly<Record<Belegart, string>> = {
   quittung:
-    'Ohne Nummer gedruckt, nichts wird gespeichert. Beim Buchen zeigt Kladdy die Buchungsnummer – sie kommt ins Feld „Buchungs-Nr.“. Hat der Zettel eine eigene Nummer, trag sie beim Buchen als Beleg-Nr. ein oder beim späteren Ausstellen (Buchung bearbeiten › Beleg erstellen) als Belegnummer.',
+    'Ohne Nummer gedruckt, nichts wird gespeichert. Hat der Zettel eine eigene Nummer, trag sie beim Buchen als Beleg-Nr. ein oder beim späteren Ausstellen (Buchung bearbeiten › Beleg erstellen) als Belegnummer.',
   eigenbeleg:
     'Ohne Nummer gedruckt, nichts wird gespeichert. Trag eine eigene Nummer ins Feld „Nr.“ ein und gib sie beim Buchen der Ausgabe als Beleg-Nr. an – oder stell den Eigenbeleg gleich mit „Eigenbeleg ausstellen“ aus.',
   rechnung:
@@ -166,7 +158,7 @@ const BLANKO_HINWEIS: Readonly<Record<Belegart, string>> = {
   angebot:
     'Ohne Nummer gedruckt, nichts wird gespeichert – zum Ausfüllen von Hand, z. B. beim Kunden vor Ort. Mit Nummer und Kunde: „Angebot schreiben“ oben, mit dieser Vorlage.',
 };
-/** Knopf „Damit ausstellen“ je Art (Seitenkopf): öffnet denselben Weg wie Belege › Neu, mit der gezeigten Vorlage */
+/** Knopf „Damit ausstellen“ je Art (Seitenkopf) */
 const AUSSTELLEN_LABEL: Readonly<Record<Belegart, string>> = {
   quittung: 'Quittung ausstellen',
   rechnung: 'Rechnung ausstellen',
@@ -175,9 +167,6 @@ const AUSSTELLEN_LABEL: Readonly<Record<Belegart, string>> = {
 };
 /** „Neue Quittungen verwenden …“ */
 const MEHRZAHL: Readonly<Record<Belegart, string>> = { rechnung: 'Rechnungen', quittung: 'Quittungen', angebot: 'Angebote', eigenbeleg: 'Eigenbelege' };
-/** Tooltip am Pflicht-Hinweis eines Bausteins */
-const pflichtTitel = (angaben: readonly string[]): string =>
-  `Druckt die Pflichtangabe ${angaben.map((a) => `„${a}“`).join(', ')}. Nur ein Hinweis – ohne den Baustein zeigt der Pflichtangaben-Check, was fehlt.`;
 const QUELLE_BEISPIEL: SegOption<Vorschauquelle> = { value: 'beispiel', label: 'Beispiel' };
 const QUELLE_BELEG: SegOption<Vorschauquelle> = { value: 'beleg', label: 'Letzter Beleg' };
 const QUELLE_BLANKO: SegOption<Vorschauquelle> = { value: 'blanko', label: 'Blanko' };
@@ -225,13 +214,13 @@ export default function Vorlagen() {
   /** null = wird noch gelesen (ein gemerktes „Letzter Beleg“ soll nicht erst die Beispieldaten zeigen) */
   const [letzte, setLetzte] = useState<Letzte | null>(() => (datenbankVerfuegbar() ? null : KEINE));
   const [laeuft, setLaeuft] = useState(false);
-  /** Baukasten neu aufbauen: zählt bei jedem Wechsel der gezeigten Vorlage hoch */
+  /** Editor neu aufbauen: zählt bei jedem Wechsel der gezeigten Vorlage hoch */
   const [wechsel, setWechsel] = useState(0);
-  /** Erste Änderung an einem Design hat eine eigene Vorlage angelegt: Der Baukasten bleibt (Schreibmarke, Auswahl),
-   *  nur die Leiste zeigt jetzt die neue. `key` = Schlüssel des Baukastens von vorher. */
+  /** Erste Änderung an einem Design hat eine eigene Vorlage angelegt: Der Editor bleibt (Schreibmarke, Auswahl), nur
+   *  die Leiste zeigt jetzt die neue. `key` = Schlüssel des Editors von vorher. */
   const [uebernommen, setUebernommen] = useState<{ zu: string; key: string } | null>(null);
-  /** Bausteine des Baukastens (für „Neue Vorlage“: startet mit der gerade gezeigten) */
-  const aktuelleBausteine = useRef<Baustein[]>([]);
+  /** neuester Stand des Editors (für „Neue Vorlage“: startet mit der gerade gezeigten) */
+  const aktuelleVorlage = useRef<BelegVorlage | null>(null);
   /** Schublade „Firmendaten“ bzw. „Nummernformat“ (dieselben Formulare wie in den Einstellungen) */
   const [schublade, setSchublade] = useState<'firma' | 'nummer' | null>(null);
   /** nächste Nummer je Art (nur gelesen, vergeben wird erst beim Ausstellen); neu gelesen nach jeder Änderung des Formats */
@@ -239,7 +228,9 @@ export default function Vorlagen() {
   // „Belegnummern automatisch vergeben“: sonst ist die nächste Nummer nur ein Vorschlag
   const [nummernAuto, setNummernAuto] = useState(false);
   const [nkStand, setNkStand] = useState(0);
-  /** vom Baukasten: ausstehende Änderungen schreiben und die Vorlage nennen, die neue Belege damit nehmen */
+  /** Hinweis nach dem Umstieg: eigene Vorlagen ohne neues Modell (leer = kein Hinweis) */
+  const [umstieg, setUmstieg] = useState<UmstiegVorlage[]>([]);
+  /** vom Editor: ausstehende Änderungen schreiben und die Vorlage nennen, die neue Belege damit nehmen */
   const fertigmachen = useRef<(() => Promise<{ id: number | null; design: string }>) | null>(null);
 
   useEffect(() => {
@@ -280,6 +271,22 @@ export default function Vorlagen() {
     };
   }, []);
 
+  // Hinweis nach dem Umstieg (einmal beim Öffnen der Seite; nach dem Speichern bleibt er bis zum nächsten Besuch)
+  useEffect(() => {
+    let weg = false;
+    schreibt
+      .then(() => ladeUmstiegHinweis())
+      .then(
+        (l) => {
+          if (!weg) setUmstieg(l);
+        },
+        () => {},
+      );
+    return () => {
+      weg = true;
+    };
+  }, []);
+
   // Nächste Nummer je Art für den Hinweis „Nummernformat“ (ohne Datenbank oder bei Fehler: kein Hinweis)
   useEffect(() => {
     void nkStand;
@@ -310,8 +317,7 @@ export default function Vorlagen() {
   const firmaGespeichert = (f: Firma) => setBasis((b) => (b ? { ...b, firma: firmaOderBeispiel(f) } : b));
   const schubladeZu = () => setSchublade(null);
 
-  // Eigene Vorlagen und aktive Vorlage der Art, erst nach dem letzten Schreibauftrag dieser Seite gelesen, damit ein
-  // eben (beim Verlassen der Art) gespeicherter Stand nicht veraltet zurückkommt. Danach hält die Seite den Stand selbst.
+  // Eigene Vorlagen und aktive Vorlage der Art, erst nach dem letzten Schreibauftrag dieser Seite gelesen
   useEffect(() => {
     void versuch; // „Erneut versuchen“
     let weg = false;
@@ -358,16 +364,35 @@ export default function Vorlagen() {
     );
   // andere Art ⇒ deren zuletzt gezeigte (sonst aktive) Vorlage
   const artWaehlen = (v: Belegart) => {
+    setUebernommen(null);
     setWechsel((n) => n + 1);
     adresse({ art: v, design: null });
   };
   const zeigen = (s: string) => {
     speichereGezeigtesDesign(speicher(), art, s);
+    setUebernommen(null);
     setWechsel((n) => n + 1);
     adresse({ design: s });
   };
   const designWaehlen = (s: string) => {
     if (s !== gezeigt) zeigen(s);
+  };
+  /** aus dem Hinweis nach dem Umstieg: eine übernommene Vorlage zeigen (auch einer anderen Art) */
+  const umstiegZeigen = (v: UmstiegVorlage) => {
+    const s = eigenSchluessel(v.id);
+    speichereGezeigtesDesign(speicher(), v.art, s);
+    setUebernommen(null);
+    setWechsel((n) => n + 1);
+    adresse({ art: v.art, design: s });
+  };
+  const umstiegWeg = () => {
+    setUmstieg([]);
+    const t = useUi.getState().toasts.find((x) => x.key === UMSTIEG_TOAST);
+    if (t) useUi.getState().dismissToast(t.id);
+    if (!datenbankVerfuegbar()) return;
+    merkeSchreiben(umstiegHinweisGesehen()).catch((e: unknown) =>
+      useUi.getState().showToast({ text: `Hinweis nicht gespeichert: ${fehlerText(e)}`, icon: 'warn' }),
+    );
   };
 
   /** Stand der Seite ändern (eigene Vorlage neu/geändert, aktive), ohne neu zu lesen. */
@@ -405,7 +430,7 @@ export default function Vorlagen() {
   const anlegen = (name: string) => {
     if (!wahl) return Promise.resolve(false);
     setLaeuft(true);
-    return merkeSchreiben(vorlageAnlegen(art, aktuelleBausteine.current, { basis: wahl.design, name })).then(
+    return merkeSchreiben(vorlageAnlegen(art, aktuelleVorlage.current ?? wahl.vorlage, { name })).then(
       (v) => {
         setLaeuft(false);
         eigeneSetzen(v);
@@ -442,7 +467,7 @@ export default function Vorlagen() {
   const entfernen = () => {
     if (wahl?.id == null) return;
     const { id, design, name } = wahl;
-    // zuerst wegschalten: der Baukasten schreibt dabei ausstehende Änderungen
+    // zuerst wegschalten: der Editor schreibt dabei ausstehende Änderungen
     zeigen(design);
     merkeSchreiben(vorlageEntfernen(id)).then(
       ({ vorlage, warAktiv }) => {
@@ -476,8 +501,8 @@ export default function Vorlagen() {
     );
   };
 
-  /** „Damit ausstellen“: wie Belege › Neu (Quittung/Rechnung über die Erfassen-Schublade, Angebot/Eigenbeleg in der
-   *  Maske), mit der gezeigten Vorlage vorgewählt. Ausstehende Änderungen am Baukasten werden vorher geschrieben. */
+  /** „Damit ausstellen“: wie Belege › Neu, mit der gezeigten Vorlage vorgewählt. Ausstehende Änderungen werden vorher
+   *  geschrieben. */
   const ausstellen = async () => {
     if (!wahl || !datenbankVerfuegbar()) return;
     let v: { id: number | null; design: string } = { id: wahl.id, design: wahl.design };
@@ -492,15 +517,15 @@ export default function Vorlagen() {
   };
   const AusstellIcon = ART_SYMBOL[art];
 
-  // Schlüssel des Baukastens: neu bei jedem Wechsel; nach dem automatischen Anlegen einer Kopie derselbe wie vorher
-  const baukastenKey = uebernommen && uebernommen.zu === gezeigt ? uebernommen.key : `${art}-${gezeigt ?? ''}-${wechsel}`;
+  // Schlüssel des Editors: neu bei jedem Wechsel; nach dem automatischen Anlegen einer Kopie derselbe wie vorher
+  const editorKey = uebernommen && uebernommen.zu === gezeigt ? uebernommen.key : `${art}-${gezeigt ?? ''}-${wechsel}`;
 
   return (
     <div className="page vl-page">
       <PageHead
         icon={Blocks}
         title="Vorlagen"
-        sub="So sehen deine Belege aus. Baustein wählen und einstellen – oder direkt ins Blatt klicken und Texte ändern."
+        sub="So sehen deine Belege aus. Design wählen, Abschnitte ein- und ausschalten, sortieren und Texte ändern."
         back={{ to: '/belege', label: 'Belege' }}
         actions={
           <>
@@ -518,6 +543,7 @@ export default function Vorlagen() {
           </>
         }
       />
+      {umstieg.length ? <UmstiegHinweis liste={umstieg} zeigen={umstiegZeigen} weg={umstiegWeg} /> : null}
       {!basis || !bereit || !letzte ? (
         <Skelett />
       ) : bereit.status === 'fehler' ? (
@@ -547,16 +573,17 @@ export default function Vorlagen() {
               entfernen={entfernen}
               laeuft={laeuft}
             />
-            <Baukasten
-              key={baukastenKey}
+            <Editor
+              key={editorKey}
               art={art}
               wahl={wahl}
               aktiv={ok.aktiv === wahl.schluessel}
               basis={basis}
               letzter={letzte[art]}
-              aktuell={aktuelleBausteine}
-              angelegt={(v, aktiviert) => kopieAngelegt(v, baukastenKey, aktiviert)}
+              aktuell={aktuelleVorlage}
+              angelegt={(v, aktiviert) => kopieAngelegt(v, editorKey, aktiviert)}
               gespeichert={eigeneSetzen}
+              designZeigen={designWaehlen}
               naechsteNummer={naechste[art] ?? null}
               nummernAuto={nummernAuto}
               fertigmachen={fertigmachen}
@@ -595,6 +622,32 @@ export default function Vorlagen() {
   );
 }
 
+/* ================= Hinweis nach dem Umstieg ================= */
+
+function UmstiegHinweis({ liste, zeigen, weg }: { liste: readonly UmstiegVorlage[]; zeigen: (v: UmstiegVorlage) => void; weg: () => void }) {
+  return (
+    <div className="set-note vl-umstieg reveal" style={reveal(1)} role="status">
+      <Info />
+      <span>
+        <b>{UMSTIEG_TEXT}</b> Übernommen:{' '}
+        {liste.map((v, i) => (
+          <span key={v.id}>
+            {i ? ', ' : ''}
+            <button type="button" className="link vl-umstieg-link" onClick={() => zeigen(v)}>
+              {v.name} ({ARTEN[v.art].label})
+            </button>
+          </span>
+        ))}
+        . Der Hinweis verschwindet, sobald jede einmal gespeichert ist.
+      </span>
+      <button type="button" className="btn subtle vl-design-btn" onClick={weg}>
+        <Check />
+        Verstanden
+      </button>
+    </div>
+  );
+}
+
 /* ================= Leiste: Designs und eigene Vorlagen der Art ================= */
 
 interface LeisteProps {
@@ -620,8 +673,7 @@ function VorlagenLeiste({ art, liste, wahl, aktiv, vergeben, waehlen, verwenden,
   const fehler = eingabe?.gezeigt ? namePruefen(eingabe.wert, vergeben(eingabe.modus === 'umbenennen' ? (wahl.id ?? undefined) : undefined)) : null;
   const nurMac = 'Nur in der Mac-App';
 
-  const oeffnen = (modus: NamensEingabe['modus']) =>
-    setEingabe({ modus, wert: modus === 'umbenennen' ? wahl.name : '', gezeigt: false });
+  const oeffnen = (modus: NamensEingabe['modus']) => setEingabe({ modus, wert: modus === 'umbenennen' ? wahl.name : '', gezeigt: false });
   const absenden = () => {
     if (!eingabe) return;
     const f = namePruefen(eingabe.wert, vergeben(eingabe.modus === 'umbenennen' ? (wahl.id ?? undefined) : undefined));
@@ -635,7 +687,6 @@ function VorlagenLeiste({ art, liste, wahl, aktiv, vergeben, waehlen, verwenden,
   return (
     <div className="vl-designs reveal" style={reveal(1)}>
       <span className="vl-quelle-l">Vorlage</span>
-      {/* Auswahlfeld statt dritter Umschalter-Reihe: Belegart (Reiter) › Vorlage (Liste) › Vorschau */}
       <select className="select vl-wahl" aria-label="Vorlage" value={wahl.schluessel} onChange={(e) => waehlen(e.target.value)}>
         {liste
           .filter((v) => !v.archiviert)
@@ -651,7 +702,7 @@ function VorlagenLeiste({ art, liste, wahl, aktiv, vergeben, waehlen, verwenden,
           type="button"
           className="btn subtle vl-design-btn"
           disabled={!mitDb || laeuft}
-          title={mitDb ? `Neue eigene Vorlage mit den Bausteinen von „${wahl.name}“ anlegen` : nurMac}
+          title={mitDb ? `Neue eigene Vorlage mit dem Stand von „${wahl.name}“ anlegen` : nurMac}
           onClick={() => oeffnen('neu')}
         >
           <Plus />
@@ -714,7 +765,6 @@ function VorlagenLeiste({ art, liste, wahl, aktiv, vergeben, waehlen, verwenden,
         </form>
       )}
       <div className="vl-design-info">
-        <span className="vl-design-desc" hidden>{eigen ? `Eigene Vorlage auf Basis von „${designName(art, wahl.design)}“` : designFuer(art, wahl.design).beschreibung}</span>
         {wahl.aktiv ? (
           <span className="vl-design-aktiv">
             <CircleCheck />
@@ -760,7 +810,7 @@ function Skelett() {
  */
 function useAutosave(ziel: RefObject<Promise<number> | null>, gespeichert: (v: EigeneVorlage) => void) {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const offen = useRef<Baustein[] | null>(null);
+  const offen = useRef<BelegVorlage | null>(null);
   const melden = useRef(gespeichert);
   useEffect(() => {
     melden.current = gespeichert;
@@ -770,12 +820,12 @@ function useAutosave(ziel: RefObject<Promise<number> | null>, gespeichert: (v: E
   const jetzt = useMemo(
     () => () => {
       clearTimeout(timer.current);
-      const liste = offen.current;
+      const v = offen.current;
       offen.current = null;
       const z = ziel.current;
-      if (!liste || !z || !datenbankVerfuegbar()) return;
-      merkeSchreiben(z.then((id) => speichereVorlage(id, liste))).then(
-        (v) => melden.current(v),
+      if (!v || !z || !datenbankVerfuegbar()) return;
+      merkeSchreiben(z.then((id) => speichereVorlageAbschnitte(id, v))).then(
+        (e) => melden.current(e),
         (e: unknown) => {
           useUi.getState().showToast({ text: `Vorlage nicht gespeichert: ${fehlerText(e)}`, icon: 'warn', sticky: true });
         },
@@ -788,13 +838,13 @@ function useAutosave(ziel: RefObject<Promise<number> | null>, gespeichert: (v: E
 
   return {
     jetzt,
-    vormerken: (liste: Baustein[]) => {
-      offen.current = liste;
+    vormerken: (v: BelegVorlage) => {
+      offen.current = v;
       clearTimeout(timer.current);
       timer.current = setTimeout(jetzt, SPEICHERN_MS);
     },
-    sofort: (liste: Baustein[]) => {
-      offen.current = liste;
+    sofort: (v: BelegVorlage) => {
+      offen.current = v;
       jetzt();
     },
   };
@@ -806,13 +856,13 @@ const rueckgaengigWeg = () => {
   if (t) ui.dismissToast(t.id);
 };
 
-/* ================= Baukasten einer Art ================= */
+/* ================= Editor einer Vorlage ================= */
 
-type PdfLauf = { status: 'laeuft' } | { status: 'fehler'; meldung: string; zeilen: string[]; log: string } | null;
+type PdfLauf = { status: 'laeuft' } | { status: 'fehler'; meldung: string } | null;
 /** Geladener echter Beleg (Dokument ohne Nummer) */
 type Echt = { id: number; doc: BelegDokument };
 
-interface BaukastenProps {
+interface EditorProps {
   art: Belegart;
   /** gezeigte Vorlage (Design oder eigene) */
   wahl: VorlagenWahl;
@@ -820,25 +870,25 @@ interface BaukastenProps {
   aktiv: boolean;
   basis: Basis;
   letzter: BelegZeile | null;
-  /** neuester Stand der Bausteine für die Seite („Neue Vorlage“) */
-  aktuell: RefObject<Baustein[]>;
+  /** neuester Stand für die Seite („Neue Vorlage“) */
+  aktuell: RefObject<BelegVorlage | null>;
   /** erste Änderung an einem Design hat eine eigene Vorlage angelegt */
   angelegt: (v: EigeneVorlage, aktiviert: boolean) => void;
   /** eigene Vorlage gespeichert */
   gespeichert: (v: EigeneVorlage) => void;
+  /** Galerie bei einem mitgelieferten Design: das andere Design zeigen */
+  designZeigen: (schluessel: string) => void;
   /** nächste Nummer der Art (null = unbekannt, z. B. ohne Datenbank) */
   naechsteNummer: string | null;
   /** „Belegnummern automatisch vergeben“ – sonst ist `naechsteNummer` nur der Vorschlag */
   nummernAuto: boolean;
   /** für „Damit ausstellen“: ausstehende Änderungen schreiben, dann die Vorlage nennen (eigene id bzw. Design) */
   fertigmachen: RefObject<(() => Promise<{ id: number | null; design: string }>) | null>;
-  /** Schublade „Firmendaten“ öffnen */
   firmaOeffnen: () => void;
-  /** Schublade „Nummernformat“ der Art öffnen */
   nummerOeffnen: () => void;
 }
 
-function Baukasten({
+function Editor({
   art,
   wahl,
   aktiv,
@@ -847,45 +897,36 @@ function Baukasten({
   aktuell: seiteAktuell,
   angelegt,
   gespeichert: seiteGespeichert,
+  designZeigen,
   naechsteNummer,
   nummernAuto,
   fertigmachen,
   firmaOeffnen,
   nummerOeffnen,
-}: BaukastenProps) {
+}: EditorProps) {
   const accent = useUi((s) => akzentPapier(s.settings));
-  const motion = useUi((s) => s.settings.motion);
   const showToast = useUi((s) => s.showToast);
   const mitDb = datenbankVerfuegbar();
-  const [bausteine, setBausteine] = useState<Baustein[]>(() => wahl.bausteine.map((b) => ({ ...b })));
-  /** Design, von dem die gezeigte Vorlage stammt („Zurücksetzen“ nimmt dessen Bausteine) */
-  const original = `„${designName(art, wahl.design)}“`;
+  const [vorlage, setVorlage] = useState<BelegVorlage>(() => structuredClone(wahl.vorlage));
   /** eigene Vorlage, in die gespeichert wird (Promise, solange sie angelegt wird); null = gezeigt wird ein Design */
   const ziel = useRef<Promise<number> | null>(wahl.id != null ? Promise.resolve(wahl.id) : null);
   /** Design gezeigt und schon geändert (ohne Datenbank: nur auf dieser Seite) */
   const [geaendert, setGeaendert] = useState(false);
-  /** gewählter Baustein; -1 = keiner (Start: Übersicht aller Bausteine, Klick klappt die Einstellungen auf) */
+  /** aufgeklappter Abschnitt; -1 = keiner */
   const [sel, setSel] = useState(-1);
-  const [palette, setPalette] = useState(false);
-  // Erzeugten LaTeX-Code nur auf Wunsch (Fachleute, Fehlersuche): Adresse …/belege/vorlagen?ansicht=latex
-  const [suchParams] = useSearchParams();
-  const [ansicht, setAnsicht] = useState<Ansicht>(suchParams.get('ansicht') === 'latex' ? 'latex' : 'vorschau');
-  /** Ziehen am Griff: Baustein `von` an die Einfügestelle `stelle` */
+  /** Ziehen am Griff: Abschnitt `von` an die Einfügestelle `stelle` */
   const [zug, setZug] = useState<{ von: number; stelle: number } | null>(null);
   const [gespeichert, setGespeichert] = useState(0);
   const [pdf, setPdf] = useState<PdfLauf>(null);
-  /** Vorschau mit Beispieldaten oder dem letzten Beleg der Art (je Art gemerkt) */
   const [quelle, setQuelle] = useState<Vorschauquelle>(() => ladeQuellen(speicher())[art]);
   const [echt, setEcht] = useState<Echt | null>(null);
   const listeRef = useRef<HTMLUListElement>(null);
   const lebt = useRef(false);
-  /** Text, der gerade im Blatt bearbeitet wird (Baustein-Index, Einstellung) und der Klickpunkt beim Öffnen */
-  const [imBlatt, setImBlatt] = useState<{ index: number; key: string; klick: { x: number; y: number } } | null>(null);
-  /** neuester Stand für „Rückgängig“ aus dem Toast */
-  const aktuell = useRef({ bausteine });
+  /** neuester Stand (schnelles Tippen, „Rückgängig“ aus dem Toast) */
+  const aktuell = useRef(vorlage);
   useEffect(() => {
-    aktuell.current = { bausteine };
-    seiteAktuell.current = bausteine;
+    aktuell.current = vorlage;
+    seiteAktuell.current = vorlage;
   });
 
   const { jetzt, vormerken, sofort } = useAutosave(ziel, (v) => {
@@ -893,8 +934,7 @@ function Baukasten({
     seiteGespeichert(v);
   });
 
-  // „Damit ausstellen“: ausstehende Änderung sofort schreiben, auf alle Schreibaufträge warten; nach der ersten Änderung
-  // an einem Design ist es die eben angelegte eigene Vorlage
+  // „Damit ausstellen“: ausstehende Änderung sofort schreiben, auf alle Schreibaufträge warten
   useEffect(() => {
     fertigmachen.current = async () => {
       jetzt();
@@ -907,7 +947,7 @@ function Baukasten({
           /* Kopie nicht angelegt: dann das Design */
         }
       }
-      return { id, design: wahl.design };
+      return { id, design: aktuell.current.design };
     };
     return () => {
       fertigmachen.current = null;
@@ -924,9 +964,7 @@ function Baukasten({
 
   const logo = useFirmenlogo((s) => s.name);
   const mitBeleg = quelle === 'beleg' && letzter != null;
-  /** Blanko-Formular zum Ausfüllen von Hand */
   const blanko = quelle === 'blanko';
-  // Blanko zuerst: dort startet die Seite (vorschau.ts), Beispiel ist zum Anschauen mit Musterdaten
   const quellen = [QUELLE_BLANKO, QUELLE_BEISPIEL, ...(letzter ? [QUELLE_BELEG] : [])];
   const belegId = mitBeleg ? letzter.id : null;
 
@@ -953,7 +991,6 @@ function Baukasten({
     };
   }, [belegId, basis]);
 
-  // bis der gewählte Beleg da ist: Platzhalter statt Blatt, PDF gesperrt
   const echtDoc = belegId != null && echt?.id === belegId ? echt.doc : null;
   const laedt = belegId != null && !echtDoc;
   // aktuelles Firmenlogo auch beim echten Beleg: gezeigt wird, wie die Vorlage heute aussieht
@@ -964,26 +1001,9 @@ function Baukasten({
     }),
     [echtDoc, blanko, art, basis, logo],
   );
-  const pflicht = useMemo(() => pflichtCheck(doc, bausteine), [doc, bausteine]);
+  // Pflichtangaben-Check mit dem, was das Design mit diesen Abschnitten druckt (wie in der Beleg-Maske)
+  const pflicht = useMemo(() => pflichtCheck(doc, bausteineFuer(doc, druckBausteine(art, vorlage)).filter((b) => istBausteinTyp(b.typ))), [doc, art, vorlage]);
   const pflichtFehlt = pflicht.filter((p) => !p.ok).length;
-  /** Baustein, in dem die Steuernummer steht (Rechnung: oft die Fußzeile, unten außer Sicht) */
-  const steuerOrt = useMemo(() => {
-    const b = bausteine.find((x) => !x.aus && (x.typ === 'fusszeile' ? aufloesen(x).an('kontakt') : x.typ === 'anschrift_meta' ? aufloesen(x).an('steuernr') : zusammenfassung(x).includes('{steuernummer}')));
-    return b ? BAUSTEINE[b.typ].name : null;
-  }, [bausteine]);
-  /** Pflichtangaben, die ohne den Baustein fehlen würden (§ 33/§ 34a UStDV), je Index. Nur ein Hinweis: ausblenden und
-   *  entfernen geht trotzdem – was dann fehlt, zeigt der Pflichtangaben-Check. */
-  const pflichtBausteine = useMemo(() => {
-    const fehlen = (liste: readonly Baustein[]) => new Set(pflichtCheck(doc, liste).filter((p) => !p.ok).map((p) => p.label));
-    const jetzt = fehlen(bausteine);
-    const m = new Map<number, string[]>();
-    bausteine.forEach((b, i) => {
-      if (b.aus) return;
-      const neu = [...fehlen(bausteine.filter((_, k) => k !== i))].filter((l) => !jetzt.has(l));
-      if (neu.length) m.set(i, neu);
-    });
-    return m;
-  }, [doc, bausteine]);
   const eigeneFirma = basis.firma !== BEISPIEL_FIRMA;
 
   const quelleWaehlen = (q: Vorschauquelle) => {
@@ -991,15 +1011,15 @@ function Baukasten({
     speichereQuelle(speicher(), art, q);
   };
 
-  /** Erste Änderung an einem Design: gleich eine eigene Vorlage mit dieser Liste anlegen (und, wenn das Design aktiv
-   *  ist, aktiv setzen: neue Belege nehmen die Änderung wie bisher). Weitere Änderungen warten, bis sie da ist. */
-  const kopieAnlegen = (liste: Baustein[]) => {
-    const auftrag = merkeSchreiben(vorlageAnlegen(art, liste, { basis: wahl.design, aktivieren: aktiv }));
-    ziel.current = auftrag.then((v) => v.id);
+  /** Erste Änderung an einem Design: gleich eine eigene Vorlage mit diesem Stand anlegen (und, wenn das Design aktiv
+   *  ist, aktiv setzen). Weitere Änderungen warten, bis sie da ist. */
+  const kopieAnlegen = (v: BelegVorlage) => {
+    const auftrag = merkeSchreiben(vorlageAnlegen(art, v, { aktivieren: aktiv }));
+    ziel.current = auftrag.then((x) => x.id);
     auftrag.then(
-      (v) => {
+      (x) => {
         setGespeichert((n) => n + 1);
-        angelegt(v, aktiv);
+        angelegt(x, aktiv);
       },
       (e: unknown) => {
         ziel.current = null; // nächste Änderung versucht es erneut
@@ -1008,88 +1028,47 @@ function Baukasten({
     );
   };
 
-  /** Jede Änderung: Liste setzen, beim ersten Mal an einem Design eine eigene Vorlage anlegen, entprellt speichern. */
-  const aendern = (liste: Baustein[], auswahl?: number) => {
-    aktuell.current = { bausteine: liste };
-    setBausteine(liste);
+  /** Jede Änderung: Stand setzen, beim ersten Mal an einem Design eine eigene Vorlage anlegen, entprellt speichern. */
+  const aendern = (v: BelegVorlage, auswahl?: number) => {
+    if (v === aktuell.current) return;
+    aktuell.current = v;
+    setVorlage(v);
     if (auswahl !== undefined) setSel(auswahl);
     if (wahl.id == null && !geaendert) {
       setGeaendert(true);
       if (mitDb && !ziel.current) {
-        kopieAnlegen(liste);
+        kopieAnlegen(v);
         return;
       }
     }
-    vormerken(liste);
+    vormerken(v);
   };
 
-  const hinzufuegen = (typ: BausteinTyp) => {
-    const r = einfuegen(bausteine, typ, bausteine.length && sel >= 0 ? sel : null);
-    aendern(r.liste, r.index);
-    setPalette(false);
-    useUi.getState().toast(`Baustein „${BAUSTEINE[typ].name}“ hinzugefügt`);
+  const neu = (f: (v: BelegVorlage) => BelegVorlage) => aendern(f(aktuell.current));
+
+  const designKlick = (d: string) => {
+    if (d === vorlage.design) return;
+    // mitgeliefertes Design: das andere zeigen; eigene Vorlage: ihr Design wechseln (Abschnitte bleiben)
+    if (wahl.id == null && !geaendert) designZeigen(d);
+    else neu((v) => designWechseln(art, v, d));
   };
 
-  const wegnehmen = (i: number) => {
-    const r = entfernen(bausteine, i, sel);
-    const weg = r.weg;
-    if (!weg) return;
-    aendern(r.liste, sel < 0 || sel === i ? -1 : r.auswahl);
-    showToast({
-      key: RUECKGAENGIG,
-      text: `„${BAUSTEINE[weg.typ].name}“ entfernt`,
-      actions: [
-        {
-          label: 'Rückgängig',
-          run: () => {
-            rueckgaengigWeg();
-            if (!lebt.current) return;
-            const z = zurueckEinfuegen(aktuell.current.bausteine, i, weg);
-            aendern(z.liste, z.index);
-          },
-        },
-      ],
-    });
-  };
-
-  /** Eigene Vorlage: Bausteine wieder wie im Design, von dem sie stammt (mit Rückgängig). */
-  const zuruecksetzen = () => {
-    const vorher = { bausteine, sel };
-    aendern(standardVorlage(art, wahl.design), 0);
-    jetzt();
-    showToast({
-      key: RUECKGAENGIG,
-      text: `Bausteine wie im Design ${original}`,
-      actions: [
-        {
-          label: 'Rückgängig',
-          run: () => {
-            rueckgaengigWeg();
-            if (!lebt.current) return;
-            aendern(vorher.bausteine, vorher.sel);
-            sofort(vorher.bausteine);
-          },
-        },
-      ],
-    });
-  };
+  const gestaltung = (teil: Partial<VorlagenGestaltung>) => neu((v) => gestaltungSetzen(art, v, teil));
 
   const griffFokus = (i: number) => {
     requestAnimationFrame(() => listeRef.current?.querySelector<HTMLElement>(`li[data-i="${i}"] .vl-grip`)?.focus());
   };
-
-  const schieben = (i: number, richtung: -1 | 1, fokus: boolean) => {
-    const r = verschieben(bausteine, i, richtung);
-    if (r.index === i) return;
-    aendern(r.liste, r.index);
+  const verschieben = (i: number, richtung: -1 | 1, fokus: boolean) => {
+    const r = schieben(aktuell.current, i, richtung);
+    if (r.vorlage === aktuell.current) return;
+    aendern(r.vorlage, sel === i ? r.index : sel === r.index ? i : sel);
     if (fokus) griffFokus(r.index);
   };
-
   const griffTaste = (e: KeyboardEvent<HTMLElement>, i: number) => {
     const richtung = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
     if (!richtung) return;
     e.preventDefault();
-    schieben(i, richtung, true);
+    verschieben(i, richtung, true);
   };
 
   /* Ziehen mit Zeiger-Ereignissen (nicht HTML5-DnD: die Mac-App fängt Datei-Drops am Fenster ab) */
@@ -1097,7 +1076,6 @@ function Baukasten({
     if (e.button !== 0) return;
     e.preventDefault();
     e.currentTarget.setPointerCapture(e.pointerId);
-    setSel(i);
     setZug({ von: i, stelle: i });
   };
   const griffZiehen = (e: PointerEvent<HTMLElement>) => {
@@ -1114,65 +1092,100 @@ function Baukasten({
     if (!zug) return;
     setZug(null);
     if (!ziehenAendert(zug.von, zug.stelle)) return;
-    const r = ziehen(bausteine, zug.von, zug.stelle);
-    aendern(r.liste, r.index);
+    const geoeffnet = sel >= 0 ? aktuell.current.abschnitte[sel] : null;
+    const r = ziehen(aktuell.current, zug.von, zug.stelle);
+    aendern(r.vorlage, geoeffnet ? r.vorlage.abschnitte.indexOf(geoeffnet) : -1);
   };
 
-  /** Eine Einstellung setzen – vom Blatt und von der Karte, immer auf den neuesten Stand (schnelles Tippen). */
-  const setzen = (index: number, key: string, wert: Einstellung) => aendern(einstellen(aktuell.current.bausteine, index, key, wert));
-
-  // Bearbeiten im Blatt endet mit der Vorschau (LaTeX-Ansicht, Beleg wird geladen)
-  useEffect(() => {
-    if (ansicht !== 'vorschau') setImBlatt(null);
-  }, [ansicht]);
-
-  const bearbeitung: BlattBearbeitung = {
-    aktiv: imBlatt,
-    klick: imBlatt?.klick ?? null,
-    starten: (index, key, klick) => setImBlatt({ index, key, klick }),
-    ende: () => setImBlatt(null),
-    setze: setzen,
-    firmendaten: firmaOeffnen,
+  const freitextNeu = () => {
+    const r = freitextHinzufuegen(art, aktuell.current, sel >= 0 ? sel : null);
+    if (!r) return;
+    aendern(r.vorlage, r.index);
+    requestAnimationFrame(() => listeRef.current?.querySelector<HTMLElement>(`li[data-i="${r.index}"]`)?.scrollIntoView({ block: 'nearest' }));
   };
 
-  const imBlattWaehlen = (i: number) => {
-    setSel(i);
-    listeRef.current?.querySelector(`li[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest', behavior: motion === 'full' ? 'smooth' : 'auto' });
+  const freitextWeg = (i: number) => {
+    const r = freitextEntfernen(aktuell.current, i);
+    const weg = r.weg;
+    if (!weg) return;
+    aendern(r.vorlage, -1);
+    showToast({
+      key: RUECKGAENGIG,
+      text: 'Freitext entfernt',
+      actions: [
+        {
+          label: 'Rückgängig',
+          run: () => {
+            rueckgaengigWeg();
+            if (!lebt.current) return;
+            const z = wiederEinfuegen(aktuell.current, i, weg);
+            aendern(z.vorlage, z.index);
+          },
+        },
+      ],
+    });
+  };
+
+  /** Eigene Vorlage: Abschnitte wieder wie im Design (Gestaltung bleibt; mit Rückgängig). */
+  const zuruecksetzenKlick = () => {
+    const vorher = aktuell.current;
+    aendern(zuruecksetzen(art, vorher), -1);
+    jetzt();
+    showToast({
+      key: RUECKGAENGIG,
+      text: `Abschnitte wie im Design „${designName(art, vorher.design)}“`,
+      actions: [
+        {
+          label: 'Rückgängig',
+          run: () => {
+            rueckgaengigWeg();
+            if (!lebt.current) return;
+            aendern(vorher, -1);
+            sofort(vorher);
+          },
+        },
+      ],
+    });
   };
 
   const pdfErzeugen = async () => {
     setPdf({ status: 'laeuft' });
-    const tex = belegTex(doc, bausteine, accent, await belegLogo(doc));
     const name = blanko ? `Kladdy-Blanko-${ARTEN[art].label}.pdf` : `Kladdy-Vorlage-${ARTEN[art].label}.pdf`;
     try {
-      await kompiliere({ main: tex.main.tex, daten: tex.daten, assets: tex.assets }, name);
-    } catch (e) {
-      if (e instanceof KompilierFehler) setPdf(e.abgebrochen ? null : { status: 'fehler', meldung: e.message, zeilen: fehlerZeilen(e, tex.main), log: e.log });
-      else setPdf({ status: 'fehler', meldung: fehlerText(e), zeilen: [], log: '' });
-      return;
-    }
-    try {
-      await pdfOeffnen(name);
+      await entwurfOeffnenAls(doc, aktuell.current, accent, name);
       setPdf(null);
       useUi.getState().toast('PDF erzeugt und in der Vorschau-App geöffnet');
     } catch (e) {
-      setPdf({ status: 'fehler', meldung: `PDF erzeugt, aber Öffnen ging nicht: ${fehlerText(e)}`, zeilen: [], log: '' });
+      setPdf({ status: 'fehler', meldung: fehlerText(e) });
     }
   };
 
   const zielStelle = zug && ziehenAendert(zug.von, zug.stelle) ? zug.stelle : null;
-  const laeuft = pdf?.status === 'laeuft';
+  const pdfLaeuft = pdf?.status === 'laeuft';
   const nativ = inTauri();
+  const n = vorlage.abschnitte.length;
 
   return (
     <div className="vl-layout">
       <div className="stack">
-        <section className="card reveal" style={reveal(1)}>
+        <DesignKarte
+          art={art}
+          vorlage={vorlage}
+          eigen={wahl.id != null || geaendert}
+          accent={accent}
+          firma={basis.firma}
+          ust={basis.ust}
+          logoName={logo}
+          designKlick={designKlick}
+          gestaltung={gestaltung}
+          firmaOeffnen={firmaOeffnen}
+        />
+        <section className="card reveal" style={reveal(2)}>
           <div className="card-head">
             <div>
               <div className="card-title">
                 <Blocks />
-                Bausteine
+                Abschnitte
               </div>
               <div className="card-sub">
                 {wahl.id != null ? (
@@ -1201,170 +1214,150 @@ function Baukasten({
                 {pflicht.length ? (
                   <span className={`vl-pflicht-stand${pflichtFehlt ? ' bad' : ''}`}>
                     {pflichtFehlt ? <TriangleAlert /> : <CircleCheck />}
-                    {pflichtFehlt
-                      ? `${pflichtFehlt} Pflichtangabe${pflichtFehlt === 1 ? '' : 'n'} fehlt – Einzelheiten unten`
-                      : `Pflichtangaben vollständig${steuerOrt === BAUSTEINE.fusszeile.name && art !== 'quittung' ? ` · Steuernummer in „${steuerOrt}“` : ''}`}
+                    {pflichtFehlt ? `${pflichtFehlt} Pflichtangabe${pflichtFehlt === 1 ? '' : 'n'} fehlt – Einzelheiten unten` : 'Pflichtangaben vollständig'}
                   </span>
                 ) : null}
               </div>
             </div>
             {wahl.id != null && (
-              <button type="button" className="btn subtle vl-reset" title={`Bausteine wieder wie im Design ${original} (mit Rückgängig)`} onClick={zuruecksetzen}>
+              <button
+                type="button"
+                className="btn subtle vl-reset"
+                title={`Abschnitte wieder wie im Design „${designName(art, vorlage.design)}“ – Logo, Farbe und Fußzeile bleiben (mit Rückgängig)`}
+                onClick={zuruecksetzenKlick}
+              >
                 <RotateCcw />
                 Zurücksetzen
               </button>
             )}
           </div>
           {!mitDb && <p className="hint vl-ohne-db">Im Browser-Vorschaumodus wird nichts gespeichert – das geht nur in der Mac-App.</p>}
-          <ul className={`vl-blocks${zug ? ' zieht' : ''}`} ref={listeRef}>
-            {bausteine.length ? (
-              bausteine.map((b, i) => {
-                const def = BAUSTEINE[b.typ];
-                const Icon = ICON[b.typ];
-                const klasse = [
-                  'vl-blk',
-                  (b.typ === 'abstand' || b.typ === 'trennlinie') && 'leise',
-                  i === sel && 'on',
-                  b.aus && 'aus',
-                  zug?.von === i && 'dragging',
-                  zielStelle === i && 'drop-before',
-                  zielStelle === bausteine.length && i === bausteine.length - 1 && 'drop-after',
-                ]
-                  .filter(Boolean)
-                  .join(' ');
-                return (
-                  <Fragment key={i}>
-                  <li data-i={i} className={klasse} onClick={() => setSel((s) => (s === i ? -1 : i))}>
+          <ul className={`vl-abschnitte${zug ? ' zieht' : ''}`} ref={listeRef}>
+            {vorlage.abschnitte.map((a, i) => {
+              const info = ABSCHNITTE[a.typ];
+              const name = abschnittName(vorlage, i);
+              const sperre = sperrGrund(art, a.typ);
+              const offen = i === sel && !zug;
+              const klasse = [
+                'vl-ab',
+                offen && 'on',
+                !a.an && 'aus',
+                zug?.von === i && 'dragging',
+                zielStelle === i && 'drop-before',
+                zielStelle === n && i === n - 1 && 'drop-after',
+              ]
+                .filter(Boolean)
+                .join(' ');
+              return (
+                <li key={i} data-i={i} className={klasse}>
+                  <div className="vl-ab-zeile">
                     <span
                       className="vl-grip"
                       role="button"
                       tabIndex={0}
-                      aria-label={`„${def.name}“ verschieben (Pfeiltasten)`}
+                      aria-label={`„${name}“ verschieben (Pfeiltasten)`}
                       title="Ziehen oder mit ↑/↓ verschieben"
                       onPointerDown={(e) => griffRunter(e, i)}
                       onPointerMove={griffZiehen}
                       onPointerUp={griffLos}
                       onPointerCancel={() => setZug(null)}
-                      onClick={(e) => e.stopPropagation()}
                       onKeyDown={(e) => griffTaste(e, i)}
                     >
                       <GripVertical />
                     </span>
-                    <span className="vl-ic">
-                      <Icon />
-                    </span>
-                    <button type="button" className="vl-meta" aria-current={i === sel ? 'true' : undefined}>
-                      <b>
-                        {def.name}
-                        {pflichtBausteine.has(i) ? (
-                          <span className="vl-pflicht" title={pflichtTitel(pflichtBausteine.get(i)!)}>
-                            <Asterisk />
-                            Pflichtangabe
-                          </span>
-                        ) : null}
-                      </b>
+                    <button
+                      type="button"
+                      className="vl-ab-meta"
+                      aria-expanded={offen}
+                      aria-controls={`vl-ab-${i}`}
+                      onClick={() => setSel((s) => (s === i ? -1 : i))}
+                    >
+                      <b>{name}</b>
                       <small>
-                        {nurPlatzhalter(zerlegen(zusammenfassung(b))).map((t, k) =>
-                          t.art === 'text' ? t.text : (
-                            <span key={k} className="vl-ph-txt" title="Setzt Kladdy beim Ausstellen ein">
-                              {PLATZHALTER_KURZ[t.name]}
-                            </span>
-                          ),
-                        )}
+                        <Kurzinfo text={abschnittKurz(a)} />
                       </small>
                     </button>
-                    <button
-                      type="button"
-                      className="icon-btn sm vl-eye"
-                      title={b.aus ? 'Einblenden' : 'Ausblenden'}
-                      aria-label={`„${def.name}“ ${b.aus ? 'einblenden' : 'ausblenden'}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        aendern(umschalten(bausteine, i));
-                      }}
-                    >
-                      {b.aus ? <EyeOff /> : <Eye />}
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn sm vl-del"
-                      title="Entfernen"
-                      aria-label={`„${def.name}“ entfernen`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        wegnehmen(i);
-                      }}
-                    >
-                      <X />
-                    </button>
-                  </li>
-                  {i === sel && !zug ? (
-                    <li className="vl-inline" onClick={(e) => e.stopPropagation()}>
-                      <BausteinKarte
-                        key={`${sel}-${b.typ}`}
-                        art={art}
-                        naechsteNummer={naechsteNummer}
-                        nummernAuto={nummernAuto}
-                        firmaOeffnen={firmaOeffnen}
-                        nummerOeffnen={nummerOeffnen}
-                        b={b}
-                        index={sel}
-                        anzahl={bausteine.length}
-                        pflicht={pflichtBausteine.get(sel) ?? null}
-                        setze={(key, wert) => setzen(sel, key, wert)}
-                        schieben={(richtung) => schieben(sel, richtung, false)}
-                        umschalten={() => aendern(umschalten(bausteine, sel))}
-                        entfernen={() => wegnehmen(sel)}
-                      />
-                    </li>
+                    <span className="vl-ab-tools">
+                      <button type="button" className="icon-btn sm" title="Nach oben" aria-label={`„${name}“ nach oben`} disabled={i === 0} onClick={() => verschieben(i, -1, false)}>
+                        <ArrowUp />
+                      </button>
+                      <button type="button" className="icon-btn sm" title="Nach unten" aria-label={`„${name}“ nach unten`} disabled={i === n - 1} onClick={() => verschieben(i, 1, false)}>
+                        <ArrowDown />
+                      </button>
+                    </span>
+                    {sperre ? (
+                      <span className="vl-schloss" title={sperre} aria-label={`${name}: immer gedruckt. ${sperre}`} role="img">
+                        <Lock />
+                      </span>
+                    ) : (
+                      <Switch checked={a.an} onChange={(an) => neu((v) => schalten(art, v, i, an))} label={`„${name}“ drucken`} />
+                    )}
+                    <ChevronDown className="ic vl-ab-pfeil" aria-hidden="true" />
+                  </div>
+                  {offen ? (
+                    <div className="vl-ab-karte" id={`vl-ab-${i}`} role="group" aria-label={`Einstellungen: ${name}`}>
+                      {sperre ? (
+                        <p className="vl-pflicht-hinweis">
+                          <Lock />
+                          <span>{sperre} Der Abschnitt wird immer gedruckt; verschieben geht.</span>
+                        </p>
+                      ) : null}
+                      {info.text ? (
+                        <TextFeld
+                          key={`${i}-${a.typ}`}
+                          id={`vl-text-${i}`}
+                          label={a.typ === 'freitext' ? 'Text' : `Text: ${info.name}`}
+                          wert={a.text ?? ''}
+                          mehrzeilig={a.typ !== 'betreff'}
+                          setze={(t) => neu((v) => textSetzen(v, i, t))}
+                          autoFokus={a.typ === 'freitext' && !a.text}
+                        />
+                      ) : (
+                        <p className="hint">{info.beschreibung}. Die Werte kommen aus dem Beleg und den Firmendaten.</p>
+                      )}
+                      {a.typ === 'zahlung' ? (
+                        <div className="toggle-row">
+                          <span>
+                            GiroCode drucken
+                            <small className="vl-ab-klein">QR-Code für die Banking-App, nur auf offenen Rechnungen mit IBAN</small>
+                          </span>
+                          <Switch checked={a.girocode !== false} onChange={(an) => neu((v) => girocodeSetzen(v, i, an))} label="GiroCode drucken" />
+                        </div>
+                      ) : null}
+                      {a.typ === 'freitext' ? (
+                        <div className="vl-ab-aktionen">
+                          <button type="button" className="btn subtle sm vl-del-btn" onClick={() => freitextWeg(i)}>
+                            <X />
+                            Freitext entfernen
+                          </button>
+                        </div>
+                      ) : null}
+                    </div>
                   ) : null}
-                  </Fragment>
-                );
-              })
-            ) : (
-              <li className="vl-empty">Noch keine Bausteine – füge unten welche hinzu.</li>
-            )}
+                </li>
+              );
+            })}
           </ul>
-          <p className="vl-legende vl-legende-unten">
-            Angaben in ‹ › füllt Kladdy beim Ausstellen aus · <Asterisk className="ic vl-leg-ic" /> enthält eine Pflichtangabe – nur ein Hinweis, entfernen geht trotzdem.
-          </p>
-          <NummerHinweis art={art} naechste={naechsteNummer} auto={nummernAuto} oeffnen={nummerOeffnen} />
           <div className="vl-add">
-            <button type="button" className="btn subtle" aria-haspopup="dialog" onClick={() => setPalette(true)}>
+            <button
+              type="button"
+              className="btn subtle"
+              disabled={!freitextMoeglich(vorlage)}
+              title={freitextMoeglich(vorlage) ? (sel >= 0 ? 'Kommt unter den aufgeklappten Abschnitt' : 'Kommt hinter den letzten gedruckten Abschnitt') : 'Mehr Freitexte gehen nicht'}
+              onClick={freitextNeu}
+            >
               <Plus />
-              Baustein hinzufügen
+              Freitext hinzufügen
             </button>
           </div>
+          <p className="vl-legende">
+            Angaben in ‹ › füllt Kladdy beim Ausstellen aus · <Lock className="ic vl-leg-ic" /> Pflicht, wird immer gedruckt. Kopf, Anschrift, Belegdaten und
+            Fußzeile gehören zum Design.
+          </p>
+          <NummerHinweis art={art} naechste={naechsteNummer} auto={nummernAuto} oeffnen={nummerOeffnen} />
         </section>
         <PflichtKarte art={art} liste={pflicht} eigeneFirma={eigeneFirma} quelle={blanko ? 'blanko' : mitBeleg ? 'beleg' : 'beispiel'} />
       </div>
-      {createPortal(
-        <Drawer
-          open={palette}
-          onClose={() => setPalette(false)}
-          title="Baustein hinzufügen"
-          sub={sel >= 0 && sel < bausteine.length ? `Kommt unter „${BAUSTEINE[bausteine[sel].typ].name}“` : 'Kommt ans Ende des Belegs'}
-          icon={Blocks}
-          width={640}
-          className="vl-palette"
-        >
-          <div className="vl-pal-grid">
-            {erlaubteTypen(art).map((t) => {
-              const PIcon = ICON[t];
-              return (
-                <button key={t} type="button" className="vl-pal-item" onClick={() => hinzufuegen(t)}>
-                  <PIcon />
-                  <span>
-                    <b>{BAUSTEINE[t].name}</b>
-                    <small>{BAUSTEINE[t].beschreibung}</small>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        </Drawer>,
-        document.body,
-      )}
 
       <div className="vl-right reveal" style={reveal(2)}>
         <div className="vl-toolbar">
@@ -1375,39 +1368,32 @@ function Baukasten({
             </div>
           )}
           <span className="spacer" />
-          <button
-            type="button"
-            className="btn ghost"
-            title="Name, Anschrift, Steuernummer, Bankverbindung und Logo – gelten für alle Vorlagen"
-            onClick={firmaOeffnen}
-          >
+          <button type="button" className="btn ghost" title="Name, Anschrift, Steuernummer, Bankverbindung und Logo – gelten für alle Vorlagen" onClick={firmaOeffnen}>
             <Building2 />
             Firmendaten
           </button>
           {blanko ? null : mitBeleg ? (
-            <span className="vl-doc" title="Gezeigt als Entwurf ohne Nummer in den aktuellen Bausteinen – der Beleg selbst bleibt unverändert">
+            <span className="vl-doc" title="Gezeigt als Entwurf ohne Nummer mit dieser Vorlage – der Beleg selbst bleibt unverändert">
               {laedt ? <LoaderCircle className="ic spin" /> : <FileText />}
               {[nummerText(letzter.nummer, 'Entwurf'), letzter.kunde_name, istAusgestellt(letzter) && 'als Entwurf'].filter(Boolean).join(' · ')}
             </span>
           ) : null}
-          {ansicht === 'vorschau' && !laedt ? (
-            <BlattGross kompakt doc={doc} bausteine={bausteine} titel={blanko ? 'Blanko in Lesegröße' : 'Vorlage in Lesegröße'} />
-          ) : null}
+          {!laedt ? <TypstGross kompakt doc={doc} vorlage={vorlage} akzent={accent} titel={blanko ? 'Blanko in Lesegröße' : 'Vorlage in Lesegröße'} /> : null}
           <button
             type="button"
             className={blanko ? 'btn-primary sm' : 'btn ghost'}
-            disabled={laeuft || laedt || !nativ}
+            disabled={pdfLaeuft || laedt || !nativ}
             title={
               !nativ
                 ? 'Nur in der Mac-App'
                 : blanko
                   ? `Blanko-${ARTEN[art].label} als PDF setzen und öffnen (zum Ausfüllen von Hand, ohne Nummer, wird nicht abgelegt)`
-                  : `Mit Tectonic als PDF setzen und öffnen (Entwurf ${mitBeleg ? 'ohne Nummer mit dem letzten Beleg' : 'mit Beispieldaten'}, wird nicht abgelegt)`
+                  : `Als PDF setzen und öffnen (${mitBeleg ? 'Entwurf ohne Nummer mit dem letzten Beleg' : 'mit Beispieldaten'}, wird nicht abgelegt)`
             }
             onClick={() => void pdfErzeugen()}
           >
-            {laeuft ? <LoaderCircle className="ic spin" /> : <Printer />}
-            {laeuft ? 'Setze PDF …' : blanko ? 'Blanko drucken' : 'Drucken / PDF'}
+            {pdfLaeuft ? <LoaderCircle className="ic spin" /> : <Printer />}
+            {pdfLaeuft ? 'Setze PDF …' : blanko ? 'Blanko drucken' : 'Drucken / PDF'}
           </button>
         </div>
         {blanko ? (
@@ -1418,205 +1404,257 @@ function Baukasten({
             </span>
           </p>
         ) : null}
-        {pdf && <PdfHinweis pdf={pdf} schliessen={() => setPdf(null)} />}
-        {ansicht === 'vorschau' && laedt ? (
-          <div className="sk vl-sk-blatt" aria-busy="true" aria-label="Beleg wird geladen" />
-        ) : ansicht === 'vorschau' ? (
-          <BlattVorschau
-            doc={doc}
-            bausteine={bausteine}
-            editable
-            ausgewaehlt={sel}
-            onWaehle={imBlattWaehlen}
-            bearbeitung={bearbeitung}
-            maxScale={1.2}
-            className="vl-desk"
-          />
-        ) : (
-          <LatexAnsicht art={art} bausteine={bausteine} accent={accent} blanko={blanko} />
-        )}
-        {ansicht === 'latex' ? (
-          <button type="button" className="link vl-latex-link" onClick={() => setAnsicht('vorschau')}>
-            Zurück zur Vorschau
-          </button>
+        {pdf?.status === 'fehler' ? (
+          <div className="set-note warn vl-pdf-fehler" role="alert">
+            <TriangleAlert />
+            <span>
+              <b>PDF nicht erzeugt:</b> {pdf.meldung}
+            </span>
+            <button type="button" className="icon-btn sm" title="Schließen" aria-label="Hinweis schließen" onClick={() => setPdf(null)}>
+              <X />
+            </button>
+          </div>
         ) : null}
-      </div>
-    </div>
-  );
-}
-
-/* ================= Einstellungen des gewählten Bausteins ================= */
-
-/** Liste: enthält die Zusammenfassung Platzhalter, nur diese zeigen („Firma · Inhaber · Straße …“) – feste Beschriftungen
- *  wie „Inh.“ oder „Steuernr.“ dazwischen machten die Zeile unlesbar. Reiner Text bleibt, wie er ist. */
-function nurPlatzhalter(teile: Textteil[]): Textteil[] {
-  const ph = teile.filter((t) => t.art === 'platzhalter');
-  if (!ph.length) return teile;
-  return ph.flatMap((t, i) => (i ? [{ art: 'text' as const, text: ' · ' }, t] : [t]));
-}
-
-interface KarteProps {
-  art: Belegart;
-  naechsteNummer: string | null;
-  nummernAuto: boolean;
-  firmaOeffnen: () => void;
-  nummerOeffnen: () => void;
-  b: Baustein | undefined;
-  index: number;
-  anzahl: number;
-  /** Pflichtangaben, die ohne den Baustein fehlen würden (nur ein Hinweis); null = keine */
-  pflicht: readonly string[] | null;
-  setze: (key: string, wert: Einstellung) => void;
-  schieben: (richtung: -1 | 1) => void;
-  umschalten: () => void;
-  entfernen: () => void;
-}
-
-function BausteinKarte({ art, naechsteNummer, nummernAuto, firmaOeffnen, nummerOeffnen, b, index, anzahl, pflicht, setze, schieben, umschalten: ausEin, entfernen: weg }: KarteProps) {
-  const felder = useRef<Record<string, FormatEditorHandle | null>>({});
-  if (!b) return null;
-  const def = BAUSTEINE[b.typ];
-  const r = aufloesen(b);
-  const Icon = ICON[b.typ];
-
-  /** Platzhalter an der Schreibmarke des Feldes einfügen (als Chip), danach steht die Marke dahinter. */
-  const platzhalter = (key: string, name: PlatzhalterName) => felder.current[key]?.platzhalter(name);
-
-  return (
-    <div
-      className={`vl-karte ${def.felder.length === 1 && def.felder[0].typ === 'select' ? 'kompakt' : ''}`}
-      aria-label={`Einstellungen: ${def.name}`}
-      role="group"
-    >
-      <div className="vl-karte-kopf" hidden={zusammenfassung(b) === def.beschreibung && !b.aus}>
-        <p className="vl-karte-text">
-          <Icon />
-          {def.beschreibung}
-          {b.aus ? ' – im Blatt ausgeblendet' : ''}
-        </p>
-      </div>
-      <div className="vl-karte-aktionen">
-        <span className="vl-reihe" role="group" aria-label="Reihenfolge" title="Reihenfolge im Blatt">
-          <button type="button" className="icon-btn sm" title="Nach oben" aria-label="Nach oben" disabled={index === 0} onClick={() => schieben(-1)}>
-            <ArrowUp />
-          </button>
-          <button type="button" className="icon-btn sm" title="Nach unten" aria-label="Nach unten" disabled={index >= anzahl - 1} onClick={() => schieben(1)}>
-            <ArrowDown />
-          </button>
-        </span>
-        <span className="spacer" />
-        {b.typ === 'abstand' || b.typ === 'trennlinie' ? null : (
-          <button type="button" className="btn subtle sm" onClick={ausEin}>
-            {b.aus ? <Eye /> : <EyeOff />}
-            {b.aus ? 'Einblenden' : 'Ausblenden'}
-          </button>
+        {laedt ? (
+          <div className="sk vl-sk-blatt" aria-busy="true" aria-label="Beleg wird geladen" />
+        ) : (
+          <TypstVorschau doc={doc} vorlage={vorlage} akzent={accent} maxScale={1.2} className="vl-desk" />
         )}
-        <button type="button" className="btn subtle sm vl-del-btn" onClick={weg}>
-          <X />
-          Entfernen
-        </button>
       </div>
-      {pflicht ? (
-        <p className="vl-pflicht-hinweis">
-          <Asterisk />
-          <span>
-            Druckt die Pflichtangabe {pflicht.map((a) => `„${a}“`).join(', ')} – nur ein Hinweis, du kannst den Baustein trotzdem
-            ausblenden oder entfernen.
-          </span>
-        </p>
-      ) : null}
-      {b.typ === 'anschrift_meta' ? (
-        <MetaEinstellungen r={r} art={art} setze={setze} naechste={naechsteNummer} auto={nummernAuto} nummerOeffnen={nummerOeffnen} />
-      ) : def.felder.length ? (
-        <div className="form">
-          {def.felder.map((f) => {
-            const id = `vl-feld-${f.key}`;
-            if (f.typ === 'toggle') {
-              return (
-                <div key={f.key} className="toggle-row">
-                  <span>{f.label}</span>
-                  <Switch checked={r.an(f.key)} onChange={(an) => setze(f.key, an)} label={f.label} />
-                </div>
-              );
-            }
-            if (f.typ === 'select') {
-              return (
-                <div key={f.key} className="field">
-                  <label htmlFor={id}>{f.label}</label>
-                  <select id={id} className="select" value={r.text(f.key)} onChange={(e) => setze(f.key, e.target.value)}>
-                    {(f.optionen ?? KEINE_OPTIONEN).map(([wert, text]) => (
-                      <option key={wert} value={wert}>
-                        {text}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              );
-            }
-            const merken = (h: FormatEditorHandle | null) => {
-              felder.current[f.key] = h;
-            };
-            return (
-              <div key={f.key} className="field">
-                <label id={`${id}-label`} onClick={() => felder.current[f.key]?.fokus()}>
-                  {f.label}
-                </label>
-                <FormatEditor
-                  ref={merken}
-                  id={id}
-                  wert={r.text(f.key)}
-                  onChange={(w) => setze(f.key, w)}
-                  mehrzeilig={f.typ === 'textarea'}
-                  leiste="fest"
-                  als="div"
-                  label={f.label}
-                  labelledBy={`${id}-label`}
-                  className={f.typ === 'textarea' ? 'textarea' : 'input'}
-                  leerText=""
-                />
-                <details className="vl-ph-wrap">
-                  <summary>Daten einfügen (Kunde, Betrag, Datum …)</summary>
-                  <div className="vl-ph" role="group" aria-label={`Daten in „${f.label}“ einfügen`}>
-                    {PLATZHALTER.map(([name, titel]) => (
-                      <button
-                        key={name}
-                        type="button"
-                        className="chip"
-                        title={`${titel} – wird im Beleg durch den echten Wert ersetzt`}
-                        onMouseDown={(e) => e.preventDefault()}
-                        onClick={() => platzhalter(f.key, name)}
-                      >
-                        {PLATZHALTER_KURZ[name]}
-                      </button>
-                    ))}
-                  </div>
-                </details>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <p className="hint">Dieser Baustein hat keine Einstellungen – er übernimmt die Daten aus dem Beleg und den Firmendaten.</p>
-      )}
-      {def.felder.some((f) => f.typ === 'text' || f.typ === 'textarea') || b.typ === 'fusszeile' ? (
-        <p className="hint vl-firma">
-          <Building2 />
-          <span>
-            Name, Steuernummer, Anschrift, Bankverbindung und Logo trägst du einmal in den{' '}
-            <button type="button" className="link vl-firma-link" onClick={firmaOeffnen}>
-              Firmendaten
-            </button>{' '}
-            ein (dieselben wie unter Einstellungen › Firma); Marken wie <span className="vl-ph-mini">Steuernummer</span> setzen sie in
-            jeden Beleg ein.
-          </span>
-        </p>
-      ) : null}
     </div>
   );
 }
 
-/** Nächste Nummer der Art (bzw. Vorschlag, wenn Belegnummern eingetragen werden) und der Weg zum Nummernformat
- *  (Schublade mit dem Nummernkreis aus den Einstellungen). */
+/** Kurzinfo eines Abschnitts: Platzhalter als ‹Marke› (lesbar, nicht nur über die Farbe). */
+function Kurzinfo({ text }: { text: string }) {
+  return (
+    <>
+      {zerlegen(text).map((t, k) =>
+        t.art === 'text' ? (
+          t.text
+        ) : (
+          <span key={k} className="vl-ph-txt" title="Setzt Kladdy beim Ausstellen ein">
+            {PLATZHALTER_KURZ[t.name]}
+          </span>
+        ),
+      )}
+    </>
+  );
+}
+
+/* ================= Text eines Abschnitts ================= */
+
+function TextFeld({
+  id,
+  label,
+  wert,
+  mehrzeilig,
+  setze,
+  autoFokus,
+}: {
+  id: string;
+  label: string;
+  wert: string;
+  mehrzeilig: boolean;
+  setze: (text: string) => void;
+  autoFokus?: boolean;
+}) {
+  const feld = useRef<FormatEditorHandle | null>(null);
+  const platzhalter = (name: PlatzhalterName) => feld.current?.platzhalter(name);
+  return (
+    <div className="field">
+      <label id={`${id}-label`} onClick={() => feld.current?.fokus()}>
+        {label}
+      </label>
+      <FormatEditor
+        ref={feld}
+        id={id}
+        wert={wert}
+        onChange={setze}
+        mehrzeilig={mehrzeilig}
+        als="div"
+        label={label}
+        labelledBy={`${id}-label`}
+        className={mehrzeilig ? 'textarea' : 'input'}
+        leerText=""
+        autoFokus={autoFokus}
+      />
+      <details className="vl-ph-wrap">
+        <summary>Daten einfügen (Kunde, Betrag, Datum …)</summary>
+        <div className="vl-ph" role="group" aria-label={`Daten in „${label}“ einfügen`}>
+          {PLATZHALTER.map(([name, titel]) => (
+            <button
+              key={name}
+              type="button"
+              className="chip"
+              title={`${titel} – wird im Beleg durch den echten Wert ersetzt`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => platzhalter(name)}
+            >
+              {PLATZHALTER_KURZ[name]}
+            </button>
+          ))}
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/* ================= Design und Gestaltung ================= */
+
+interface DesignKarteProps {
+  art: Belegart;
+  vorlage: BelegVorlage;
+  /** eigene Vorlage (oder schon geändert): Galerie wechselt das Design, sonst zeigt sie das andere */
+  eigen: boolean;
+  accent: string;
+  firma: Firma;
+  ust: UstModus;
+  logoName: string;
+  designKlick: (design: string) => void;
+  gestaltung: (teil: Partial<VorlagenGestaltung>) => void;
+  firmaOeffnen: () => void;
+}
+
+function DesignKarte({ art, vorlage, eigen, accent, firma, ust, logoName, designKlick, gestaltung, firmaOeffnen }: DesignKarteProps) {
+  const designs = designsFuer(art);
+  const g = vorlage.gestaltung;
+  const farbe = g.akzent ?? accent;
+  return (
+    <section className="card reveal" style={reveal(1)}>
+      <div className="card-head">
+        <div>
+          <div className="card-title">
+            <Palette />
+            Design
+          </div>
+          <div className="card-sub">{designFuer(art, vorlage.design).beschreibung}</div>
+        </div>
+      </div>
+      <div className="vl-galerie" role="radiogroup" aria-label="Design">
+        {designs.map((d) => {
+          const an = d.schluessel === vorlage.design;
+          return (
+            <button
+              key={d.schluessel}
+              type="button"
+              role="radio"
+              aria-checked={an}
+              className={`vl-design-kachel${an ? ' on' : ''}`}
+              title={eigen ? `Design „${d.name}“ für diese Vorlage – Abschnitte und Texte bleiben` : `Mitgeliefertes Design „${d.name}“ zeigen`}
+              onClick={() => designKlick(d.schluessel)}
+            >
+              <DesignBild art={art} design={d.schluessel} akzent={accent} firma={firma} ust={ust} />
+              <span className="vl-design-name">
+                {an ? <CircleCheck /> : null}
+                {d.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="form vl-gestaltung">
+        <div className="toggle-row">
+          <span>
+            Logo drucken
+            {!logoName ? (
+              <small className="vl-ab-klein">
+                Noch kein Logo hinterlegt –{' '}
+                <button type="button" className="link vl-firma-link" onClick={firmaOeffnen}>
+                  Firmendaten
+                </button>
+              </small>
+            ) : null}
+          </span>
+          <Switch checked={g.logo} onChange={(an) => gestaltung({ logo: an })} label="Logo drucken" />
+        </div>
+        <div className="toggle-row">
+          <span>
+            Eigene Akzentfarbe
+            <small className="vl-ab-klein">{g.akzent ? 'Nur für diese Vorlage' : 'Aus: die Akzentfarbe der App'}</small>
+          </span>
+          <span className="vl-farbe">
+            {g.akzent ? (
+              <input
+                type="color"
+                className="vl-farbwahl"
+                value={farbe}
+                aria-label="Akzentfarbe der Vorlage"
+                onChange={(e) => gestaltung({ akzent: e.target.value })}
+              />
+            ) : null}
+            <Switch checked={g.akzent !== null} onChange={(an) => gestaltung({ akzent: an ? accent : null })} label="Eigene Akzentfarbe" />
+          </span>
+        </div>
+        <div className="field">
+          <label htmlFor="vl-fusszeile">Eigene Zeile in der Fußzeile</label>
+          <input
+            id="vl-fusszeile"
+            className="input"
+            value={g.fusszeile}
+            maxLength={MAX_FUSSZEILE}
+            placeholder="z. B. Termine nach Vereinbarung · Mo bis Fr 8 bis 17 Uhr"
+            onChange={(e) => gestaltung({ fusszeile: e.target.value })}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** Kleines Bild eines Designs (Typst, erste Seite mit Beispieldaten), je Eingabe einmal gesetzt und gemerkt. */
+const bildCache = new Map<string, Promise<string>>();
+
+function DesignBild({
+  art,
+  design,
+  akzent,
+  firma,
+  ust,
+}: {
+  art: Belegart;
+  design: string;
+  akzent: string;
+  firma: Firma;
+  ust: UstModus;
+}) {
+  const [url, setUrl] = useState<string | null>(null);
+  // nur das Design (App-Farbe, ohne Logo und eigene Fußzeile): die Gestaltung zeigt die große Vorschau
+  const schluessel = JSON.stringify([art, design, akzent, firma.name, ust]);
+  useEffect(() => {
+    if (!inTauri()) return;
+    let weg = false;
+    let svg = bildCache.get(schluessel);
+    if (!svg) {
+      const v = { ...standardVorlageNeu(art, design), gestaltung: { akzent: null, logo: false, fusszeile: '' } };
+      const doc = { ...beispielbeleg(art, firma, ust, heute()), logo: null };
+      svg = belegVorschauTypst(belegDruck(doc, v, { akzent })).then((s) => s[0] ?? '');
+      bildCache.set(schluessel, svg);
+      svg.catch(() => bildCache.delete(schluessel));
+    }
+    let u: string | null = null;
+    svg.then(
+      (s) => {
+        if (weg || !s) return;
+        u = URL.createObjectURL(new Blob([s], { type: 'image/svg+xml' }));
+        setUrl(u);
+      },
+      () => {},
+    );
+    return () => {
+      weg = true;
+      if (u) URL.revokeObjectURL(u);
+    };
+    // gestaltung steckt (soweit fürs Bild nötig) im Schlüssel
+  }, [schluessel]);
+  return (
+    <span className={`vl-design-bild ${art === 'rechnung' || art === 'angebot' ? 'a4' : 'a5'}`}>
+      {url ? <img src={url} alt="" draggable={false} /> : <span className="vl-design-leer">{inTauri() ? 'wird gesetzt …' : ''}</span>}
+    </span>
+  );
+}
+
+/** Nächste Nummer der Art (bzw. Vorschlag, wenn Belegnummern eingetragen werden) und der Weg zum Nummernformat. */
 function NummerHinweis({ art, naechste, auto, oeffnen }: { art: Belegart; naechste: string | null; auto: boolean; oeffnen: () => void }) {
   if (!naechste) return null;
   return (
@@ -1640,110 +1678,11 @@ function NummerHinweis({ art, naechste, auto, oeffnen }: { art: Belegart; naechs
   );
 }
 
-/** Einstellungen „Anschrift & Belegdaten“: je Angabe anzeigen, eigene Beschriftung (leer = Standard der Art),
- *  Reihenfolge (↑/↓), dazu das Datumsformat. Gespeichert wie jede Einstellung (meta.ts, Autosave, Protokoll). */
-function MetaEinstellungen({
-  r,
-  art,
-  setze,
-  naechste,
-  auto,
-  nummerOeffnen,
-}: {
-  r: Aufgeloest;
-  art: Belegart;
-  setze: (key: string, wert: Einstellung) => void;
-  naechste: string | null;
-  /** „Belegnummern automatisch vergeben“ – sonst ist `naechste` nur der Vorschlag */
-  auto: boolean;
-  nummerOeffnen: () => void;
-}) {
-  const reihenfolge = metaReihenfolge(r.text('reihenfolge'));
-  const schieben = (k: MetaAngabe, richtung: -1 | 1) => setze('reihenfolge', metaVerschieben(r.text('reihenfolge'), k, richtung));
-  const datum = BAUSTEINE.anschrift_meta.felder.find((f) => f.key === 'datumsformat');
-  return (
-    <div className="form">
-      <div className="field">
-        <span className="vl-meta-titel" id="vl-meta-titel">
-          Angaben rechts neben dem Empfänger
-        </span>
-        <ul className="vl-meta-liste" aria-labelledby="vl-meta-titel">
-          {reihenfolge.map((k, i) => {
-            const nie = k === 'leistung' && art === 'angebot';
-            const name = META_NAME[k];
-            const standard = metaStandardLabel(k, art);
-            return (
-              <li key={k} className={r.an(k) && !nie ? undefined : 'aus'}>
-                <Switch checked={r.an(k)} onChange={(an) => setze(k, an)} label={`${name} drucken`} />
-                <input
-                  className="input"
-                  value={klartext(r.text(labelKey(k)))}
-                  placeholder={standard}
-                  aria-label={`Beschriftung „${name}“ (leer = ${standard})`}
-                  title={nie ? 'Steht nicht auf Angeboten' : `${name}: eigene Beschriftung, leer = „${standard}“`}
-                  spellCheck={false}
-                  onChange={(e) => setze(labelKey(k), e.target.value)}
-                />
-                <span className="vl-reihe" role="group" aria-label={`Reihenfolge „${name}“`}>
-                  <button type="button" className="icon-btn sm" title="Nach oben" aria-label={`„${name}“ nach oben`} disabled={i === 0} onClick={() => schieben(k, -1)}>
-                    <ArrowUp />
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn sm"
-                    title="Nach unten"
-                    aria-label={`„${name}“ nach unten`}
-                    disabled={i === reihenfolge.length - 1}
-                    onClick={() => schieben(k, 1)}
-                  >
-                    <ArrowDown />
-                  </button>
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-        <p className="hint">
-          Leere Beschriftung = Standard (z. B. „{metaStandardLabel('nr', art)}“). Fett oder kursiv: im Blatt auf die Beschriftung
-          klicken.{art === 'angebot' ? ' Das Leistungsdatum steht nicht auf Angeboten.' : ''}
-        </p>
-      </div>
-      {datum ? (
-        <div className="field">
-          <label htmlFor="vl-feld-datumsformat">{datum.label}</label>
-          <select id="vl-feld-datumsformat" className="select" value={r.text('datumsformat')} onChange={(e) => setze('datumsformat', e.target.value)}>
-            {(datum.optionen ?? KEINE_OPTIONEN).map(([wert, text]) => (
-              <option key={wert} value={wert}>
-                {text}
-              </option>
-            ))}
-          </select>
-        </div>
-      ) : null}
-      {naechste ? (
-        <p className="hint vl-firma">
-          <Hash />
-          <span>
-            {auto ? `Nächste ${NUMMER_NAMEN[art]}` : 'Vorschlag'}: <span className="mono">{naechste}</span> ·{' '}
-            <button type="button" className="link vl-firma-link" onClick={nummerOeffnen}>
-              Nummernformat ändern …
-            </button>
-          </span>
-        </p>
-      ) : null}
-    </div>
-  );
-}
-
 /* ================= Pflichtangaben-Check (§2.3) ================= */
 
 function PflichtKarte({ art, liste, eigeneFirma, quelle }: { art: Belegart; liste: readonly Pflichtangabe[]; eigeneFirma: boolean; quelle: Vorschauquelle }) {
   const fehlt = liste.filter((p) => !p.ok).length;
-  const stand = fehlt
-    ? `${fehlt} ${fehlt === 1 ? 'Angabe fehlt' : 'Angaben fehlen'}`
-    : quelle === 'blanko'
-      ? 'alle Felder vorgesehen'
-      : 'alles drin';
+  const stand = fehlt ? `${fehlt} ${fehlt === 1 ? 'Angabe fehlt' : 'Angaben fehlen'}` : quelle === 'blanko' ? 'alle Felder vorgesehen' : 'alles drin';
   return (
     <details className="card reveal vl-check-karte" style={reveal(3)} open={fehlt > 0}>
       <summary className="card-head">
@@ -1776,60 +1715,8 @@ function PflichtKarte({ art, liste, eigeneFirma, quelle }: { art: Belegart; list
           : quelle === 'beleg'
             ? 'Geprüft mit dem letzten Beleg'
             : `Geprüft mit Beispieldaten und ${eigeneFirma ? 'deinen Firmendaten' : 'einer Beispielfirma'}`}{' '}
-        – es zählt nur, was die Bausteine auch drucken.
+        – es zählt nur, was das Design mit diesen Abschnitten druckt.
       </p>
     </details>
-  );
-}
-
-/* ================= PDF-Hinweis und LaTeX-Ansicht ================= */
-
-function PdfHinweis({ pdf, schliessen }: { pdf: Exclude<PdfLauf, null>; schliessen: () => void }) {
-  if (pdf.status === 'laeuft') {
-    return (
-      <p className="hint vl-pdf-hinweis" role="status">
-        Setze das PDF … Beim ersten Mal lädt Tectonic einmalig die TeX-Pakete aus dem Netz, das kann einige Minuten dauern.
-      </p>
-    );
-  }
-  return (
-    <div className="set-note warn vl-pdf-fehler" role="alert">
-      <TriangleAlert />
-      <span>
-        <b>{pdf.meldung}</b>
-        {pdf.zeilen.length > 0 && (
-          <ul className="tb-fehler">
-            {pdf.zeilen.map((z, i) => (
-              <li key={i}>{z}</li>
-            ))}
-          </ul>
-        )}
-        {pdf.log && (
-          <details className="tb-log">
-            <summary>Protokoll von Tectonic</summary>
-            <pre className="mono">{pdf.log}</pre>
-          </details>
-        )}
-      </span>
-      <button type="button" className="icon-btn sm" title="Schließen" aria-label="Hinweis schließen" onClick={schliessen}>
-        <X />
-      </button>
-    </div>
-  );
-}
-
-function LatexAnsicht({ art, bausteine, accent, blanko }: { art: Belegart; bausteine: readonly Baustein[]; accent: string; blanko: boolean }) {
-  const teile = useMemo(() => texTeile(mainTex(art, bausteine, accent, { blanko }).tex), [art, bausteine, accent, blanko]);
-  return (
-    <section className="card flush vl-latex">
-      <div className="set-note">
-        <Info />
-        <span>
-          <b>Automatisch aus den Bausteinen erzeugt</b> – nur zum Lesen. Die Werte des Belegs stehen getrennt in daten.tex; Tectonic setzt
-          beides zum PDF.
-        </span>
-      </div>
-      <pre className="vl-code">{teile.map((t, i) => (t.art === 'text' ? t.text : <span key={i} className={TX_KLASSE[t.art]}>{t.text}</span>))}</pre>
-    </section>
   );
 }

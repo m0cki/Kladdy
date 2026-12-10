@@ -153,10 +153,6 @@ jobs:
       - name: Abhängigkeiten installieren
         run: npm ci
 
-      # Tectonic als Sidecar (§3.2). beforeBuildCommand holt es ebenfalls, hier vorab mit klarer Fehlermeldung.
-      - name: Tectonic-Sidecar
-        run: bash scripts/tectonic-holen.sh aarch64-apple-darwin
-
       # Datensicherheit (ANLEITUNG §5): Leiter-Test (eingefrorene Datenbanken überleben alle Migrationen), Prüfsummen und
       # Prüfregeln der Migrationen, Sicherungen. Läuft auf genau diesem Commit, auch wenn die CI Rust übersprungen hat.
       # Schlägt etwas fehl, wird weder getaggt noch gebaut. (dist/ braucht generate_context! zum Kompilieren.)

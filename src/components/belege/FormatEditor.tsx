@@ -1,9 +1,7 @@
 /* Kleiner Text-Editor mit Formatierung für Texte der Bausteine (ANLEITUNG §7.0 „Formatierung“): fett, kursiv,
  * unterstrichen und Platzhalter als Chips. Gespeichert wird Markup (<b>, <i>, <u>; lib/vorlagen/formatierung.ts).
- * - Im Blatt der Vorlagen-Seite (Blatt.tsx, `leiste="schwebend"`): ersetzt den angeklickten Text an derselben Stelle,
- *   die Leiste schwebt darüber (Portal, damit sie nicht mitskaliert oder abgeschnitten wird). Esc, Klick daneben und bei
- *   einzeiligen Feldern Enter beenden das Bearbeiten.
- * - In der Einstellungskarte (`leiste="fest"`): Leiste über dem Feld.
+ * - Leiste über dem Feld (Abschnitte-Editor der Vorlagen-Seite). Esc und bei einzeiligen Feldern Enter beenden das
+ *   Bearbeiten (`onEnde`, sonst verliert das Feld den Fokus).
  * - contenteditable ohne React-Kinder: Der DOM wird nur neu aufgebaut, wenn der Wert von außen kommt oder der Editor
  *   selbst formatiert, löscht oder einfügt – beim Tippen nie, damit die Schreibmarke nicht springt. Jede Eingabe wird
  *   gelesen (lib/vorlagen/editordom.ts), in die feste Form gebracht und gemeldet.
@@ -12,7 +10,6 @@
  * Stile: styles/vorlagen.css (.fe-*) */
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type HTMLAttributes, type KeyboardEvent, type Ref, type RefObject } from 'react';
 import { PLATZHALTER_KURZ } from '../../lib/vorlagen/dokument';
-import { createPortal } from 'react-dom';
 import { domStelle, istKanonisch, lesen, type Knoten } from '../../lib/vorlagen/editordom';
 import {
   OHNE_STIL,
@@ -40,14 +37,11 @@ export interface FormatEditorHandle {
 export interface FormatEditorProps {
   wert: string;
   onChange: (wert: string) => void;
-  /** Enter = neue Zeile (sonst beendet Enter im Blatt das Bearbeiten) */
+  /** Enter = neue Zeile (sonst beendet Enter das Bearbeiten) */
   mehrzeilig: boolean;
-  leiste: 'schwebend' | 'fest';
   /** Esc, Klick daneben, Enter (einzeilig) */
   onEnde?: () => void;
   autoFokus?: boolean;
-  /** Klickpunkt, an dem die Schreibmarke beim Öffnen landen soll */
-  klick?: { x: number; y: number } | null;
   als?: 'span' | 'div';
   id?: string;
   label: string;
@@ -120,10 +114,8 @@ export function FormatEditor({
   wert,
   onChange,
   mehrzeilig,
-  leiste,
   onEnde,
   autoFokus = false,
-  klick = null,
   als = 'span',
   id,
   label,
@@ -133,7 +125,6 @@ export function FormatEditor({
   ref,
 }: FormatEditorProps) {
   const el = useRef<HTMLElement>(null);
-  const leisteRef = useRef<HTMLDivElement>(null);
   /** Wert, den der DOM gerade zeigt (zuletzt gemeldet oder von außen gesetzt) */
   const letzter = useRef<string | null>(null);
   const melde = useRef(onChange);
@@ -148,7 +139,6 @@ export function FormatEditor({
   const letzteAuswahl = useRef<{ a: number; b: number } | null>(null);
   const [aktiv, setAktiv] = useState<Stil>(OHNE_STIL);
   const [fokus, setFokus] = useState(false);
-  const [lage, setLage] = useState<{ top: number; left: number } | null>(null);
 
   const einzeilig = (markup: string) => (mehrzeilig ? markup : markup.replace(/\n/g, ' '));
 
@@ -198,18 +188,6 @@ export function FormatEditor({
     letzteAuswahl.current = { a, b };
   };
 
-  const position = () => {
-    const root = el.current;
-    if (leiste !== 'schwebend' || !root) return;
-    const r = root.getBoundingClientRect();
-    const h = leisteRef.current?.offsetHeight ?? 34;
-    const w = leisteRef.current?.offsetWidth ?? 110;
-    let top = r.top - h - 8;
-    if (top < 4) top = r.bottom + 8;
-    const left = Math.max(4, Math.min(r.left, window.innerWidth - w - 4));
-    setLage((p) => (p && p.top === top && p.left === left ? p : { top, left }));
-  };
-
   /** Neuer Stand: in den Verlauf (Tippen zusammengefasst) und melden, wenn er sich geändert hat. */
   const merken = (markup: string, a: number, b: number, art: string) => {
     const v = verlauf.current;
@@ -228,7 +206,6 @@ export function FormatEditor({
       letzter.current = markup;
       melde.current(markup);
     }
-    position();
   };
 
   /** Ergebnis eines eigenen Bearbeitungsschritts: DOM neu, Auswahl setzen, melden. */
@@ -324,20 +301,13 @@ export function FormatEditor({
     letzteAuswahl.current = null;
   }, [wert]);
 
-  // Öffnen im Blatt: Fokus und Schreibmarke an der angeklickten Stelle (sonst am Ende)
+  // autoFokus: beim Öffnen Fokus und Schreibmarke ans Ende
   useLayoutEffect(() => {
     const root = el.current;
     if (!autoFokus || !root) return;
     root.focus({ preventScroll: true });
-    const sel = window.getSelection();
-    const r = klick && typeof document.caretRangeFromPoint === 'function' ? document.caretRangeFromPoint(klick.x, klick.y) : null;
-    if (r && sel && root.contains(r.startContainer)) {
-      sel.removeAllRanges();
-      sel.addRange(r);
-    } else {
-      const n = laenge(lesen(alsKnoten(root)).laeufe);
-      setzeAuswahl(n, n);
-    }
+    const n = laenge(lesen(alsKnoten(root)).laeufe);
+    setzeAuswahl(n, n);
     // nur beim Öffnen
   }, []);
 
@@ -391,21 +361,13 @@ export function FormatEditor({
     return () => root.removeEventListener('beforeinput', vorEingabe);
   });
 
-  // Leiste: Zustand an der Schreibmarke, Lage beim Blättern
+  // Leiste: Zustand an der Schreibmarke
   useEffect(() => {
     if (!fokus) return;
     const auswahlNeu = () => stand();
-    const neuLegen = () => position();
     document.addEventListener('selectionchange', auswahlNeu);
-    window.addEventListener('scroll', neuLegen, true);
-    window.addEventListener('resize', neuLegen);
-    position();
     stand();
-    return () => {
-      document.removeEventListener('selectionchange', auswahlNeu);
-      window.removeEventListener('scroll', neuLegen, true);
-      window.removeEventListener('resize', neuLegen);
-    };
+    return () => document.removeEventListener('selectionchange', auswahlNeu);
   });
 
   const eingabe = (e: FormEvent<HTMLElement>) => {
@@ -474,11 +436,9 @@ export function FormatEditor({
 
   const knopfLeiste = (
     <div
-      ref={leisteRef}
-      className={`fe-leiste ${leiste}`}
+      className="fe-leiste fest"
       role="toolbar"
       aria-label={`Formatierung: ${label}`}
-      style={leiste === 'schwebend' ? (lage ? { top: lage.top, left: lage.left } : { visibility: 'hidden' }) : undefined}
       // Klicks auf die Leiste nehmen dem Text nie den Fokus
       onPointerDown={(e) => e.preventDefault()}
       onMouseDown={(e) => e.preventDefault()}
@@ -522,7 +482,7 @@ export function FormatEditor({
       setFokus(false);
       beende.current?.();
     },
-    // Klick ins Feld wählt im Blatt nicht noch einmal (der Baustein ist schon gewählt)
+    // Klick ins Feld nicht an umgebende Klickflächen weiterreichen
     onClick: (e) => e.stopPropagation(),
   };
   const feld =
@@ -532,18 +492,10 @@ export function FormatEditor({
       <span ref={el as RefObject<HTMLSpanElement | null>} {...eigenschaften} />
     );
 
-  if (leiste === 'fest') {
-    return (
-      <div className="fe-feld">
-        {knopfLeiste}
-        {feld}
-      </div>
-    );
-  }
   return (
-    <>
+    <div className="fe-feld">
+      {knopfLeiste}
       {feld}
-      {fokus && createPortal(knopfLeiste, document.body)}
-    </>
+    </div>
   );
 }

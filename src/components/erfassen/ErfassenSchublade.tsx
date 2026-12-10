@@ -8,9 +8,11 @@
  * beim Speichern als `belege` mit; bei gesperrten Einträgen (festgeschrieben) nur über „Beleg anhängen“ (beleg_anhaengen).
  * Neue Einnahme: „Beleg zum Ertrag“ (BelegZumErtrag.tsx, lib/ertrag.ts) – Beleg erstellen stellt Quittung bzw. Rechnung
  * samt Einnahme in EINER Transaktion aus (beleg_ausstellen), „Offene Rechnung zuordnen“ bucht deren Zahlung
- * (beleg_bezahlt), „Ohne eigenen Beleg“ ist die einfache Einnahme (buchung_anlegen). Bei „Beleg erstellen“ ersetzen die
- * Positionen die Beschreibung (der Betrag oben ist ihre Summe, bei genau einer Position direkt eingebbar), unter dem
- * Datum stehen Leistungsdatum und Zahlungsziel (BelegDatumFelder), daneben auf Wunsch die Live-Vorschau des Belegs.
+ * (beleg_bezahlt), „Ohne eigenen Beleg“ ist die einfache Einnahme (buchung_anlegen). Bei „Beleg erstellen“ stehen oben
+ * links die Positionen samt Gesamtbetrag an Stelle von Betrag und Beschreibung (BelegPositionen; gebucht wird der
+ * Gesamtbetrag, Wechsel über zuPositionen/betragAusPositionen), unter dem Datum Leistungsdatum und Zahlungsziel
+ * (BelegDatumFelder), unter „Kunde“ die Anschrift (BelegAnschrift); rechts nur Zahlungsweg, Weg, Art, Vorlage, Status,
+ * Nummer (Entscheidung vom 01.12.2026), daneben auf Wunsch die Live-Vorschau des Belegs.
  * Belegerkennung: useBelegErkennung (BelegErkennung.tsx) füllt leere Felder, zeigt oben die Zusammenfassung und an den
  * Feldern „aus PDF“ / „aus Dateiname“.
  * Termin bzw. vorbereiteter Beleg (Vorbelegung `termin`/`entwurf`, §6.5): oben eine Hinweiszeile; „Beleg erstellen“ stellt
@@ -77,8 +79,7 @@ import { datenbankVerfuegbar } from '../../lib/db';
 import { belegeLeeren, erfassenFertig, erfassenSchliessen, useErfassen, type Vorbelegung } from '../../lib/erfassen';
 import {
   belegVorbereiten,
-  betragEingebbar,
-  betragInPosition,
+  betragAusPositionen,
   ertragBuchungstext,
   ertragNachtraeglich,
   ertragOeffnen,
@@ -87,7 +88,6 @@ import {
   ertragSchluessel,
   ertragStart,
   ertragSumme,
-  positionenAusBuchung,
   maskenPfad,
   maskenZustand,
   naechsteBelegNummer,
@@ -95,6 +95,7 @@ import {
   papierGewaehlt,
   rechnungOffen,
   summenAbweichung,
+  zuPositionen,
   type BelegVorbereitet,
   type Ertrag,
   type ErtragFehler,
@@ -131,8 +132,8 @@ import { KategorieIcon, ZAHLUNGSWEG_ICON } from '../buchungen/Symbole';
 import { BelegDropzone, VorgemerkteBelege, VorhandeneBelege, useBelegeZuBuchung } from '../belege/BelegDateien';
 import { belegDialog } from '../belege/BelegDialog';
 import { loeschDialog } from '../buchungen/LoeschDialog';
-import { BlattVorschau } from '../belege/Blatt';
-import { BelegDatumFelder, BelegZumErtrag } from './BelegZumErtrag';
+import { TypstVorschau } from '../belege/TypstVorschau';
+import { BelegAnschrift, BelegDatumFelder, BelegPositionen, BelegZumErtrag } from './BelegZumErtrag';
 import { useBelegErkennung, type ErkennungAnsicht } from './BelegErkennung';
 
 interface Stamm {
@@ -256,11 +257,13 @@ function vorschauMerken(an: boolean): void {
   }
 }
 
-/** „Beleg erstellen“: Betrag und Beschreibung der Buchung wandern in die einzige Position, der Betrag ist dann die Summe. */
-function zumBeleg(f: Formular, e: Ertrag): { positionen: PositionFormular[]; betrag: string } {
-  const positionen = positionenAusBuchung(e, f);
-  const summe = ertragSumme({ positionen });
-  return { positionen, betrag: summe > 0 ? betragAlsEingabe(summe) : '' };
+/** Wohin der Fokus zum Betrag geht: das Betragsfeld, bei „Beleg erstellen“ (Positionen an seiner Stelle, id am Kasten)
+ *  die erste noch leere Beschreibung bzw. der erste leere Preis, sonst die erste Beschreibung. */
+function betragFokus(): HTMLInputElement | null {
+  const el = document.getElementById('bf-betrag');
+  if (!el || el instanceof HTMLInputElement) return el;
+  const felder = [...el.querySelectorAll<HTMLInputElement>('.bl-pos-text, .bl-pos .money')];
+  return felder.find((x) => !x.value.trim()) ?? felder[0] ?? null;
 }
 
 type Ladezustand = { status: 'laden' } | { status: 'ohne-db' } | { status: 'fehler'; fehler: string } | { status: 'ok' };
@@ -345,7 +348,7 @@ export function ErfassenSchublade() {
       const e1: Ertrag = esOk ? e0 : { ...e0, weg: 'ohne' };
       // Ein- & Ausgänge › „Beleg erstellen“ an der Zeile: gleich mit der Position aus Betrag und Text der Buchung
       const vorwahl = auftrag.art === 'bearbeiten' && nachholbar && esOk ? auftrag.beleg : undefined;
-      const e: Ertrag = vorwahl ? { ...e1, art: vorwahl, weg: 'beleg', positionen: zumBeleg(f0, e1).positionen } : e1;
+      const e: Ertrag = vorwahl ? { ...e1, art: vorwahl, weg: 'beleg', positionen: zuPositionen(e1, f0).positionen } : e1;
       // „Beleg erstellen“: der Betrag ist die Summe der Positionen
       const summe = !z && f0.typ === 'einnahme' && e.weg === 'beleg' ? ertragSumme(e) : 0;
       const f: Formular = summe > 0 ? { ...f0, betrag: betragAlsEingabe(summe) } : f0;
@@ -421,7 +424,7 @@ export function ErfassenSchublade() {
   useEffect(() => {
     if (laden.status !== 'ok' || nurLesen) return;
     const t = setTimeout(() => {
-      const el = document.getElementById('bf-betrag') as HTMLInputElement | null;
+      const el = betragFokus();
       el?.focus({ preventScroll: true });
       if (bearbeitung) el?.select();
     }, 260);
@@ -487,7 +490,7 @@ export function ErfassenSchublade() {
         setKatVorschlag(false);
         setKatGewaehlt(false);
         document.querySelector('.bu-drawer .drawer-body')?.scrollTo({ top: 0 });
-        setTimeout(() => document.getElementById('bf-betrag')?.focus({ preventScroll: true }), 30);
+        setTimeout(() => betragFokus()?.focus({ preventScroll: true }), 30);
       };
 
       /* Offene Rechnung zuordnen: Betrag, Text und Kunde kommen aus der Rechnung – hier zählt nur das Zahlungsdatum */
@@ -554,7 +557,7 @@ export function ErfassenSchublade() {
         if (erstes) {
           const el = document.getElementById(`bf-${erstes}`);
           if (erstes === 'privat') (el?.closest('details') as HTMLDetailsElement | null)?.setAttribute('open', '');
-          (el?.matches('input') ? el : el?.querySelector<HTMLElement>('button'))?.focus();
+          (erstes === 'betrag' ? betragFokus() : el?.matches('input') ? el : el?.querySelector<HTMLElement>('button'))?.focus();
           wackeln(el?.closest('.field') ?? null);
         } else wackeln(document.querySelector(ef?.feld === 'positionen' ? '.bu-drawer .bu-pos' : '.bu-drawer .bu-scan'));
         return;
@@ -608,7 +611,7 @@ export function ErfassenSchublade() {
         try {
           const res = await belegZuBuchung(zeile.id, geaendert ? r.daten : null, v.daten, {
             dokument: { ...v.dokument, akzent: akzentPapier(ui.settings) },
-            bausteine: v.gedruckt,
+            vorlage: v.vorlage,
             kategorie_id: r.daten.kategorie_id,
             heute: h,
             eigene_nummer: v.formular.eigeneNummer,
@@ -681,7 +684,7 @@ export function ErfassenSchublade() {
         try {
           const res = await belegAusstellen(entwurfId, v.daten, {
             dokument: { ...v.dokument, akzent: akzentPapier(ui.settings) },
-            bausteine: v.gedruckt,
+            vorlage: v.vorlage,
             kategorie_id: r.daten.kategorie_id,
             heute: h,
             eigene_nummer: v.formular.eigeneNummer,
@@ -840,7 +843,7 @@ export function ErfassenSchublade() {
     if (re) setForm((f) => (f && f.belegnummer.trim() === re.nummer ? { ...f, belegnummer: '' } : f));
     if (w === 'beleg' && form) {
       // Betrag und Beschreibung wandern in die Position, der Betrag oben ist ab jetzt deren Summe
-      const z = zumBeleg(form, ertrag);
+      const z = zuPositionen(ertrag, form);
       setErtrag({ weg: w, offenId: null, positionen: z.positionen });
       // nachträglich bleibt der Betrag der Einnahme stehen – die Positionen müssen ihn ergeben
       if (!nachtraeglich) setForm((f) => (f ? { ...f, betrag: z.betrag } : f));
@@ -855,11 +858,13 @@ export function ErfassenSchublade() {
   const onPositionen = (positionen: PositionFormular[]) => {
     setErtrag({ positionen });
     if (nachtraeglich) return; // der Betrag der Einnahme wird nie still angepasst
-    const summe = ertragSumme({ positionen });
-    setForm((f) => (f ? { ...f, betrag: summe > 0 ? betragAlsEingabe(summe) : '' } : f));
+    // „Beleg erstellen“: kein eigenes Betragsfeld – gebucht wird der Gesamtbetrag
+    const betrag = betragAusPositionen({ positionen });
+    setForm((f) => (f ? { ...f, betrag } : f));
     fehlerWeg('betrag');
   };
   // Live-Vorschau: der Beleg, wie er jetzt ausgestellt würde (Fehler beim Rechnen ⇒ keine Vorschau)
+  const papierAkzent = useUi((s) => akzentPapier(s.settings));
   const vorbereitet: BelegVorbereitet | null = useMemo(() => {
     if (weg !== 'beleg' || !ertragStamm || !form) return null;
     try {
@@ -991,7 +996,6 @@ export function ErfassenSchublade() {
                   nimmtBelege={nimmtBelege}
                   fehler={ertragFehler}
                   vorbereitet={vorbereitet}
-                  onPositionen={onPositionen}
                   vorschau={vorschau}
                   onVorschau={setVorschau}
                   onWeg={onWeg}
@@ -1002,12 +1006,20 @@ export function ErfassenSchublade() {
               ) : null
             }
             nachtraeglich={nachtraeglich}
-            betragNurSumme={weg === 'beleg' && !nachtraeglich && !betragEingebbar(ertrag)}
-            onBetrag={
-              weg === 'beleg' && !nachtraeglich
-                ? (eingabe) => setErtragWert((e) => ({ ...e, positionen: betragInPosition(e, eingabe) }))
-                : undefined
+            positionenBereich={
+              weg === 'beleg' && ertragStamm ? (
+                <BelegPositionen
+                  form={form}
+                  ertrag={ertrag}
+                  stamm={ertragStamm}
+                  onPositionen={onPositionen}
+                  fehler={ertragFehler}
+                  betragFehler={nachtraeglich ? undefined : fehler.betrag}
+                  buchung={nachtraeglich && zeile ? zeile.nummer : null}
+                />
+              ) : null
             }
+            anschriftBereich={weg === 'beleg' && ertragStamm ? <BelegAnschrift form={form} ertrag={ertrag} setErtrag={setErtrag} stamm={ertragStamm} /> : null}
             datumZusatz={
               weg === 'beleg' && ertragStamm ? (
                 <BelegDatumFelder form={form} ertrag={ertrag} setErtrag={setErtrag} zielStandard={ertragStamm.zahlungszielTage} nachtraeglich={nachtraeglich} />
@@ -1020,7 +1032,7 @@ export function ErfassenSchublade() {
                     <span>Vorschau</span>
                     <small>so wird der Beleg gedruckt</small>
                   </div>
-                  <BlattVorschau doc={vorbereitet.dokument} bausteine={vorbereitet.gedruckt} maxScale={0.75} />
+                  <TypstVorschau doc={vorbereitet.dokument} vorlage={vorbereitet.vorlage} akzent={papierAkzent} maxScale={0.75} />
                   {vorbereitet.fehlt.length ? (
                     <p className="hint warn">
                       <TriangleAlert />
@@ -1043,7 +1055,7 @@ export function ErfassenSchublade() {
             }
             onTyp={(t) => {
               if (t === 'einnahme' && form.typ !== t && !bearbeitung && ertrag.weg === 'beleg') {
-                const zb = zumBeleg(form, ertrag);
+                const zb = zuPositionen(ertrag, form);
                 setErtrag({ positionen: zb.positionen });
                 setForm((f) => (f ? { ...f, betrag: zb.betrag } : f));
               }
@@ -1114,10 +1126,11 @@ interface InhaltProps {
   terminHinweis: ReactNode;
   /** Buchung bearbeiten einer Einnahme ohne eigenen Beleg: der Beleg lässt sich nachträglich erstellen */
   nachtraeglich: boolean;
-  /** „Beleg erstellen“ mit mehreren Positionen (bzw. Menge ≠ 1): der Betrag zeigt nur ihre Summe */
-  betragNurSumme: boolean;
-  /** „Beleg erstellen“ mit einer Position: Eingabe im Betrag füllt deren Preis */
-  onBetrag?: (eingabe: string) => void;
+  /** „Beleg erstellen“: Positionen mit Gesamtbetrag (BelegPositionen) an Stelle des Betragsfelds; nachträglich unter dem
+   *  Betrag der Einnahme */
+  positionenBereich: ReactNode;
+  /** „Beleg erstellen“: Anschrift des Kunden (BelegAnschrift), direkt unter „Kunde“ */
+  anschriftBereich: ReactNode;
   /** Felder unter dem Datum (Leistungsdatum, Zahlungsziel – BelegDatumFelder) */
   datumZusatz: ReactNode;
   /** Live-Vorschau des Belegs als dritte Spalte */
@@ -1139,7 +1152,7 @@ const TIP_NR = 'Bei Ausgaben die Rechnungs- oder Bonnummer des Geschäfts. Bei E
 
 function FormularInhalt(props: InhaltProps) {
   const { form, stamm, zeile, sp, belege, nimmtBelege, fehler, katVorschlag, erkannt, set, fehlerWeg, onTyp, onKategorie, vorschlagen } = props;
-  const { weg, belegArt, offenRechnung, ertragBereich, onEigenbeleg, terminHinweis, nachtraeglich, betragNurSumme, onBetrag, datumZusatz, vorschauSpalte } = props;
+  const { weg, belegArt, offenRechnung, ertragBereich, onEigenbeleg, terminHinweis, nachtraeglich, positionenBereich, anschriftBereich, datumZusatz, vorschauSpalte } = props;
   const { pathname } = useLocation();
   const seiteZeitraum = useUi((s) => s.zeitraum);
   const ro = sp !== null;
@@ -1253,51 +1266,44 @@ function FormularInhalt(props: InhaltProps) {
             },
           ]}
         />
-        <div className="field">
-          <label className="field-label" htmlFor="bf-betrag">
-            Betrag
-            {erkannt.marke('betrag')}
-          </label>
-          <div className="input-wrap">
-            <input
-              id="bf-betrag"
-              className={`input money-input ${fehler.betrag ? 'invalid' : ''}`}
-              inputMode="decimal"
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="0,00"
-              value={form.betrag}
-              readOnly={ro || zuordnen || betragNurSumme}
-              title={betragNurSumme ? 'Summe der Positionen – ändern bei den Positionen' : undefined}
-              onChange={(e) => {
-                set('betrag', e.target.value);
-                fehlerWeg('betrag');
-                onBetrag?.(e.target.value);
-              }}
-              onBlur={(e) => {
-                if (betragNurSumme) return;
-                const c = parseBetrag(e.target.value);
-                if (c !== null && c > 0) {
-                  set('betrag', betragAlsEingabe(c));
-                  onBetrag?.(betragAlsEingabe(c));
-                }
-              }}
-            />
-            <span className="suffix">€</span>
+        {/* „Beleg erstellen“: die Positionen stehen an Stelle des Betrags, gebucht wird ihr Gesamtbetrag (Entscheidung vom
+            01.12.2026); nachträglich bleibt der Betrag der Einnahme darüber stehen */}
+        {positionenBereich && !nachtraeglich ? (
+          positionenBereich
+        ) : (
+          <div className="field">
+            <label className="field-label" htmlFor="bf-betrag">
+              Betrag
+              {erkannt.marke('betrag')}
+            </label>
+            <div className="input-wrap">
+              <input
+                id="bf-betrag"
+                className={`input money-input ${fehler.betrag ? 'invalid' : ''}`}
+                inputMode="decimal"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="0,00"
+                value={form.betrag}
+                readOnly={ro || zuordnen}
+                onChange={(e) => {
+                  set('betrag', e.target.value);
+                  fehlerWeg('betrag');
+                }}
+                onBlur={(e) => {
+                  const c = parseBetrag(e.target.value);
+                  if (c !== null && c > 0) set('betrag', betragAlsEingabe(c));
+                }}
+              />
+              <span className="suffix">€</span>
+            </div>
+            <Fehler text={fehler.betrag} />
+            {betragHint && !fehler.betrag ? <p className="hint">{betragHint}</p> : null}
+            {zuordnen && !ro ? <p className="hint">Betrag der gewählten Rechnung – gebucht wird die Rechnungssumme.</p> : null}
+            {weg === 'beleg' && nachtraeglich && !ro && !fehler.betrag ? <p className="hint">Betrag der Einnahme – die Positionen darunter müssen ihn genau ergeben.</p> : null}
           </div>
-          <Fehler text={fehler.betrag} />
-          {betragHint && !fehler.betrag ? <p className="hint">{betragHint}</p> : null}
-          {zuordnen && !ro ? <p className="hint">Betrag der gewählten Rechnung – gebucht wird die Rechnungssumme.</p> : null}
-          {weg === 'beleg' && !ro && !fehler.betrag ? (
-            <p className="hint">
-              {nachtraeglich
-                ? 'Betrag der Einnahme – die Positionen müssen ihn genau ergeben.'
-                : betragNurSumme
-                  ? 'Summe der Positionen – gebucht wird diese Summe.'
-                  : 'Steht als Preis in der Position – weitere Positionen beim Beleg.'}
-            </p>
-          ) : null}
-        </div>
+        )}
+        {positionenBereich && nachtraeglich ? positionenBereich : null}
         {!zuordnen && (kats.length > 1 || (kat && kat.typ !== typ)) ? (
           <div className="field">
             <span className="field-label">
@@ -1460,6 +1466,7 @@ function FormularInhalt(props: InhaltProps) {
               <Fehler text={fehler.wer} />
             </div>
           )}
+          {ausgabe ? null : anschriftBereich}
         </div>
         {ausgabe ? (
           <details className="bu-more" open={Boolean(privatProzent(form.privat)) || Boolean(fehler.privat)}>

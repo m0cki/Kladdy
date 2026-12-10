@@ -9,7 +9,7 @@
  * („Buchung bearbeiten“): ertragNachtraeglich, summenAbweichung, ausgestellt über beleg_zu_buchung.
  * Tests: ertrag.test.ts */
 import { kundeAufloesen, type Formular, type Zahlungsart } from './buchungen';
-import { formatBetrag, parseBetrag } from './money';
+import { betragAlsEingabe, formatBetrag, parseBetrag } from './money';
 import type { Firma } from './firma';
 import {
   eigeneNummerPruefen,
@@ -41,11 +41,12 @@ import {
   type PositionFormular,
 } from './rechnungen';
 import type { KennwerteJahr } from './steuer-kennwerte';
+import { druckBausteine, standardVorlageNeu, type BelegVorlage } from './vorlagen/abschnitte';
 import { istBausteinTyp, sichtbare, type Baustein } from './vorlagen/bausteine';
 import { bausteineFuer, belegSumme, type BelegDokument, type Belegart } from './vorlagen/dokument';
 import { KLEINBETRAG_STANDARD_CENT, pflichtCheck } from './vorlagen/pflicht';
 import { wahlFinden } from './vorlagen/eigene';
-import { STANDARD_DESIGN, standardVorlage } from './vorlagen/standard';
+import { STANDARD_DESIGN } from './vorlagen/standard';
 import { istDatum } from './zeitraum';
 
 /** Die drei Wege (Beschriftung wie im Prototyp). */
@@ -162,15 +163,9 @@ export function ertragSumme(e: Pick<Ertrag, 'positionen'>): number {
   }
 }
 
-/** Großer Betrag oben direkt eingebbar? Nur bei genau einer Position mit Menge 1 – er ist dann deren Preis. Sonst zeigt
- *  er nur die Summe der Positionen. */
+/** Steht der Betrag der Buchung für genau eine Position? Nur bei genau einer Position mit Menge 1 – er ist dann deren
+ *  Preis. Sonst ergeben die Positionen den Betrag. */
 export const betragEingebbar = (e: Pick<Ertrag, 'positionen'>): boolean => e.positionen.length === 1 && parseMenge(e.positionen[0].menge) === 1;
-
-/** Eingabe im großen Betragsfeld ⇒ Preis der einzigen Position (nur wenn eingebbar). */
-export function betragInPosition(e: Pick<Ertrag, 'positionen'>, eingabe: string): PositionFormular[] {
-  if (!betragEingebbar(e)) return e.positionen;
-  return [{ ...e.positionen[0], preis: eingabe }];
-}
 
 /** Beim Wechsel auf „Beleg erstellen“: Betrag und Beschreibung der Buchung wandern in die einzige Position (Text nur,
  *  solange dort noch keiner steht). Mehrere Positionen bleiben, wie sie sind. */
@@ -180,6 +175,20 @@ export function positionenAusBuchung(e: Pick<Ertrag, 'positionen'>, f: Pick<Form
   const cent = parseBetrag(f.betrag);
   const preis = betragEingebbar(e) && cent !== null && cent > 0 ? preisEingabe(cent) : p.preis;
   return [{ ...p, preis, beschreibung: p.beschreibung.trim() ? p.beschreibung : f.beschreibung.trim() }];
+}
+
+/** Betrag der Buchung aus den Positionen (Eingabeform „43,00“, leer bei Summe 0): bei „Beleg erstellen“ gibt es kein
+ *  eigenes Betragsfeld, gebucht wird der Gesamtbetrag. Beim Wechsel in einen Weg ohne Positionen steht er im Betragsfeld. */
+export function betragAusPositionen(e: Pick<Ertrag, 'positionen'>): string {
+  const summe = ertragSumme(e);
+  return summe > 0 ? betragAlsEingabe(summe) : '';
+}
+
+/** Wechsel vom Betragsfeld zu den Positionen („Beleg erstellen“, Entscheidung vom 01.12.2026): der Betrag wird Preis der
+ *  einzigen Position (positionenAusBuchung), mehrere Positionen kommen unverändert zurück; der Betrag ist danach ihre Summe. */
+export function zuPositionen(e: Pick<Ertrag, 'positionen'>, f: Pick<Formular, 'betrag' | 'beschreibung'>): { positionen: PositionFormular[]; betrag: string } {
+  const positionen = positionenAusBuchung(e, f);
+  return { positionen, betrag: betragAusPositionen({ positionen }) };
 }
 
 /** Text der Einnahme, wenn der Beleg sie bucht (wie Rust: Betreff, sonst die Positionen, „… und 2 weitere“). */
@@ -337,7 +346,7 @@ export function vorlageFuer(e: Pick<Ertrag, 'art' | 'vorlage'>, vorlagen: Ertrag
       id: null,
       design: STANDARD_DESIGN,
       name: e.art === 'rechnung' ? 'Standard-Rechnung' : 'Standard-Quittung',
-      bausteine: standardVorlage(e.art),
+      vorlage: standardVorlageNeu(e.art),
       aktiv: true,
     }
   );
@@ -436,15 +445,15 @@ export interface ErtragHinweis {
   text: string;
 }
 
-/** Bankverbindung auf der Rechnung: bei „noch offen“ fehlende IBAN bzw. fehlender/abgeschalteter Baustein „Zahlung“ der
- *  Vorlage; bei „bereits bezahlt“ druckt der Baustein statt der Bankverbindung den Quittiert-Satz. */
+/** Bankverbindung auf der Rechnung: bei „noch offen“ fehlende IBAN bzw. ausgeschalteter Abschnitt „Zahlung“ der Vorlage
+ *  (`gedruckt` = druckBausteine); bei „bereits bezahlt“ druckt der Abschnitt statt der Bankverbindung den Quittiert-Satz. */
 export function bankHinweise(e: Pick<Ertrag, 'weg' | 'art' | 'bezahlt'>, firma: Pick<Firma, 'iban'>, gedruckt: readonly Baustein[], vorlageName: string): ErtragHinweis[] {
   if (e.weg !== 'beleg' || e.art !== 'rechnung') return [];
   if (e.bezahlt) return [{ art: 'info', text: 'Bereits bezahlt: Statt der Bankverbindung steht auf der Rechnung „Den Betrag von … habe ich am … dankend erhalten.“' }];
   const liste: ErtragHinweis[] = [];
   const zahlung = sichtbare(gedruckt).find(({ b }) => b.typ === 'zahlung')?.b;
   if (!zahlung)
-    liste.push({ art: 'warn', text: `Die Vorlage „${vorlageName}“ hat keinen Baustein „Zahlung & GiroCode“ – Zahlungshinweis und Bankverbindung fehlen auf der Rechnung.` });
+    liste.push({ art: 'warn', text: `Die Vorlage „${vorlageName}“ druckt den Abschnitt „Zahlung & GiroCode“ nicht – Zahlungshinweis und Bankverbindung fehlen auf der Rechnung.` });
   else if (!zahlung.an('bank')) liste.push({ art: 'warn', text: `In der Vorlage „${vorlageName}“ ist die Bankverbindung im Baustein „Zahlung & GiroCode“ ausgeschaltet.` });
   if (!firma.iban.trim()) liste.push({ art: 'warn', text: 'In den Firmendaten fehlt die IBAN – der Kunde weiß nicht, wohin er überweisen soll (Einstellungen › Firma).' });
   return liste;
@@ -455,7 +464,9 @@ export interface BelegVorbereitet {
   /** an beleg_ausstellen (null, wenn sich das Formular nicht speichern lässt – dann steht der Grund in `fehlt`) */
   daten: BelegDaten | null;
   dokument: BelegDokument;
-  /** Bausteine wie gedruckt (werden beim Ausstellen eingefroren) */
+  /** Vorlage für den Typst-Satz (wird beim Ausstellen als Schnappschuss Version 2 eingefroren, §7.8) */
+  vorlage: BelegVorlage;
+  /** was das Design mit diesen Abschnitten druckt, als Bausteine (Pflichtangaben-Check, Bankhinweise) */
   gedruckt: Baustein[];
   /** nächste Nummer des Kreises: bei automatischer Vergabe die Vorschau, sonst der Vorschlag zum Übernehmen */
   naechste: string | null;
@@ -476,7 +487,7 @@ export function belegVorbereiten(f: Formular, e: Ertrag, ctx: ErtragKontext, bez
   const formular = !ctx.belegnummernAuto && roh.eigeneNummer === null ? { ...roh, eigeneNummer: '' } : roh;
   const dokument = formularZuDokument(formular, { kunden: ctx.kunden, firma: ctx.firma, ustModus: ctx.ustModus, logo: ctx.logo });
   const vorlage = vorlageFuer(e, ctx.vorlagen);
-  const gedruckt = bausteineFuer(dokument, vorlage.bausteine).filter((b) => istBausteinTyp(b.typ));
+  const gedruckt = bausteineFuer(dokument, druckBausteine(dokument.art, vorlage.vorlage)).filter((b) => istBausteinTyp(b.typ));
   const naechste = naechsteBelegNummer(ctx.kreise, e.art, f.zahlungsdatum, ctx.heute, ctx.vergebene?.rechnungen);
   const jahr = Number((istDatum(f.zahlungsdatum) ? f.zahlungsdatum : ctx.heute).slice(0, 4));
   const eigene =
@@ -504,6 +515,7 @@ export function belegVorbereiten(f: Formular, e: Ertrag, ctx: ErtragKontext, bez
     formular,
     daten: d.ok ? d.daten : null,
     dokument,
+    vorlage: vorlage.vorlage,
     gedruckt,
     naechste,
     eigene,

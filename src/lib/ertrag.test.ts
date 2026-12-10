@@ -5,8 +5,8 @@ import {
   belegFormular,
   belegHinweis,
   belegVorbereiten,
+  betragAusPositionen,
   betragEingebbar,
-  betragInPosition,
   ertragBuchungstext,
   ertragFaellig,
   ertragNachtraeglich,
@@ -18,6 +18,7 @@ import {
   ertragSumme,
   positionenAusBuchung,
   positionenPruefen,
+  zuPositionen,
   hinweis35a,
   karteiAnschrift,
   maskenPfad,
@@ -38,6 +39,7 @@ import { HINWEIS_OHNE_NUMMER, HINWEIS_UNUEBLICH, type Nummernkreis } from './num
 import { neuesFormular, type BelegFormular, type BelegZeile, type KundeAnschrift } from './rechnungen';
 import { BEISPIEL_FIRMA } from './vorlagen/beispiel';
 import { standardVorlage } from './vorlagen/standard';
+import { standardVorlageNeu } from './vorlagen/abschnitte';
 
 const HEUTE = '2026-10-22';
 
@@ -59,10 +61,10 @@ const ctx: ErtragKontext = {
   kennwerte: new Map([[2026, { kleinbetragsrechnung_cent: 25_000 }]]),
   vorlagen: {
     quittung: [
-      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', bausteine: standardVorlage('quittung'), aktiv: true },
-      { schluessel: 'formular', id: null, design: 'formular', name: 'Formular', bausteine: standardVorlage('quittung', 'formular'), aktiv: false },
+      { schluessel: 'klassisch', id: null, design: 'klassisch', name: 'Klassisch', vorlage: standardVorlageNeu('quittung'), aktiv: true },
+      { schluessel: 'formular', id: null, design: 'formular', name: 'Formular', vorlage: standardVorlageNeu('quittung', 'formular'), aktiv: false },
     ],
-    rechnung: [{ schluessel: 'eigen:7', id: 7, design: 'klassisch', name: 'Meine Rechnung', bausteine: standardVorlage('rechnung'), aktiv: true }],
+    rechnung: [{ schluessel: 'eigen:7', id: 7, design: 'klassisch', name: 'Meine Rechnung', vorlage: standardVorlageNeu('rechnung'), aktiv: true }],
   },
   zahlungszielTage: 14,
   heute: HEUTE,
@@ -293,19 +295,44 @@ describe('Beleg aus der Schublade', () => {
     expect(belegVorbereiten(formular(), ertrag({ positionen: [...ertrag().positionen, ertragPosition()] }), ctx).daten?.positionen).toHaveLength(1);
   });
 
-  it('Betrag oben und Positionen: eingebbar nur bei einer Position mit Menge 1', () => {
+  it('Betrag und Positionen: der Betrag steht für genau eine Position mit Menge 1', () => {
     const e = ertrag();
     expect(betragEingebbar(e)).toBe(true);
-    expect(betragInPosition(e, '75,5')[0]).toMatchObject({ beschreibung: 'Rasen mähen', preis: '75,5' });
-    expect(ertragSumme({ positionen: betragInPosition(e, '75,5') })).toBe(7_550);
     const zwei = ertrag({ positionen: [ertragPosition('A', 100), ertragPosition('B', 200)] });
-    expect(betragInPosition(zwei, '9')).toBe(zwei.positionen);
+    expect(betragEingebbar(zwei)).toBe(false);
     expect(betragEingebbar(ertrag({ positionen: [{ ...ertragPosition('A', 100), menge: '3' }] }))).toBe(false);
     expect(ertragSumme(ertrag({ positionen: [{ ...ertragPosition('A'), preis: 'x' }] }))).toBe(0);
     // Wechsel auf „Beleg erstellen“: Betrag und Beschreibung der Buchung wandern in die leere Position
     expect(positionenAusBuchung({ positionen: [ertragPosition()] }, { betrag: '12,5', beschreibung: ' Hecke ' })[0]).toMatchObject({ beschreibung: 'Hecke', preis: '12,50' });
     expect(positionenAusBuchung(e, { betrag: '', beschreibung: 'anders' })[0]).toMatchObject({ beschreibung: 'Rasen mähen', preis: '60,00' });
     expect(positionenAusBuchung(zwei, { betrag: '1', beschreibung: 'x' })).toBe(zwei.positionen);
+  });
+
+  it('Wechsel Betragsfeld ⇄ Positionen (Entscheidung vom 01.12.2026): Summe in Cent, nichts geht verloren', () => {
+    // Summe in ganzen Cent, auch bei Menge mit Komma (2,5 × 19,99 = 49,975 ⇒ kaufmännisch 49,98)
+    const krumm = ertrag({ positionen: [{ ...ertragPosition('Stunden', 1_999), menge: '2,5' }, ertragPosition('Anfahrt', 1_001)] });
+    expect(ertragSumme(krumm)).toBe(4_998 + 1_001);
+    expect(Number.isInteger(ertragSumme(krumm))).toBe(true);
+    expect(betragAusPositionen(krumm)).toBe('59,99');
+    // keine Position mit Preis ⇒ leeres Betragsfeld (nicht „0,00“)
+    expect(betragAusPositionen({ positionen: [ertragPosition('Nur Text')] })).toBe('');
+    // „Nur buchen“ ⇒ „Beleg erstellen“: der Betrag wird Preis der (leeren) ersten Position
+    const leer = zuPositionen({ positionen: [ertragPosition()] }, { betrag: '43', beschreibung: 'Fenster putzen' });
+    expect(leer.positionen).toHaveLength(1);
+    expect(leer.positionen[0]).toMatchObject({ beschreibung: 'Fenster putzen', menge: '1', preis: '43,00' });
+    expect(leer.betrag).toBe('43,00');
+    // ohne Betrag bleibt die Position ohne Preis, der Betrag leer
+    expect(zuPositionen({ positionen: [ertragPosition()] }, { betrag: '', beschreibung: '' }).betrag).toBe('');
+    // mehrere Positionen kommen unverändert zurück, der Betrag ist wieder ihre Summe (ein Zwischenstand im Betragsfeld zählt nicht)
+    const zwei = ertrag({ positionen: [ertragPosition('A', 2_500), ertragPosition('B', 1_800)] });
+    const zurueck = zuPositionen(zwei, { betrag: '99', beschreibung: 'x' });
+    expect(zurueck.positionen).toBe(zwei.positionen);
+    expect(zurueck.betrag).toBe('43,00');
+    // hin und zurück: Positionen ⇒ Betragsfeld (Summe) ⇒ Positionen ergibt dieselben Positionen
+    const betrag = betragAusPositionen(zwei);
+    expect(zuPositionen(zwei, { betrag, beschreibung: '' }).positionen).toEqual(zwei.positionen);
+    const eine = ertrag({ positionen: [ertragPosition('Rasen mähen', 4_300)] });
+    expect(zuPositionen(eine, { betrag: betragAusPositionen(eine), beschreibung: '' }).positionen).toEqual(eine.positionen);
   });
 
   it('Leistungsdatum bzw. -zeitraum und Zahlungsziel landen in Formular, Dokument und Daten', () => {
@@ -328,9 +355,9 @@ describe('Beleg aus der Schublade', () => {
     expect(bankHinweise(offen, { iban: 'DE02120300000000202051' }, voll, 'Meine Rechnung')).toEqual([]);
     expect(bankHinweise(offen, { iban: ' ' }, voll, 'Meine Rechnung')).toEqual([{ art: 'warn', text: expect.stringMatching(/fehlt die IBAN/) }]);
     const ohne = voll.filter((b) => b.typ !== 'zahlung');
-    expect(bankHinweise(offen, { iban: 'DE02' }, ohne, 'Meine Rechnung')[0].text).toMatch(/„Meine Rechnung“ hat keinen Baustein/);
+    expect(bankHinweise(offen, { iban: 'DE02' }, ohne, 'Meine Rechnung')[0].text).toMatch(/„Meine Rechnung“ druckt den Abschnitt/);
     const aus = voll.map((b) => (b.typ === 'zahlung' ? { ...b, aus: true } : b));
-    expect(bankHinweise(offen, { iban: 'DE02' }, aus, 'X')[0].text).toMatch(/keinen Baustein/);
+    expect(bankHinweise(offen, { iban: 'DE02' }, aus, 'X')[0].text).toMatch(/druckt den Abschnitt/);
     const ohneBank = voll.map((b) => (b.typ === 'zahlung' ? { ...b, bank: false } : b));
     expect(bankHinweise(offen, { iban: '' }, ohneBank, 'X').map((h) => h.text)).toEqual([expect.stringMatching(/Bankverbindung .* ausgeschaltet/), expect.stringMatching(/IBAN/)]);
     expect(bankHinweise(ertrag({ art: 'rechnung' }), { iban: '' }, ohne, 'X')).toEqual([{ art: 'info', text: expect.stringMatching(/dankend erhalten/) }]);

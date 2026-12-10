@@ -5,9 +5,7 @@ import type { BelegDokument } from '../vorlagen/dokument';
 import { standardVorlage } from '../vorlagen/standard';
 import { EPC_MAX_BYTE, epcBetrag, epcPayload, type EpcDaten } from './epc';
 import {
-  GIROCODE_DATEI,
   epcFuer,
-  girocodeDatei,
   girocodeFuer,
   girocodeMoeglich,
   girocodePng,
@@ -147,14 +145,12 @@ describe('GiroCode für einen Beleg', () => {
     expect(r.ok && r.payload.split('\n')[5]).toBe(BEISPIEL_FIRMA.inhaber);
   });
 
-  it('Matrix, SVG und Payload; Fehler nur als Liste', () => {
+  it('Matrix und Payload; Fehler nur als Liste', () => {
     const g = girocodeFuer(rechnung());
     expect(g.ok).toBe(true);
     if (!g.ok) return;
     expect(g.payload).toContain('EUR162.98');
     expect((g.matrix.length - 17) % 4).toBe(0);
-    expect(g.svg.startsWith('<svg')).toBe(true);
-    expect(g.svg).toContain('shape-rendering="crispEdges"');
     // gleicher Inhalt ⇒ gemerktes Ergebnis
     expect(girocodeFuer(rechnung())).toBe(g);
 
@@ -182,7 +178,6 @@ describe('GiroCode für einen Beleg', () => {
       [{ ...rechnung(), firma: { ...BEISPIEL_FIRMA, iban: 'DE00370400440532013000' } }, false],
     ];
     for (const [doc, soll] of faelle) {
-      expect(girocodeDatei(doc)).toBe(soll ? GIROCODE_DATEI : '');
       const png = girocodePng(doc);
       expect(png !== null).toBe(soll);
       if (png) expect(Array.from(png.subarray(0, 4))).toEqual([137, 80, 78, 71]);

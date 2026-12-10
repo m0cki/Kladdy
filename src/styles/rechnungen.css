@@ -278,7 +278,6 @@
 .bl-dialog .drawer-body p { margin: 0 0 10px; line-height: 1.5; }
 .bl-dialog .field { margin-bottom: 12px; }
 .set-tage { max-width: 160px; }
-.set-tage .input { padding-right: 52px; }
 
 /* Unterschriebenes Exemplar: kompakt unter den Belegdaten */
 .bl-scan .bl-drop { min-height: 0; padding: 12px 14px; flex-direction: row; gap: 10px; justify-content: flex-start; text-align: left; }

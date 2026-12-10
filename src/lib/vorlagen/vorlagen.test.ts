@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { BAUSTEINE, BAUSTEIN_TYPEN, aufloesen, bausteineAusJson, istUnten, sichtbare, type Baustein } from './bausteine';
-import { BEISPIEL_FIRMA, firmaOderBeispiel, testbeleg } from './beispiel';
+import { BAUSTEINE, BAUSTEIN_TYPEN, aufloesen, bausteineAusJson, nurErlaubte, sichtbare, type Baustein } from './bausteine';
+import { BEISPIEL_FIRMA, beispielbeleg, firmaOderBeispiel, testbeleg } from './beispiel';
 import {
   ARTEN,
   BELEGARTEN,
@@ -8,7 +8,6 @@ import {
   datumText,
   empfaenger,
   ersetzen,
-  formatVon,
   istEntwurf,
   leistungLabel,
   leistungText,
@@ -18,7 +17,11 @@ import {
   zerlegen,
 } from './dokument';
 import { belegAkzent } from './farbe';
+import { pflichtCheck, type Pflichtangabe } from './pflicht';
 import { STANDARD_VORLAGEN, designFuer, designSchluessel, designsFuer, istDesign, standardVorlage } from './standard';
+
+/** Alle Pflichtangaben erfüllt? */
+const pflichtOk = (liste: readonly Pflichtangabe[]): boolean => liste.every((p) => p.ok);
 
 const rechnung = () => testbeleg('rechnung', BEISPIEL_FIRMA, 'klein', '2026-10-18');
 const quittung = () => testbeleg('quittung', BEISPIEL_FIRMA, 'klein', '2026-10-18');
@@ -112,11 +115,9 @@ describe('Bausteine', () => {
       [2, 'gruss'],
     ]);
   });
-  it('Fußzeile und Unterschrift „unten“ sitzen am Blattende', () => {
-    expect(istUnten(aufloesen({ typ: 'fusszeile' }))).toBe(true);
-    expect(istUnten(aufloesen({ typ: 'unterschrift', unten: true }))).toBe(true);
-    expect(istUnten(aufloesen({ typ: 'unterschrift', unten: false }))).toBe(false);
-    expect(istUnten(aufloesen({ typ: 'text' }))).toBe(false);
+  it('nurErlaubte entfernt Fremdes, Standardvorlagen sind schon passend', () => {
+    expect(nurErlaubte([{ typ: 'titel' }, { typ: 'zahlung' }, { typ: 'quittung_felder' }], 'quittung').map((b) => b.typ)).toEqual(['titel', 'quittung_felder']);
+    for (const art of BELEGARTEN) expect(nurErlaubte(standardVorlage(art), art)).toEqual(standardVorlage(art));
   });
   it('bausteineAusJson verwirft Unbekanntes', () => {
     const json = JSON.stringify([{ typ: 'titel', text: 'X', zahl: 3 }, { typ: 'gibtsnicht' }, null, 'x', { typ: 'gruss', aus: true }]);
@@ -130,10 +131,10 @@ describe('Standardvorlagen (im Code)', () => {
   const alle = () => BELEGARTEN.flatMap((art) => STANDARD_VORLAGEN[art].map((d) => ({ art, d })));
   it('für jede Belegart, Format passend', () => {
     for (const art of BELEGARTEN) expect(STANDARD_VORLAGEN[art].length).toBeGreaterThan(0);
-    expect(formatVon('rechnung')).toBe('a4');
-    expect(formatVon('angebot')).toBe('a4');
-    expect(formatVon('quittung')).toBe('a5q');
-    expect(formatVon('eigenbeleg')).toBe('a5q');
+    expect(ARTEN.rechnung.format).toBe('a4');
+    expect(ARTEN.angebot.format).toBe('a4');
+    expect(ARTEN.quittung.format).toBe('a5q');
+    expect(ARTEN.eigenbeleg.format).toBe('a5q');
   });
   it('jede Art hat „Klassisch“ zuerst, die Quittung auch „Formular“; Schlüssel je Art eindeutig', () => {
     for (const art of BELEGARTEN) {
@@ -215,5 +216,30 @@ describe('Akzentfarbe fürs PDF', () => {
     expect(w.slice(0, 2)).toBe(w.slice(2, 4));
     expect(belegAkzent('#000000')).toBe('000000');
     expect(belegAkzent('rot')).toBe(belegAkzent('#6366f1'));
+  });
+});
+
+describe('Beispielbeleg der Vorlagen-Seite', () => {
+  it('Standardvorlagen erfüllen mit Beispieldaten alle Pflichtangaben', () => {
+    for (const art of BELEGARTEN) {
+      const doc = beispielbeleg(art, BEISPIEL_FIRMA, 'klein', '2026-10-22');
+      expect(doc.art).toBe(art);
+      expect(doc.nummer).toBeNull();
+      expect(pflichtOk(pflichtCheck(doc, standardVorlage(art)))).toBe(true);
+    }
+  });
+  it('ohne „Steuerhinweis (§ 19)“ wird es sofort rot', () => {
+    const doc = beispielbeleg('rechnung', BEISPIEL_FIRMA, 'klein', '2026-10-22');
+    const ohne = standardVorlage('rechnung').filter((b) => b.typ !== 'steuerhinweis');
+    const fehlt = pflichtCheck(doc, ohne).filter((p) => !p.ok);
+    expect(fehlt.map((p) => p.label)).toEqual(['Entgelt und § 19-Hinweis']);
+    expect(fehlt[0].hint).toBe('Baustein „Steuerhinweis (§ 19)“ fehlt');
+    // ausgeblendet zählt wie entfernt
+    const aus = standardVorlage('rechnung').map((b) => (b.typ === 'steuerhinweis' ? { ...b, aus: true } : b));
+    expect(pflichtOk(pflichtCheck(doc, aus))).toBe(false);
+  });
+  it('Fälligkeit: Rechnung 14 Tage, Angebot 30 Tage gültig', () => {
+    expect(beispielbeleg('rechnung', BEISPIEL_FIRMA, 'klein', '2026-10-22').faellig_am).toBe('2026-11-05');
+    expect(beispielbeleg('angebot', BEISPIEL_FIRMA, 'klein', '2026-10-22').faellig_am).toBe('2026-11-21');
   });
 });

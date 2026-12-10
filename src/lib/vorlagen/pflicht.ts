@@ -9,7 +9,6 @@
 import { formatBetrag } from '../money';
 import { quittungAngaben, sichtbare, type Baustein, type QuittungAngaben } from './bausteine';
 import {
-  ARTEN,
   HINWEIS_19,
   belegSumme,
   datumText,
@@ -175,14 +174,4 @@ export function pflichtCheck(doc: BelegDokument, bausteine: readonly Baustein[],
       !!doc.leistung_von, 'Leistungsdatum fehlt', leistungText(doc));
   }
   return out;
-}
-
-/** Alles in Ordnung (offene Punkte zählen als erledigt)? */
-export const pflichtOk = (liste: readonly Pflichtangabe[]): boolean => liste.every((p) => p.ok);
-
-/** Kurzer Titel für Meldungen, z. B. „Rechnung: 2 Pflichtangaben fehlen“. */
-export function pflichtTitel(doc: Pick<BelegDokument, 'art'>, liste: readonly Pflichtangabe[]): string {
-  const fehlt = liste.filter((p) => !p.ok).length;
-  const art = ARTEN[doc.art].label;
-  return fehlt ? `${art}: ${fehlt} ${fehlt === 1 ? 'Pflichtangabe fehlt' : 'Pflichtangaben fehlen'}` : `${art}: alle Pflichtangaben vorhanden`;
 }

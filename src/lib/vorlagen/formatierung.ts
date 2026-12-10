@@ -4,7 +4,7 @@
  * `<b>…</b>` (fett), `<i>…</i>` (kursiv), `<u>…</u>` (unterstrichen), verschachtelbar. Sonst nichts.
  * - Alte Texte ohne Tags bleiben, wie sie sind. Unbekannte oder unausgeglichene Tags sind einfach Text (nie ein Fehler).
  * - Das Markup gilt nur im Vorlagentext, nie in Werten: Es wird VOR dem Ersetzen der Platzhalter gelesen. Ein Kunde
- *   „<b>Müller</b> & Co“ bleibt Text (HTML: React maskiert, LaTeX: escape.ts).
+ *   „<b>Müller</b> & Co“ bleibt Text (HTML: React maskiert, Typst: Werte kommen als JSON-Daten, nie als Quelltext).
  * - `serialisieren` schreibt immer dieselbe Form (`normalisieren`): leere Tags fallen weg, gleiche Nachbarn verschmelzen,
  *   Reihenfolge b › i › u, Zeilenumbrüche stehen außerhalb der Tags (jede Zeile ist für sich vollständig). So bleiben
  *   gespeicherte Texte stabil und Protokoll-Einträge klein.
@@ -29,7 +29,6 @@ const ZU_TAG: Readonly<Record<Eigenschaft, string>> = { fett: 'b', kursiv: 'i', 
 
 const stilVon = (s: Stil): Stil => ({ fett: s.fett, kursiv: s.kursiv, unterstrichen: s.unterstrichen });
 export const gleicherStil = (a: Stil, b: Stil): boolean => a.fett === b.fett && a.kursiv === b.kursiv && a.unterstrichen === b.unterstrichen;
-export const hatFormat = (s: Stil): boolean => s.fett || s.kursiv || s.unterstrichen;
 
 /* ---------- Lesen ---------- */
 
@@ -200,9 +199,6 @@ export const normalisieren = (markup: string): string => serialisieren(parsen(ma
 /** Text ohne Formatierung, Platzhalter als {name} (für Pflichtangaben-Check, Bausteinliste usw.). */
 export const klartext = (markup: string): string => parsen(markup).map((l) => (l.art === 'text' ? l.text : `{${l.name}}`)).join('');
 
-/** Enthält das Markup Formatierung? */
-export const hatFormatierung = (markup: string): boolean => parsen(markup).some(hatFormat);
-
 /* ---------- Rechnen mit Stellen (Editor) ---------- */
 
 /** Anzahl Stellen (Platzhalter = 1). */
@@ -251,22 +247,6 @@ export function zeichenLoeschen(laeufe: readonly Lauf[], stelle: number, richtun
   if (tief(z[a]) && hoch(z[a - 1])) a--;
   if (hoch(z[b - 1]) && tief(z[b])) b++;
   return { laeufe: ausZeichen([...z.slice(0, a), ...z.slice(b)]), stelle: a };
-}
-
-/** Leerraum am Anfang und Ende entfernen (für Zeilen des Firmenkopfs). */
-export function trimmen(laeufe: readonly Lauf[]): Lauf[] {
-  const z = zuZeichen(laeufe);
-  const leer = (c: Zeichen) => c.z !== undefined && /\s/.test(c.z);
-  let a = 0;
-  let b = z.length;
-  while (a < b && leer(z[a])) a++;
-  while (b > a && leer(z[b - 1])) b--;
-  return ausZeichen(z.slice(a, b));
-}
-
-/** Markup in Zeilen (jede für sich vollständiges Markup). */
-export function zeilenMarkup(markup: string): string[] {
-  return normalisieren(String(markup ?? '').replace(/\r\n?/g, '\n')).split('\n');
 }
 
 /* ---------- Ersetzen für die Vorschau (unabhängig von HTML) ---------- */

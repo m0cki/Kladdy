@@ -1,72 +1,134 @@
-/* Kladdy · Vorlagen-Baukasten (§7.0) – portiert aus referenz/prototyp/css/vorlagen.css. Präfix .vl-.
- * Links Bausteinliste (Griff, Auge, ×), Palette „+ Baustein hinzufügen“, Einstellungen mit Platzhalter-Chips und
- * Pflichtangaben-Check; rechts die klebende Vorschau (Blatt aus blatt.css) bzw. die LaTeX-Ansicht.
- * Ziehen läuft über Zeiger-Ereignisse (Seite pages/Vorlagen.tsx). Farben ausschließlich über Tokens (§9). */
+/* Kladdy · Vorlagen (§7.0, Typst-Umstieg Phase 2b, Entscheidung vom 30.11.2026). Präfix .vl-.
+ * Links Karte „Design“ (Galerie mit kleinen Typst-Bildern, Logo, Akzentfarbe, Fußzeile) und Karte „Abschnitte“
+ * (Griff, Name mit Kurzinfo, ↑/↓, Schalter bzw. Schloss; aufgeklappt Text mit Format-Editor), darunter der
+ * Pflichtangaben-Check; rechts die Typst-Vorschau (blatt.css: .tv-*). Ziehen über Zeiger-Ereignisse
+ * (pages/Vorlagen.tsx). Farben ausschließlich über Tokens (§9). */
 
-.vl-layout { display: grid; grid-template-columns: minmax(300px, 340px) minmax(0, 1fr); gap: var(--gap); align-items: start; }
+.vl-layout { display: grid; grid-template-columns: minmax(340px, 420px) minmax(0, 1fr); gap: var(--gap); align-items: start; }
 .vl-sk-liste { height: 420px; }
 .vl-sk-feld { height: 220px; }
 .vl-sk-blatt { height: 640px; }
-
-/* ---------- Bausteinliste ---------- */
-.vl-blocks { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.vl-blocks.zieht, .vl-blocks.zieht * { cursor: grabbing; }
-.vl-blk {
-  position: relative; display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 4px; border-radius: var(--radius-sm); cursor: pointer;
-  transition: background .2s, opacity .2s, box-shadow .2s;
-}
-.vl-blk:hover { background: var(--hover); }
-.vl-blk.on { background: var(--accent-soft); box-shadow: inset 2px 0 0 var(--accent); border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
-.vl-blk.aus .vl-meta, .vl-blk.aus .vl-ic { opacity: .45; }
-.vl-blk.aus .vl-meta b { text-decoration: line-through; }
-.vl-blk.dragging { opacity: .35; }
-.vl-blk.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
-.vl-blk.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
-.vl-grip { display: grid; place-items: center; width: 18px; align-self: stretch; color: var(--muted); cursor: grab; opacity: .5; touch-action: none; border-radius: 6px; transition: opacity .2s, color .2s; }
-.vl-blk:hover .vl-grip, .vl-grip:focus-visible { opacity: 1; }
-.vl-grip:hover { color: var(--text); }
-.vl-grip .ic { width: 16px; height: 16px; }
-.vl-ic { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none; background: var(--surface-2); border: 1px solid var(--border); color: var(--accent-text); }
-.vl-ic .ic { width: 16px; height: 16px; }
-.vl-meta { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; text-align: left; border-radius: 6px; }
-.vl-meta b { flex: none; }
-.vl-meta small { flex: 1; min-width: 0; }
-.vl-meta b { font-size: .86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vl-meta small { font-size: .72rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.vl-blk .icon-btn { opacity: 0; transition: opacity .15s, background .2s, color .2s; }
-.vl-blk:hover .icon-btn, .vl-blk.on .icon-btn, .vl-blk:focus-within .icon-btn, .vl-blk.aus .vl-eye { opacity: 1; }
-.vl-del:hover { color: var(--neg); }
-.vl-empty { padding: 14px 10px; color: var(--muted); font-size: .84rem; }
 .vl-ohne-db { margin: -6px 0 10px; }
 
-/* Kopf der Liste: eigene Vorlage, „gespeichert“, Zurücksetzen */
-.vl-saved { display: inline-flex; align-items: center; gap: 3px; margin-left: 6px; color: var(--pos); font-weight: 600; opacity: 0; animation: vlSaved 1.8s var(--ease); }
-.vl-saved .ic { width: 12px; height: 12px; }
+/* ---------- Hinweis nach dem Umstieg ---------- */
+.vl-umstieg { align-items: center; margin-bottom: var(--gap); background: var(--accent-soft); border-color: var(--accent-line); }
+.vl-umstieg > span { flex: 1; min-width: 0; }
+.vl-umstieg > .ic { color: var(--accent-text); }
+.vl-umstieg .vl-umstieg-link { display: inline; font-size: inherit; }
+
+/* ---------- Leiste: Designs und eigene Vorlagen der Art ---------- */
+.vl-designs { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-bottom: var(--gap); }
+.vl-wahl { width: auto; min-width: 200px; max-width: 280px; height: 40px; font-weight: 600; }
+.vl-design-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: .8rem; }
+.vl-design-aktiv { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-2); }
+.vl-design-aktiv > .ic { width: 15px; height: 15px; color: var(--accent-text); }
+.vl-design-btn { padding: 4px 10px; font-size: .78rem; flex: none; }
+.vl-design-btn .ic { width: 14px; height: 14px; }
+.vl-design-tools { display: inline-flex; align-items: center; gap: 4px; }
+.vl-name { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .8rem; color: var(--text-2); }
+.vl-name .input { width: min(280px, 100%); }
+.vl-name-fehler { flex-basis: 100%; color: var(--neg); font-size: .76rem; }
+
+/* ---------- Karte „Design“: Galerie und Gestaltung ---------- */
+.vl-galerie { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.vl-design-kachel { display: flex; flex-direction: column; gap: 6px; padding: 6px; border-radius: var(--radius-sm); border: 1px solid var(--border);
+  background: var(--surface-2); text-align: left; transition: border-color .15s, background .15s, box-shadow .15s; }
+.vl-design-kachel:hover { border-color: var(--border-strong); background: var(--hover); }
+.vl-design-kachel.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.vl-design-kachel:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vl-design-bild { display: grid; place-items: center; overflow: hidden; border-radius: 4px; border: 1px solid var(--border); background: var(--surface); }
+.vl-design-bild.a4 { aspect-ratio: 210 / 297; }
+.vl-design-bild.a5 { aspect-ratio: 210 / 148; }
+.vl-design-bild img { display: block; width: 100%; height: 100%; object-fit: contain; object-position: top; user-select: none; }
+.vl-design-leer { font-size: .7rem; color: var(--muted); }
+.vl-design-name { display: inline-flex; align-items: center; gap: 4px; font-size: .8rem; font-weight: 600; color: var(--text); }
+.vl-design-name .ic { width: 13px; height: 13px; color: var(--accent-text); }
+.vl-gestaltung { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.vl-farbe { display: inline-flex; align-items: center; gap: 8px; }
+.vl-farbwahl { width: 34px; height: 26px; padding: 0; border: 1px solid var(--border-strong); border-radius: 6px; background: transparent; cursor: pointer; }
+.vl-farbwahl::-webkit-color-swatch-wrapper { padding: 2px; }
+.vl-farbwahl::-webkit-color-swatch { border: none; border-radius: 4px; }
+.vl-ab-klein { display: block; font-weight: 400; color: var(--muted); font-size: .76rem; }
+.vl-ab-klein .vl-firma-link, .vl-firma .vl-firma-link { display: inline; font-size: inherit; }
+
+/* ---------- Karte „Abschnitte“ ---------- */
+.vl-abschnitte { list-style: none; margin: 0 -8px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.vl-abschnitte.zieht, .vl-abschnitte.zieht * { cursor: grabbing; }
+.vl-ab { border-radius: var(--radius-sm); transition: background .2s, opacity .2s, box-shadow .2s; }
+.vl-ab-zeile { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 4px; }
+.vl-ab:hover { background: var(--hover); }
+.vl-ab.on { background: color-mix(in oklab, var(--accent-soft) 55%, var(--surface)); box-shadow: inset 2px 0 0 var(--accent); }
+.vl-ab.aus .vl-ab-meta { opacity: .5; }
+.vl-ab.aus .vl-ab-meta b { text-decoration: line-through; }
+.vl-ab.dragging { opacity: .35; }
+.vl-ab.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.vl-ab.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.vl-grip { display: grid; place-items: center; width: 22px; align-self: stretch; color: var(--muted); cursor: grab; opacity: .8; touch-action: none; border-radius: 6px; transition: opacity .2s, color .2s; }
+.vl-grip:hover, .vl-grip:focus-visible { color: var(--text); opacity: 1; }
+.vl-grip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.vl-grip .ic { width: 18px; height: 18px; }
+.vl-ab-meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; padding: 4px 2px; text-align: left; border-radius: 6px; }
+.vl-ab-meta b { font-size: .86rem; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vl-ab-meta small { font-size: .72rem; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.vl-ab-meta:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.vl-ab-tools { display: inline-flex; gap: 0; flex: none; }
+.vl-ab-tools .icon-btn { opacity: 0; transition: opacity .15s, background .2s, color .2s; }
+.vl-ab:hover .vl-ab-tools .icon-btn, .vl-ab:focus-within .vl-ab-tools .icon-btn, .vl-ab.on .vl-ab-tools .icon-btn { opacity: 1; }
+.vl-ab-tools .icon-btn:disabled { opacity: 0 !important; }
+.vl-schloss { display: inline-grid; place-items: center; width: 38px; height: 22px; flex: none; color: var(--muted); cursor: help; }
+.vl-schloss .ic { width: 15px; height: 15px; }
+.vl-ab-pfeil { width: 15px; height: 15px; flex: none; color: var(--muted); transition: transform .2s var(--ease); }
+.vl-ab.on .vl-ab-pfeil { transform: rotate(180deg); }
+.vl-ab-karte { display: grid; gap: 12px; padding: 4px 14px 14px 34px; }
+.vl-ab-karte .toggle-row { font-size: .84rem; }
+.vl-ab-aktionen { display: flex; justify-content: flex-end; }
+.vl-del-btn:hover { color: var(--neg); }
+.vl-pflicht-hinweis { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: .78rem; line-height: 1.4; color: var(--text-2); }
+.vl-pflicht-hinweis .ic { flex: none; width: 13px; height: 13px; margin-top: 2px; }
+
+.vl-add { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.vl-add > .btn { width: 100%; }
+.vl-legende { display: block; margin: 10px 0; font-size: .78rem; line-height: 1.5; color: var(--text-2); }
+.vl-legende .vl-leg-ic { width: 12px; height: 12px; vertical-align: -1px; }
+
+/* Platzhalter nicht nur über die Farbe: in ‹ › wie ein Feld zum Einsetzen */
+.vl-ph-txt { color: var(--accent-text); font-weight: 600; }
+.vl-ph-txt::before { content: '‹'; opacity: .7; }
+.vl-ph-txt::after { content: '›'; opacity: .7; }
+.vl-ph { display: flex; flex-wrap: wrap; gap: 4px; }
+.vl-ph .chip { font-family: var(--mono); font-size: .72rem; padding: 2px 7px; cursor: pointer; }
+.vl-ph .chip:hover { border-color: var(--accent-line); color: var(--accent-text); }
+.vl-ph-wrap > summary { cursor: pointer; font-size: .78rem; color: var(--accent-text); font-weight: 600; margin-top: 6px; list-style: none; }
+.vl-ph-wrap > summary::-webkit-details-marker { display: none; }
+.vl-ph-wrap > summary::before { content: '+ '; }
+.vl-ph-wrap[open] > summary::before { content: '− '; }
+.vl-ph-wrap .vl-ph { margin-top: 6px; }
+
+/* Stand der Vorlage, „gespeichert“, Zurücksetzen */
+.vl-stand { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.vl-stand-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 0; border-radius: 99px; font-size: .78rem; font-weight: 650; color: var(--text); }
+.vl-stand-chip .ic { width: 13px; height: 13px; }
+.vl-stand-chip.eigen { padding: 2px 9px; background: color-mix(in oklab, var(--pos) 14%, transparent); color: var(--pos); }
+.vl-saved { display: inline-flex; align-items: center; gap: 3px; color: var(--pos); font-weight: 600; opacity: 0; animation: vlSaved 1.8s var(--ease); }
 @keyframes vlSaved { 10%, 70% { opacity: 1; } }
 :root[data-motion="off"] .vl-saved { opacity: 1; }
 .vl-reset { padding: 6px 10px; font-size: .78rem; flex: none; }
 .vl-reset .ic { width: 14px; height: 14px; }
+.vl-pflicht-stand { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: .8rem; font-weight: 600; color: var(--pos); }
+.vl-pflicht-stand .ic { width: 14px; height: 14px; }
+.vl-pflicht-stand.bad { color: var(--neg); }
 
-/* ---------- Baustein hinzufügen ---------- */
-/* Knopf unter der Liste, die Auswahl öffnet als Dialog in der Mitte (immer ganz sichtbar, egal wie weit gescrollt) */
-.vl-add { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
-.vl-add > .btn { width: 100%; }
-.vl-palette .drawer-body { padding: 14px 16px 18px; }
-.vl-pal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 4px; }
-.vl-pal-item { display: flex; align-items: flex-start; gap: 10px; padding: 10px; border-radius: 11px; text-align: left; transition: background .15s; }
-.vl-pal-item:hover, .vl-pal-item:focus-visible { background: var(--accent-soft); }
-.vl-pal-item > .ic { color: var(--accent-text); margin-top: 1px; flex: none; }
-.vl-pal-item span { display: flex; flex-direction: column; min-width: 0; }
-.vl-pal-item b { font-size: .84rem; font-weight: 650; }
-.vl-pal-item small { font-size: .74rem; color: var(--muted); line-height: 1.35; }
-
-/* ---------- Einstellungen ---------- */
-.vl-move { gap: 2px; flex: none; }
-.vl-ph { display: flex; flex-wrap: wrap; gap: 4px; }
-.vl-ph .chip { font-family: var(--mono); font-size: .72rem; padding: 2px 7px; cursor: pointer; }
-.vl-ph .chip:hover { border-color: var(--accent-line); color: var(--accent-text); }
+/* Nächste Nummer, Firmendaten */
+.vl-firma { display: flex; align-items: flex-start; gap: 6px; margin-top: 12px; }
+.vl-firma > .ic { width: 14px; height: 14px; flex: none; margin-top: 2px; }
+.vl-firma .mono { font-family: var(--mono); color: var(--text); }
+.vl-nummer { margin: 0 0 4px; }
 
 /* ---------- Pflichtangaben ---------- */
+.vl-check-karte > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
+.vl-check-karte > summary::-webkit-details-marker { display: none; }
+.vl-check-karte[open] > summary { margin-bottom: 12px; }
+.vl-check-karte > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
 .vl-check-titel.bad .ic { color: var(--neg); }
 .vl-check { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: .83rem; }
 .vl-check li { display: flex; align-items: flex-start; gap: 8px; }
@@ -77,67 +139,23 @@
 .vl-check small { display: block; color: var(--muted); font-size: .73rem; }
 .vl-check-fuss { margin-top: 12px; }
 
-/* ---------- Vorschau ---------- */
-.vl-right { position: sticky; top: calc(var(--topbar-h) + 14px); display: flex; flex-direction: column; gap: 12px; min-width: 0; max-height: calc(100vh - var(--topbar-h) - 28px); }
+/* ---------- Vorschau (läuft mit der Seite mit) ---------- */
+.vl-right { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .vl-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.vl-quelle { display: flex; align-items: center; gap: 8px; }
+.vl-quelle-l { font-size: .8rem; color: var(--text-2); font-weight: 600; }
 .vl-doc { display: inline-flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--muted); }
 .vl-doc .ic { width: 16px; height: 16px; }
-/* Blatt höher als das Fenster (A4): in der Bühne blättern, statt unten abgeschnitten zu kleben */
-.vl-right .vl-desk { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 12px; }
-/* Blatt so groß wie möglich: schmale Bausteinspalte, schmaler Rand ums Blatt */
-.vl-right > .vl-toolbar, .vl-right > .vl-blanko-hint, .vl-right > .vl-latex-link { flex: none; }
-.vl-pdf-hinweis { margin: -4px 0 0; }
-.vl-blanko-hinweis { margin: 8px 0 0; }
+.vl-right .vl-desk { padding: 12px; }
+.vl-blanko-hint { display: flex; gap: 10px; align-items: flex-start; margin: 0; padding: 10px 12px; border-radius: var(--radius-sm);
+  background: var(--surface); border: 1px solid var(--border); font-size: .82rem; line-height: 1.45; color: var(--text-2); }
+.vl-blanko-hint .ic { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--accent-text); }
+.vl-blanko-hint b { color: var(--text); }
 .vl-pdf-fehler > span { flex: 1; min-width: 0; }
 .vl-pdf-fehler > .icon-btn { margin: -6px -6px 0 0; }
 
-/* LaTeX (Experten-Ansicht, nur lesen) */
-.vl-latex { padding: 16px; display: flex; flex-direction: column; gap: 12px; }
-.vl-code {
-  margin: 0; max-height: calc(100vh - var(--topbar-h) - 220px); overflow: auto; padding: 14px 16px; border-radius: 12px;
-  background: var(--surface-2); border: 1px solid var(--border); font: 12px/1.6 var(--mono); color: var(--text-2); white-space: pre; tab-size: 2;
-}
-.vl-code .tx-c { color: var(--muted); font-style: italic; }
-.vl-code .tx-k { color: var(--accent-text); font-weight: 600; }
-.vl-code .tx-b { color: var(--series-2); }
-
-/* ---------- Leiste: Designs und eigene Vorlagen der Art ---------- */
-.vl-designs { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin-bottom: var(--gap); }
-.vl-designs .seg button .ic { color: var(--accent-text); }
-.vl-design-tag { font-size: .72rem; font-weight: 600; color: var(--muted); padding: 1px 6px; border-radius: 99px; border: 1px solid var(--border-strong); }
-.vl-design-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: .8rem; }
-.vl-design-desc { color: var(--muted); }
-.vl-design-aktiv { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--text-2); }
-.vl-design-aktiv > .ic { width: 15px; height: 15px; color: var(--accent-text); }
-.vl-design-btn { padding: 4px 10px; font-size: .78rem; }
-.vl-design-btn .ic { width: 14px; height: 14px; }
-.vl-design-tools { display: inline-flex; align-items: center; gap: 4px; }
-.vl-name { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .8rem; color: var(--text-2); }
-.vl-name .input { width: min(280px, 100%); }
-.vl-name-fehler { flex-basis: 100%; color: var(--neg); font-size: .76rem; }
-
-/* Hinweis auf die Firmendaten unter den Einstellungen eines Bausteins */
-.vl-firma { display: flex; align-items: flex-start; gap: 6px; margin-top: 12px; }
-.vl-firma > .ic { width: 14px; height: 14px; flex: none; margin-top: 2px; }
-.vl-firma a { color: var(--accent-text); }
-.vl-firma code { font-family: var(--mono); font-size: .7rem; }
-.vl-firma .vl-firma-link { display: inline; font-size: inherit; }
-.vl-firma .mono { font-family: var(--mono); color: var(--text); }
-/* Nächste Nummer unter der Bausteinliste */
-.vl-nummer { margin: 0 0 10px; }
-
-/* Einstellungen „Anschrift & Belegdaten“: je Angabe Schalter, Beschriftung, ↑/↓ */
-.vl-meta-titel { font-size: .76rem; font-weight: 600; color: var(--muted); }
-.vl-meta-liste { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.vl-meta-liste li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.vl-meta-liste li.aus .input { color: var(--muted); }
-.vl-meta-liste .input { height: 34px; font-size: .86rem; }
-.vl-meta-liste .vl-reihe { padding: 2px; }
-
 @media (max-width: 1100px) {
   .vl-layout { grid-template-columns: minmax(0, 1fr); }
-  .vl-right { position: static; max-height: none; }
-  .vl-right .vl-desk { max-height: none; overflow: hidden; }
 }
 
 /* ---------- Format-Editor (components/belege/FormatEditor.tsx): Feld, Chips, Leiste F/K/U ---------- */
@@ -154,7 +172,6 @@
 .fe-feld { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .fe-leiste { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--surface); }
 .fe-leiste.fest { align-self: flex-start; }
-.fe-leiste.schwebend { position: fixed; z-index: 60; box-shadow: var(--shadow); animation: fade .15s var(--ease) both; }
 .fe-btn { min-width: 28px; height: 26px; padding: 0 6px; border-radius: 6px; font: inherit; font-size: .84rem; color: var(--text-2); transition: background .15s, color .15s; }
 .fe-btn:hover { background: var(--hover); color: var(--text); }
 .fe-btn.on { background: var(--accent-soft); color: var(--accent-text); }
@@ -162,122 +179,8 @@
 .fe-btn.fe-k { font-style: italic; }
 .fe-btn.fe-u { text-decoration: underline; text-underline-offset: 2px; }
 
-/* Einstellungen direkt unter dem gewählten Baustein (statt einer zweiten Karte unter der Liste) */
-.vl-inline { list-style: none; margin: 0 0 6px; padding: 12px 14px 14px 16px; border-radius: 0 0 var(--radius-sm) var(--radius-sm);
-  background: color-mix(in oklab, var(--accent-soft) 55%, var(--surface)); box-shadow: inset 2px 0 0 var(--accent); }
-.vl-karte { display: grid; gap: 12px; }
-.vl-karte-kopf { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
-.vl-karte-text { margin: 0; display: flex; gap: 8px; align-items: flex-start; font-size: .82rem; color: var(--text-2); line-height: 1.45; }
-.vl-karte-text .ic { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--accent-text); }
-.vl-karte .form { gap: 10px; }
-.vl-karte .vl-firma { margin: 0; }
-
-/* Platzhalter als lesbare Marke (statt „{kunde}“) */
-.vl-ph-mini { display: inline-block; padding: 0 5px; margin: 0 1px; border-radius: 4px; font-size: .92em; line-height: 1.35;
-  background: var(--accent-soft); color: var(--accent-text); font-weight: 600; }
-
-/* Werkzeugleiste über dem Blatt */
-.vl-quelle { display: flex; align-items: center; gap: 8px; }
-.vl-quelle-l { font-size: .8rem; color: var(--text-2); font-weight: 600; }
-.vl-blanko-hint { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 10px; padding: 10px 12px; border-radius: var(--radius-sm);
-  background: var(--surface); border: 1px solid var(--border); font-size: .82rem; line-height: 1.45; color: var(--text-2); }
-.vl-blanko-hint .ic { width: 16px; height: 16px; flex: none; margin-top: 1px; color: var(--accent-text); }
-.vl-blanko-hint b { color: var(--text); }
-.vl-latex-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; font-size: .78rem; color: var(--muted); }
-.vl-latex-link .ic { width: 14px; height: 14px; }
-
-.vl-ph-wrap > summary { cursor: pointer; font-size: .78rem; color: var(--accent-text); font-weight: 600; margin-top: 6px; list-style: none; }
-.vl-ph-wrap > summary::-webkit-details-marker { display: none; }
-.vl-ph-wrap > summary::before { content: '+ '; }
-.vl-ph-wrap[open] > summary::before { content: '− '; }
-.vl-ph-wrap .vl-ph { margin-top: 6px; }
-
 /* Feste Formatleiste (F/K/U) sitzt rechts oben im Feld statt in einer eigenen Zeile – spart Höhe im Baukasten */
 .fe-feld:has(> .fe-leiste.fest) { position: relative; }
 .fe-feld > .fe-leiste.fest { position: absolute; top: 6px; right: 6px; z-index: 1; padding: 1px; border-color: transparent; background: transparent; }
 .fe-feld:has(> .fe-leiste.fest) > .fe-eingabe { padding-right: 104px; }
 .fe-feld > .fe-leiste.fest .fe-btn { height: 26px; min-width: 26px; }
-
-/* Pflichtangaben als aufklappbare Zusammenfassung (offen, sobald etwas fehlt) */
-.vl-check-karte > summary { list-style: none; cursor: pointer; margin-bottom: 0; }
-.vl-check-karte > summary::-webkit-details-marker { display: none; }
-.vl-check-karte[open] > summary { margin-bottom: 12px; }
-.vl-check-karte > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 6px; }
-
-/* Abstand und Trennlinie: schmale, leise Zeilen – sie gliedern, sind aber keine Inhalte */
-.vl-blk.leise { padding-top: 1px; padding-bottom: 1px; }
-.vl-blk.leise .vl-ic { width: 22px; height: 18px; background: transparent; border-color: transparent; color: var(--muted); }
-.vl-blk.leise .vl-meta b { font-weight: 500; font-size: .78rem; color: var(--text-2); }
-.vl-blk.leise .vl-meta small { font-size: .7rem; }
-
-/* Vorschau läuft mit der Seite mit – kein zweiter Scrollbereich neben der Bausteinliste */
-.vl-right { position: static; max-height: none; }
-.vl-right .vl-desk { overflow: visible; flex: none; }
-.vl-unter-blatt { display: flex; justify-content: flex-end; }
-
-/* Kurzinfo der Bausteine: darf in eine zweite Zeile umbrechen statt abgeschnitten zu werden */
-.vl-meta { flex-wrap: wrap; row-gap: 0; }
-.vl-meta small { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; flex-basis: 100%; }
-.vl-blk.leise .vl-meta small { flex-basis: auto; -webkit-line-clamp: 1; }
-/* Griff und Aktionen gut sichtbar und groß genug */
-.vl-grip { opacity: .8; width: 22px; }
-.vl-grip .ic { width: 18px; height: 18px; }
-.vl-blk .icon-btn { opacity: 0; }
-.vl-blk:hover .icon-btn, .vl-blk:focus-within .icon-btn { opacity: 1; }
-.vl-blk.on .icon-btn { opacity: 0; pointer-events: none; } /* beim gewählten stehen beschriftete Knöpfe darunter */
-
-/* Stand der Vorlage dauerhaft sichtbar */
-.vl-stand { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
-.vl-stand-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 99px; font-size: .78rem; font-weight: 650;
-  background: var(--surface-3); color: var(--text-2); }
-.vl-stand-chip .ic { width: 13px; height: 13px; }
-.vl-stand-chip.eigen { background: color-mix(in oklab, var(--pos) 14%, transparent); color: var(--pos); }
-/* Pflichtbausteine */
-.vl-pflicht { display: inline-flex; align-items: center; gap: 3px; margin-left: 8px; padding: 0 7px; border-radius: 99px; font-size: .72rem; font-weight: 650;
-  background: var(--surface-3); color: var(--text-2); vertical-align: 1px; }
-.vl-pflicht .ic { width: 11px; height: 11px; }
-.vl-pflicht-hinweis { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: .78rem; line-height: 1.4; color: var(--text-2); }
-.vl-pflicht-hinweis .ic { flex: none; width: 13px; height: 13px; margin-top: 2px; }
-/* beschriftete Aktionen des gewählten Bausteins */
-.vl-karte-aktionen { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
-.vl-karte-aktionen .btn.sm { height: 32px; padding: 0 10px; font-size: .8rem; gap: 5px; }
-.vl-karte-aktionen .btn.sm .ic { width: 14px; height: 14px; }
-.vl-del-btn:hover { color: var(--neg); }
-.vl-reihe { display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px 2px 10px; border-radius: 10px; background: var(--surface-2); border: 1px solid var(--border); }
-.vl-reihe-l { font-size: .78rem; color: var(--text-2); font-weight: 600; margin-right: 4px; }
-.vl-karte-kopf[hidden] { display: none; }
-.vl-inline { padding-top: 10px; padding-bottom: 12px; }
-
-/* Aktionen in einer Zeile; Bausteine mit nur einer Auswahl (Abstand, Trennlinie) kompakt */
-.vl-reihe { padding: 2px; }
-.vl-karte-aktionen { flex-wrap: nowrap; }
-.vl-karte.kompakt { gap: 8px; }
-.vl-karte.kompakt .vl-karte-aktionen { padding-bottom: 8px; }
-.vl-karte.kompakt .field { flex-direction: row; align-items: center; gap: 10px; }
-.vl-karte.kompakt .field label { margin: 0; }
-.vl-karte.kompakt .field .select { width: auto; min-width: 160px; height: 34px; font-size: .86rem; }
-
-/* Platzhalter in der Liste: farbiger Text (Pillen nur beim Bearbeiten) */
-.vl-ph-txt { color: var(--accent-text); font-weight: 600; }
-/* Abstand und Trennlinie: feine Trennzeile – Griff und Symbol erst beim Zeigen */
-.vl-blk.leise { min-height: 0; }
-.vl-blk.leise .vl-grip, .vl-blk.leise .vl-ic { opacity: 0; transition: opacity .15s; }
-.vl-blk.leise:hover .vl-grip, .vl-blk.leise:hover .vl-ic, .vl-blk.leise.on .vl-grip, .vl-blk.leise.on .vl-ic,
-.vl-blk.leise:focus-within .vl-grip { opacity: 1; }
-.vl-blk.leise .vl-meta small { display: none; }
-.vl-blk.leise .vl-meta { display: flex; align-items: center; gap: 10px; }
-.vl-blk.leise .vl-meta b { color: var(--muted); font-size: .74rem; font-weight: 500; }
-.vl-blk.leise .vl-meta::after { content: ''; flex: 1; border-top: 1px dashed var(--border-strong); }
-/* Stand der Vorlage: Hinweis, kein Knopf */
-.vl-stand-chip:not(.eigen) { background: transparent; padding-left: 0; color: var(--text); }
-.vl-legende { display: block; margin-top: 6px; font-size: .78rem; line-height: 1.5; color: var(--text-2); }
-.vl-legende .vl-leg-ic { width: 12px; height: 12px; vertical-align: -1px; }
-/* Platzhalter nicht nur über die Farbe: in ‹ › wie ein Feld zum Einsetzen */
-.vl-ph-txt::before { content: '‹'; opacity: .7; }
-.vl-ph-txt::after { content: '›'; opacity: .7; }
-.vl-wahl { width: auto; min-width: 200px; max-width: 280px; height: 40px; font-weight: 600; }
-.vl-blk.leise .vl-grip, .vl-blk.leise .vl-ic { opacity: .4; }
-.vl-pflicht-stand { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: .8rem; font-weight: 600; color: var(--pos); }
-.vl-pflicht-stand .ic { width: 14px; height: 14px; }
-.vl-pflicht-stand.bad { color: var(--neg); }
-.vl-legende-unten { margin: 4px 0 10px; }

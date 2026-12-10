@@ -1,4 +1,6 @@
-/* Einstellungen › Updates (§6.10 „Über Kladdy“, §3.2): Versionsanzeige und Update-Prüfung in einer Karte, darunter die Hinweise.
+/* Einstellungen › Updates (§6.10 „Über Kladdy“, §3.2): Versionsanzeige und Update-Prüfung in einer Karte, darunter die
+ * Hinweise und die Lizenzen der mitgelieferten Teile anderer Projekte (lib/lizenzen.ts; Volltext je Lizenz aufklappbar,
+ * erst dann geladen).
  * Schalter „Hinweise zu neuen Versionen anzeigen“ = Hinweis „Neu in Kladdy“ nach einem Update (lib/neuigkeiten.ts).
  * Auch über das macOS-Menü „Kladdy → Über Kladdy“. */
 import { useEffect, useState } from 'react';
@@ -6,6 +8,7 @@ import { CircleCheck, Download, Info, LoaderCircle, Lock, RefreshCw, RotateCw } 
 import { inTauri } from '../../lib/menu';
 import { appVersion, checkForUpdate, installUpdate, neuStarten, useUpdates, versionsHinweis } from '../../lib/updates';
 import { useNeuigkeiten } from '../../lib/neuigkeiten';
+import { LIZENZEN, LIZENZ_TEXT_NAME, lizenzText, type LizenzTextId } from '../../lib/lizenzen';
 import { Logo } from '../../components/ui/Logo';
 import { Switch } from '../../components/ui/Switch';
 import { SetCard } from './SetRow';
@@ -108,10 +111,48 @@ export default function UpdatesUeber() {
           <Lock />
           <span>
             <b>Deine Daten bleiben auf diesem Mac.</b> Kein Konto, keine Cloud, kein Tracking. Ins Internet geht die App
-            nur für die Update-Prüfung (eine Versionsdatei bei GitHub) und einmalig für den PDF-Satz.
+            nur für die Update-Prüfung (eine Versionsdatei bei GitHub). PDFs entstehen ohne Internet.
           </span>
         </div>
       </SetCard>
+
+      <SetCard title="Lizenzen" i={3}>
+        <ul className="set-lizenzen" data-setting="lizenzen">
+          {LIZENZEN.map((l) => (
+            <li key={l.id}>
+              <span className="set-lizenz-kopf">
+                <b>
+                  {l.name} {l.version}
+                </b>
+                <span>{l.lizenz}</span>
+              </span>
+              <small>
+                {l.urheber} · {l.zweck}
+              </small>
+              <small className="set-lizenz-quelle">{l.quelle}</small>
+              {l.texte.map((t) => (
+                <LizenzVolltext key={t} id={t} />
+              ))}
+            </li>
+          ))}
+        </ul>
+      </SetCard>
     </>
+  );
+}
+
+/** Volltext einer Lizenz, geladen beim ersten Aufklappen */
+function LizenzVolltext({ id }: { id: LizenzTextId }) {
+  const [text, setText] = useState<string | null>(null);
+  const [fehler, setFehler] = useState(false);
+  const laden = () => {
+    if (text !== null || fehler) return;
+    lizenzText(id).then(setText, () => setFehler(true));
+  };
+  return (
+    <details className="set-lizenz-text" onToggle={(e) => e.currentTarget.open && laden()}>
+      <summary>{LIZENZ_TEXT_NAME[id]}</summary>
+      {fehler ? <p className="hint warn">Der Lizenztext ließ sich nicht laden.</p> : <pre tabIndex={0}>{text ?? 'Lädt …'}</pre>}
+    </details>
   );
 }

@@ -1,6 +1,6 @@
 /* Status-Aktionen für Belege (§6.6 „Status selbst festlegen“, Prototyp statusAktion): gemeinsam für Liste und Maske.
  * Jede Aktion ruft genau einen Rust-Command (eine Transaktion) und meldet das Ergebnis als Toast; danach
- * `datenGeaendert`, damit Listen und Zähler neu laden. Nach Ausstellen und Storno setzt Tectonic das PDF aus dem
+ * `datenGeaendert`, damit Listen und Zähler neu laden. Nach Ausstellen und Storno setzt Typst das PDF aus dem
  * Schnappschuss und Rust legt es ab – scheitert das, bleibt der Beleg gültig und das PDF lässt sich nachholen. */
 import { useUi } from '../store/ui';
 import { akzentPapier } from './settings';

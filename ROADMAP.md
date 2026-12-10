@@ -39,8 +39,8 @@ Legende: **Prio** A (bald, Risiko oder Nutzer sichtbar) · B (nächste Wochen) �
   `Math.random` – alle Projektregeln aus `CLAUDE.md` wurden eingehalten.
 - Jeder schreibende Rust-Command läuft in **einer** `BEGIN IMMEDIATE`-Transaktion, Nummern werden per Compare-and-Set
   vergeben, Kundendaten beim Ausstellen als Schnappschuss gespeichert, jede Änderung landet im Protokoll.
-- Belegablage inhaltsadressiert (SHA-256), schreibgeschützt, Pfade gegen `..`/Symlinks geprüft; Tectonic ohne Shell,
-  mit `--untrusted` und Zeitlimit; `link_oeffnen` mit fester Präfix-Whitelist.
+- Belegablage inhaltsadressiert (SHA-256), schreibgeschützt, Pfade gegen `..`/Symlinks geprüft; PDF-Satz mit
+  Typst im Prozess (damals Tectonic ohne Shell, mit `--untrusted` und Zeitlimit); `link_oeffnen` mit fester Präfix-Whitelist.
 - Jedes Rust-Modul hat `#[cfg(test)]`, die Kernlogik in `src/lib` ist mit Vitest abgedeckt (≈ 60 Testdateien).
 - CI prüft Typen, Tests, Build, `cargo fmt`, `clippy -D warnings`, `cargo test`; Release nur von Hand und nur bei
   grüner CI.
@@ -97,6 +97,10 @@ loswerden will, stellt die `--drawer-w`/`--c`-Variablen über Klassen oder `styl
 GiroCode, Hell/Dunkel-Wechsel funktionieren; `npm run tauri dev` funktioniert weiter.
 
 ### I-02 · Vor dem Kompilieren prüfen, dass der eingestellte Pfad wirklich Tectonic ist (Prio A · S · `sicherheit`)
+
+**Erledigt durch den Umstieg auf Typst (Entscheidung vom 30.11.2026):** Tectonic, `tectonic_pfad` und
+`compile_latex` sind entfernt, Typst läuft als Bibliothek im Prozess. Kein externer Prozess, nichts mehr zu prüfen.
+Der Text unten bleibt als Verlauf.
 
 **Problem:** `einstellungen['tectonic_pfad']` wird vom Frontend per SQL geschrieben (`src/lib/tectonic.ts`) und
 `tectonic::pfad_pruefen` prüft nur „absolut, Datei, ausführbar“. `latex::compile_latex` startet dann
@@ -155,8 +159,10 @@ sogar sicher, dass eine abweichende Datei behalten wird. `beleg_oeffnen`/`beleg_
 
 - TOCTOU zwischen Größenprüfung und `fs::read` (`belege.rs` `pdf_lesen`, `firmenlogo.rs` `quelle_lesen`): mit
   `File::open()?.take(MAX + 1)` lesen und abbrechen, wenn mehr als MAX ankam.
-- `latex.rs` `ablegen`: Temp-Name `.{name}.tmp` ist nicht eindeutig; zwei gleichzeitige `compile_latex` mit gleichem
-  `ablage`-Namen können sich überschreiben ⇒ pid+Zähler wie in `belege.rs` oder `create_new(true)`.
+- **Erledigt (01.12.2026):** `pdf_cache.rs` `ablegen` (früher `latex.rs`): Temp-Name `.{name}.tmp` war nicht eindeutig;
+  zwei gleichzeitige `beleg_pdf` mit gleichem `ablage`-Namen konnten sich überschreiben. Jetzt `atomar::schreiben`:
+  eindeutige Zwischendatei (pid + Zähler + Nanosekunden, `create_new`), `sync_all`, `rename`, Aufräumen bei Fehler.
+  Ebenso `sicherungen::vormerken` (Markierung). Test `pdf_cache::tests::ablegen_gleichzeitig_gleicher_name`.
 - PDF-Cache `~/Library/Caches/<id>/pdf` sammelt Rechnungen mit Kundendaten und wird nie geleert ⇒ beim Start/Ende
   aufräumen oder unter appDataDir mit klarer Aufbewahrung ablegen.
 
@@ -256,11 +262,11 @@ Enum statt `spalte: &str`) · `mod.rs` (Command-Wrapper). Tests wandern mit. Wei
 
 - `ablage.rs`: inhaltsadressierte Ablage (`belege.rs` 202–264 ≡ `firmenlogo.rs` 123–161: eigener `AtomicU64`, gleiche
   Temp-Namen, gleiche Fehlerbehandlung), `aktiver_ordner`/`app_unterordner`, `dateiendung`.
-- `prozess.rs`: Prozess mit Zeitlimit (`tectonic.rs` 103–141 ≡ `latex.rs` 335–410).
-- `macos.rs`: **eine** Funktion für `/usr/bin/open` (bisher dreimal: `belege`, `latex`, `kunden`), über
+- `prozess.rs`: entfällt (mit `tectonic.rs` und `latex.rs` entfernt, Typst läuft im Prozess).
+- `macos.rs`: **eine** Funktion für `/usr/bin/open` (bisher dreimal: `belege`, `pdf_cache`, `kunden`), über
   `spawn_blocking` mit Zeitlimit – `pdf_oeffnen` und `link_oeffnen` sind heute synchrone Commands ohne Timeout.
 - Hashen/Kopieren von bis zu 50 MB in `beleg_pruefen`/`ablegen` blockiert den Async-Runtime ⇒ `spawn_blocking`
-  (so wie `compile_latex` es schon macht).
+  (so wie es der frühere `compile_latex` machte).
 - Test-Helfer (`testordner` 5×, `programm()` 2×, `lauf()` 2×) in `datenbank::testhilfe`.
 
 ### I-23 · Logging im Release-Build (Prio B · S · `robustheit`)
@@ -272,8 +278,7 @@ Einstellungen › Daten bekommt „Protokolldatei zeigen“.
 ### I-24 · Kleinigkeiten Rust (Prio C · S) – Sammel-Issue
 
 `MENU_IDS` in `lib.rs` wird von Hand mit `build_menu` und `src/lib/menu.ts` synchron gehalten ⇒ eine `const`-Tabelle
-`(id, text, accelerator)` für beides · `tectonic::mitgeliefert()` liefert immer `None` – als Phase-6-Platzhalter
-kennzeichnen · fehlende Doc-Kommentare an `pub(crate)`-Helfern · `#[tauri::command]`-Wrapper (≈ 35, je `verbindung` +
+`(id, text, accelerator)` für beides · fehlende Doc-Kommentare an `pub(crate)`-Helfern · `#[tauri::command]`-Wrapper (≈ 35, je `verbindung` +
 `zeitstempel` + Aufruf) per kleinem Makro, wenn gewünscht · `Cargo.toml`: `overflow-checks = true` im Release erwägen
 (Geldbeträge).
 
@@ -326,7 +331,7 @@ Zehn `lib/`-Dateien importieren `../store/ui` (`belegablage`, `belegaktionen`, `
   per `Record`-Lookup absichern und kommentieren.
 - `queries/rechnungen.ts` `AusstellenDaten.dokument: unknown` ⇒ `BelegDokument`/`readonly Baustein[]` typisieren.
 - Bytes an Rust als `Array.from(Uint8Array)` (JSON; 300 KB PDF ≈ 1 MB) ⇒ `tauri::ipc::Request` mit Raw-Body in
-  `compile_latex`, `beleg_pdf_ablegen`, `firmenlogo_ablegen`.
+  `beleg_pdf_ablegen`, `firmenlogo_ablegen`.
 - `VOLL_SQL` in `queries/rechnungen.ts`: drei identische korrelierte Subqueries ⇒ ein `LEFT JOIN`.
 - Zwei Schreibreihenfolgen koexistieren (`nacheinander()` vs. direktes `invoke`) ⇒ in `db.ts` festlegen, dass
   Rust-Commands ohne `nacheinander` laufen dürfen.
@@ -466,8 +471,8 @@ files, dependencies). Ebenso `cargo udeps`/`cargo machete` gelegentlich von Hand
 
 Compare-and-Set-Fehlerpfad in `nummern.rs` („gleichzeitig verändert“), Beleg-Status-Freiheit (I-11), Buchung löschen
 (I-11), Belegdatum im Folgejahr (I-10), `wieder_offen` nach `bezahlt` mit Termin (I-12), `afa`-Zeile verknüpfen
-(I-13), `storno_schnappschuss` ohne Schnappschuss, `eingestellter_pfad` mit `null`/`""`/ungültigem JSON,
-gleichzeitiges `ablegen` (I-06).
+(I-13), `storno_schnappschuss` ohne Schnappschuss, `eingestellter_pfad` mit `null`/`""`/ungültigem JSON.
+Gleichzeitiges `ablegen` (I-06) ist seit 01.12.2026 getestet.
 
 ### I-64 · Abhängigkeiten aktuell halten – Entscheidung Dependabot/Renovate (Prio C · S · `tooling`)
 
@@ -498,7 +503,7 @@ vor Migration). Offen:
 | # | Punkt | Quelle | Größe |
 |---|---|---|---|
 | F-01 | **Regelbesteuerung** wirkt noch nicht auf Buchungen/Belege (USt-Ausweis, Vorsteuer, Pflichtangaben nach §2.3) | §10 „Offen aus Phase 1“ | L |
-| F-02 | **Echter Tectonic-Lauf** mit allen vier Standardvorlagen am Mac (war beim Bauen nicht möglich) – Abnahme aus Phase 3: `Müller & Söhne 100%` kompiliert, PDF = Vorschau, GiroCode scannbar | §10 Phase 3 Teil 1 | S (Test) |
+| F-02 | **Echter PDF-Lauf** mit allen Standardvorlagen am Mac (seit 30.11.2026 Typst statt Tectonic) – Abnahme aus Phase 3: `Müller & Söhne 100%` wird gesetzt, PDF = Vorschau, GiroCode scannbar | §10 Phase 3 Teil 1 | S (Test) |
 | F-03 | Vorlagen-Seite: **Vorschau mit echtem Beleg** statt Beispieldaten – erledigt (#32, „Beispiel · Letzter Beleg“) | §10 Phase 3 Teil 5 | S |
 | F-04 | Suche ⌘K: `?k=` auf der Kennzahlen-Seite auswerten, Wert rechts zeigen | §10 Phase 2 Teil 4 | S (mit Phase 4) |
 | F-05 | **Sicherung vor dem Update** (Toast in diesem Branch entfernt) – kommt mit dem Backup aus Phase 5 | `updates.ts` TODO | – |
@@ -517,7 +522,7 @@ PR vor der UI.
    Warnung bei gleichem Datenträger; Erinnerung nach 30 Tagen; Punkt am ⚙; Wiederherstellen mit Vorschau) – zuerst,
    weil Updater (F-05) und Festschreiben darauf aufbauen.
 2. **Festschreiben** als Rust-Command (Trigger existieren; `festschreibungen` seit 0009 geschützt).
-3. **EÜR-Tabelle** mit Monatsspalten, PDF über LaTeX-Vorlage „EÜR-Bericht“, CSV (de-DE, Dezimalkomma, UTF-8-BOM);
+3. **EÜR-Tabelle** mit Monatsspalten, PDF über Typst-Vorlage „EÜR-Bericht“, CSV (de-DE, Dezimalkomma, UTF-8-BOM);
    EÜR-Bereich je Buchung beim Festschreiben einfrieren (§10-Hinweis zu Kategorien).
 4. **ELSTER-Ausfüllhilfe** mit Kopier-Knöpfen (§2.9), Wareneingangsbuch, Kleinunternehmer-/Gewerbesteuer-/IHK-Check
    mit nächster Frist (§2.7), ZIP-Export, Anlagen & AfA mit automatischen Buchungen, Jahresabschluss-Assistent.
@@ -526,8 +531,9 @@ PR vor der UI.
 
 ### Phase 6 – Download & Updates (§3.2) · M
 
-Weitgehend erledigt (Updater, Release-Action, Installationsbefehl, `minimumSystemVersion`). Offen: **Tectonic als
-Sidecar** bündeln (`tectonic::mitgeliefert()` ist der Platzhalter; löst auch I-02), **„Über Kladdy“ mit Lizenzen**,
+Weitgehend erledigt (Updater, Release-Action, Installationsbefehl, `minimumSystemVersion`). Erledigt: Tectonic als
+Sidecar (später durch Typst im Prozess ersetzt, Entscheidung vom 30.11.2026; I-02 damit erledigt), Lizenzen unter
+Einstellungen › Updates & Über (Grundliste; vollständige, generierte Liste offen). Offen:
 **Willkommens-Dialog** beim ersten Start, Abnahme „manipuliertes Update-Paket wird abgelehnt“ einmal real testen.
 
 ### Phase 7 – Komfort (optional, einzeln beauftragen)
@@ -543,7 +549,7 @@ Verfahrensdokumentation/VVT als PDF.
 
 **Jetzt (nächste 1–2 PRs, je klein):**
 1. Diesen Branch mergen (Abschnitt 1).
-2. I-01 CSP + I-02 Tectonic-Prüfung – kleinste Änderungen, größte Risikominderung.
+2. I-01 CSP (I-02 Tectonic-Prüfung ist mit Typst erledigt) – kleinste Änderung, größte Risikominderung.
 3. I-60 ESLint/Prettier – bevor weiter refaktoriert wird, damit jede folgende Änderung geprüft wird.
 4. I-10 Nummernkreis-Jahr, I-11 Trigger-Lücken (eine Migration `0010` inkl. Indizes aus I-14).
 
