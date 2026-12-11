@@ -4,6 +4,7 @@
 mod atomar;
 mod belege;
 mod buchungen;
+mod buchungspositionen;
 mod datenbank;
 mod datenpruefung;
 // Demo-Daten nur in der Entwicklung (`npm run tauri dev`): im Release-Build gibt es weder Modul noch Commands.

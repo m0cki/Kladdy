@@ -6,7 +6,7 @@
  * Büroklammer öffnet den Beleg (mehrere: Menü), „Beleg anhängen …“ im Zeilenmenü (nicht bei Gegenbuchungen).
  * „Löschen …“ im Zeilenmenü (auch an stornierten Zeilen: Buchung und Storno gemeinsam) öffnet den Dialog „Eintrag löschen?“.
  * Optik und Verhalten wie referenz/prototyp/js/pages/buchungen.js; Logik in lib/buchungen.ts, Daten in lib/queries/buchungen.ts. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { PAPIER_BELEG } from '../lib/ertrag';
@@ -14,6 +14,7 @@ import {
   ArrowLeftRight,
   Ban,
   CalendarDays,
+  ChevronRight,
   Eye,
   FileText,
   FileUp,
@@ -52,6 +53,7 @@ import {
   type TypFilter,
 } from '../lib/buchungen';
 import { belegAnhaengenDialog } from '../lib/belegablage';
+import { positionAnzeige, positionenAnzahl } from '../lib/buchungspositionen';
 import { bearbeiten, erfassen } from '../lib/erfassen';
 import { ladeBuchungen, ladeKategorienWahl } from '../lib/queries/buchungen';
 import { vielleichtLoeschbar } from '../lib/loeschen';
@@ -510,157 +512,191 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
   ) : null;
   let text = b.beschreibung;
   if (wer && text.endsWith(` · ${wer}`)) text = text.slice(0, -(wer.length + 3)); // Name steht in der zweiten Zeile
+  // aufgeteilt in Positionen (nur Zahlungen ohne eigenen Beleg): die Zeile zeigt den Gesamtbetrag, aufklappbar
+  const positionen = b.positionen ?? [];
+  const [auf, setAuf] = useState(false);
+  const posId = `bu-pos-${b.id}`;
 
   return (
-    <tr
-      className={`row bu-${b.typ} ${storniert ? 'bu-storniert' : ''}`}
-      tabIndex={storniert ? undefined : 0}
-      onClick={(e) => {
-        if (!(e.target as Element).closest('a, button')) oeffnen();
-      }}
-      onKeyDown={onKey}
-    >
-      <td className="l bu-dat" title={`${datumLang(b.zahlungsdatum)} · Nr. ${b.nummer}`}>
-        {datumTagMonat(b.zahlungsdatum)}
-      </td>
-      <td className="l bu-nrzelle">
-        <span className="bu-bunr" title={`Buchungsnummer ${b.nummer} – auf Papierbelege schreiben, dann findest du beides wieder`}>
-          <Hl text={b.nummer} q={q} />
-        </span>
-        <span className="bu-bnr">
-          {nr ? (
-            b.rechnung_id != null && b.rechnung_nummer != null ? (
-              <Link className="bu-nr-chip" to={`/belege/${b.rechnung_id}`} title="Beleg öffnen">
-                <Hl text={nr} q={q} />
-              </Link>
-            ) : nr === PAPIER_BELEG ? (
-              // „Nur buchen“ mit Papierquittung: der Zettel trägt die Buchungsnummer
-              <span className="bu-papier" title="Papierquittung im Ordner – auf dem Zettel steht diese Buchungsnummer">
-                <FileText />
-                Papierquittung
-              </span>
-            ) : (
-              <span className="bu-nr" title={nr}>
-                <Hl text={nr} q={q} />
-              </span>
-            )
-          ) : null}
-          {b.belege_anzahl ? (
-            <BelegClip buchungId={b.id} anzahl={b.belege_anzahl} />
-          ) : b.papier ? (
-            // Ausgabe mit Häkchen „Papierbeleg abgeheftet“ (Tabelle papierbelege)
-            <span className="bu-papier" title="Papierbeleg im Ordner abgeheftet – auf den Beleg diese Buchungsnummer schreiben">
-              <FileText />
-              Papier
-            </span>
-          ) : fehltBeleg(b) ? (
-            <span
-              className="badge warn bu-missing"
-              title={`Für diesen Eintrag fehlt noch der Beleg. ${b.typ === 'einnahme' ? 'Datei anhängen oder Quittung bzw. Rechnung erstellen.' : 'Datei anhängen oder Eigenbeleg erstellen.'}`}
-            >
-              Beleg fehlt
-            </span>
-          ) : null}
-          {!nr && !b.belege_anzahl && !b.papier && !fehltBeleg(b) ? <span className="bu-dash">ohne Beleg</span> : null}
-        </span>
-      </td>
-      <td className="l">
-        <div className="cell-main">
-          <div className="t">
-            <b>
-              <Hl text={text} q={q} />
-            </b>
-            {wer ? (
-              <small>
-                <Hl text={wer} q={q} />
-              </small>
-            ) : null}
-          </div>
-          {storniert ? <span className="badge storniert">storniert</span> : null}
-        </div>
-      </td>
-      <td className="l">
-        <span className="cat-tag" style={farbe(b.kategorie_farbe)}>
-          <i />
-          <span className="bu-kat-n">
-            <Hl text={b.kategorie_name} q={q} />
+    <Fragment>
+      <tr
+        className={`row bu-${b.typ} ${storniert ? 'bu-storniert' : ''}`}
+        tabIndex={storniert ? undefined : 0}
+        onClick={(e) => {
+          if (!(e.target as Element).closest('a, button')) oeffnen();
+        }}
+        onKeyDown={onKey}
+      >
+        <td className="l bu-dat" title={`${datumLang(b.zahlungsdatum)} · Nr. ${b.nummer}`}>
+          {datumTagMonat(b.zahlungsdatum)}
+        </td>
+        <td className="l bu-nrzelle">
+          <span className="bu-bunr" title={`Buchungsnummer ${b.nummer} – auf Papierbelege schreiben, dann findest du beides wieder`}>
+            <Hl text={b.nummer} q={q} />
           </span>
-        </span>
-        {b.typ === 'ausgabe' && b.privatanteil_prozent ? <span className="pill bu-pill">{b.privatanteil_prozent} % privat</span> : null}
-      </td>
-      <td className="l">
-        <span className="bu-zw-c" title={zahlungswegName(za)}>
-          {ZaIcon ? <ZaIcon /> : <KategorieIcon icon={b.kategorie_icon} />}
-          <span>{za ? <Hl text={zahlungswegName(za)} q={q} /> : 'ohne Geldfluss'}</span>
-        </span>
-      </td>
-      <td className="num bu-amt-td">
-        <div className="bu-amt-w">
-          {storniert ? (
-            loeschKnopf ? <span className="bu-acts">{loeschKnopf}</span> : null
-          ) : (
-            <span className="bu-acts">
+          <span className="bu-bnr">
+            {nr ? (
+              b.rechnung_id != null && b.rechnung_nummer != null ? (
+                <Link className="bu-nr-chip" to={`/belege/${b.rechnung_id}`} title="Beleg öffnen">
+                  <Hl text={nr} q={q} />
+                </Link>
+              ) : nr === PAPIER_BELEG ? (
+                // „Nur buchen“ mit Papierquittung: der Zettel trägt die Buchungsnummer
+                <span className="bu-papier" title="Papierquittung im Ordner – auf dem Zettel steht diese Buchungsnummer">
+                  <FileText />
+                  Papierquittung
+                </span>
+              ) : (
+                <span className="bu-nr" title={nr}>
+                  <Hl text={nr} q={q} />
+                </span>
+              )
+            ) : null}
+            {b.belege_anzahl ? (
+              <BelegClip buchungId={b.id} anzahl={b.belege_anzahl} />
+            ) : b.papier ? (
+              // Ausgabe mit Häkchen „Papierbeleg abgeheftet“ (Tabelle papierbelege)
+              <span className="bu-papier" title="Papierbeleg im Ordner abgeheftet – auf den Beleg diese Buchungsnummer schreiben">
+                <FileText />
+                Papier
+              </span>
+            ) : fehltBeleg(b) ? (
+              <span
+                className="badge warn bu-missing"
+                title={`Für diesen Eintrag fehlt noch der Beleg. ${b.typ === 'einnahme' ? 'Datei anhängen oder Quittung bzw. Rechnung erstellen.' : 'Datei anhängen oder Eigenbeleg erstellen.'}`}
+              >
+                Beleg fehlt
+              </span>
+            ) : null}
+            {!nr && !b.belege_anzahl && !b.papier && !fehltBeleg(b) ? <span className="bu-dash">ohne Beleg</span> : null}
+          </span>
+        </td>
+        <td className="l">
+          <div className="cell-main">
+            <div className="t">
+              <b>
+                <Hl text={text} q={q} />
+              </b>
+              {wer ? (
+                <small>
+                  <Hl text={wer} q={q} />
+                </small>
+              ) : null}
+            </div>
+            {positionen.length ? (
               <button
                 type="button"
-                className="icon-btn sm"
-                title={s ? 'Ansehen' : 'Bearbeiten (mit Protokoll)'}
-                aria-label={s ? 'Ansehen' : 'Bearbeiten'}
-                onClick={() => bearbeiten(b.id)}
+                className={`bu-pos-tog ${auf ? 'auf' : ''}`}
+                aria-expanded={auf}
+                aria-controls={positionen.map((_, i) => `${posId}-${i}`).join(' ')}
+                title={auf ? 'Positionen zuklappen' : 'Positionen aufklappen'}
+                onClick={() => setAuf((x) => !x)}
               >
-                {s ? <Eye /> : <Pencil />}
+                <ChevronRight />
+                {positionenAnzahl(positionen.length)}
               </button>
-              {b.storno_von_id == null ? (
-                <button
-                  type="button"
-                  className="icon-btn sm"
-                  title="Beleg anhängen …"
-                  aria-label="Beleg anhängen"
-                  onClick={() => void belegAnhaengenDialog({ id: b.id, nummer: b.nummer, typ: b.typ })}
-                >
-                  <FileUp />
-                </button>
-              ) : null}
-              {belegNachholbar(b) ? (
-                <button
-                  type="button"
-                  className="icon-btn sm"
-                  title={`Beleg aus Kladdy zu ${b.nummer} erstellen (verknüpft diese Einnahme, bucht nichts doppelt)`}
-                  aria-label="Beleg erstellen"
-                  onClick={() => bearbeiten(b.id, { beleg: 'quittung' })}
-                >
-                  <ReceiptText />
-                </button>
-              ) : null}
-              {kannStornieren(b) ? (
-                <button
-                  type="button"
-                  className="icon-btn sm bu-del"
-                  title="Stornieren (Gegenbuchung statt Löschen, GoBD)"
-                  aria-label="Stornieren"
-                  onClick={() => storniereMitNachfrage(b)}
-                >
-                  <Ban />
-                </button>
-              ) : null}
-              {loeschKnopf}
-              {s === 'beleg' || s === 'festgeschrieben' || s === 'modul' ? (
-                <span className="icon-btn sm bu-lock" tabIndex={0} title={s === 'beleg' && b.rechnung_id != null ? `Gehört zu ${b.rechnung_nummer || 'einem Beleg ohne Nr.'}. ${SPERR_TEXT.beleg}` : SPERR_TEXT[s]}>
-                  <Lock />
-                </span>
-              ) : null}
+            ) : null}
+            {storniert ? <span className="badge storniert">storniert</span> : null}
+          </div>
+        </td>
+        <td className="l">
+          <span className="cat-tag" style={farbe(b.kategorie_farbe)}>
+            <i />
+            <span className="bu-kat-n">
+              <Hl text={b.kategorie_name} q={q} />
             </span>
-          )}
-          {s === 'beleg' ? (
-            <span className="bu-lock-ic" title="nur per Storno des Belegs änderbar">
-              <Lock />
-            </span>
-          ) : null}
-          <span className={`bu-amt ${b.typ === 'einnahme' ? 'ein' : 'aus'}`} title={storniert ? 'storniert – zählt nicht mehr' : undefined}>
-            {betragAnzeige(b)}
           </span>
-        </div>
-      </td>
-    </tr>
+          {b.typ === 'ausgabe' && b.privatanteil_prozent ? <span className="pill bu-pill">{b.privatanteil_prozent} % privat</span> : null}
+        </td>
+        <td className="l">
+          <span className="bu-zw-c" title={zahlungswegName(za)}>
+            {ZaIcon ? <ZaIcon /> : <KategorieIcon icon={b.kategorie_icon} />}
+            <span>{za ? <Hl text={zahlungswegName(za)} q={q} /> : 'ohne Geldfluss'}</span>
+          </span>
+        </td>
+        <td className="num bu-amt-td">
+          <div className="bu-amt-w">
+            {storniert ? (
+              loeschKnopf ? <span className="bu-acts">{loeschKnopf}</span> : null
+            ) : (
+              <span className="bu-acts">
+                <button
+                  type="button"
+                  className="icon-btn sm"
+                  title={s ? 'Ansehen' : 'Bearbeiten (mit Protokoll)'}
+                  aria-label={s ? 'Ansehen' : 'Bearbeiten'}
+                  onClick={() => bearbeiten(b.id)}
+                >
+                  {s ? <Eye /> : <Pencil />}
+                </button>
+                {b.storno_von_id == null ? (
+                  <button
+                    type="button"
+                    className="icon-btn sm"
+                    title="Beleg anhängen …"
+                    aria-label="Beleg anhängen"
+                    onClick={() => void belegAnhaengenDialog({ id: b.id, nummer: b.nummer, typ: b.typ })}
+                  >
+                    <FileUp />
+                  </button>
+                ) : null}
+                {belegNachholbar(b) ? (
+                  <button
+                    type="button"
+                    className="icon-btn sm"
+                    title={`Beleg aus Kladdy zu ${b.nummer} erstellen (verknüpft diese Einnahme, bucht nichts doppelt)`}
+                    aria-label="Beleg erstellen"
+                    onClick={() => bearbeiten(b.id, { beleg: 'quittung' })}
+                  >
+                    <ReceiptText />
+                  </button>
+                ) : null}
+                {kannStornieren(b) ? (
+                  <button
+                    type="button"
+                    className="icon-btn sm bu-del"
+                    title="Stornieren (Gegenbuchung statt Löschen, GoBD)"
+                    aria-label="Stornieren"
+                    onClick={() => storniereMitNachfrage(b)}
+                  >
+                    <Ban />
+                  </button>
+                ) : null}
+                {loeschKnopf}
+                {s === 'beleg' || s === 'festgeschrieben' || s === 'modul' ? (
+                  <span className="icon-btn sm bu-lock" tabIndex={0} title={s === 'beleg' && b.rechnung_id != null ? `Gehört zu ${b.rechnung_nummer || 'einem Beleg ohne Nr.'}. ${SPERR_TEXT.beleg}` : SPERR_TEXT[s]}>
+                    <Lock />
+                  </span>
+                ) : null}
+              </span>
+            )}
+            {s === 'beleg' ? (
+              <span className="bu-lock-ic" title="nur per Storno des Belegs änderbar">
+                <Lock />
+              </span>
+            ) : null}
+            <span className={`bu-amt ${b.typ === 'einnahme' ? 'ein' : 'aus'}`} title={storniert ? 'storniert – zählt nicht mehr' : undefined}>
+              {betragAnzeige(b)}
+            </span>
+          </div>
+        </td>
+      </tr>
+      {/* Positionen eingerückt unter der Zeile: nur Text und Betrag, gedämpft, ohne Aktionen */}
+      {auf
+        ? positionen.map((p, i) => (
+            <tr key={i} id={`${posId}-${i}`} className={`bu-posrow ${storniert ? 'bu-storniert' : ''}`}>
+              <td />
+              <td />
+              <td className="l bu-pos-t" colSpan={3}>
+                <Hl text={p.text} q={q} />
+              </td>
+              <td className="num">
+                <span className={`bu-pos-b ${b.typ === 'einnahme' ? 'ein' : 'aus'}`}>{positionAnzeige(b.typ, p.betrag_cent)}</span>
+              </td>
+            </tr>
+          ))
+        : null}
+    </Fragment>
   );
 }
 

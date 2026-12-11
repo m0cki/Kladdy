@@ -11,6 +11,7 @@ import {
   filtere,
   formularSchluessel,
   gegenueber,
+  heuhaufen,
   geschaefte,
   geschaeftZu,
   kannStornieren,
@@ -20,6 +21,7 @@ import {
   listenSummen,
   markiere,
   nameOhneNummer,
+  ohnePositionen,
   privatProzent,
   papierMoeglich,
   pruefeFormular,
@@ -31,6 +33,7 @@ import {
   type KundeKurz,
   type PruefKontext,
 } from './buchungen';
+import { formularPosition } from './buchungspositionen';
 
 const zeile = (z: Partial<BuchungZeile> & { id: number }): BuchungZeile => ({
   nummer: `2026-${String(z.id).padStart(4, '0')}`,
@@ -266,8 +269,39 @@ describe('pruefeFormular', () => {
         beschreibung: 'Diesel',
         heute: '2026-10-15',
         papier: false,
+        positionen: [],
       },
     });
+  });
+  it('Positionen: Summe ist der Betrag, leere Beschreibung kommt aus den Positionen', () => {
+    const positionen = [formularPosition(' Schrauben ', 1250), formularPosition('Blumenerde', 2400), formularPosition()];
+    const r = pruefeFormular({ ...basis, betrag: '', beschreibung: ' ', positionen }, ctx);
+    expect(r).toMatchObject({
+      ok: true,
+      daten: {
+        betrag_cent: 3650,
+        beschreibung: 'Schrauben und 1 weitere',
+        positionen: [
+          { text: 'Schrauben', betrag_cent: 1250 },
+          { text: 'Blumenerde', betrag_cent: 2400 },
+        ],
+      },
+    });
+    // eingetragene Beschreibung bleibt, das Betragsfeld zählt nicht
+    const b = pruefeFormular({ ...basis, betrag: '999', positionen }, ctx);
+    expect(b).toMatchObject({ ok: true, daten: { betrag_cent: 3650, beschreibung: 'Diesel' } });
+    // Fehler stehen am Betrag (dort stehen die Positionen), keine zweite Meldung zur Beschreibung
+    const f = pruefeFormular({ ...basis, beschreibung: '', positionen: [formularPosition('Schrauben', 1250), formularPosition('', 100)] }, ctx);
+    expect(f).toEqual({ ok: false, fehler: { betrag: 'Position 2: Wofür? Bitte kurz beschreiben.' } });
+    expect(pruefeFormular({ ...basis, positionen: [formularPosition('Schrauben', 1250)] }, ctx)).toMatchObject({ ok: false, fehler: { betrag: expect.stringContaining('mindestens zwei') } });
+  });
+  it('ohnePositionen: für den Beleg zur Buchung', () => {
+    const r = pruefeFormular(basis, ctx);
+    expect(r.ok && 'positionen' in ohnePositionen(r.daten)).toBe(false);
+  });
+  it('heuhaufen: Texte der Positionen sind suchbar', () => {
+    const z = zeile({ id: 1, positionen: [{ text: 'Blumenerde', betrag_cent: 100 }] });
+    expect(heuhaufen(z)).toContain('blumenerde');
   });
   it('Papierbeleg: nur bei Ausgaben', () => {
     const a = pruefeFormular({ ...basis, papier: true }, ctx);
@@ -323,6 +357,13 @@ describe('pruefeFormular', () => {
     expect(formularSchluessel(basis)).not.toBe(formularSchluessel({ ...basis, betrag: '12' }));
     expect(formularSchluessel(basis)).toBe(formularSchluessel({ ...basis, papier: false }));
     expect(formularSchluessel(basis)).not.toBe(formularSchluessel({ ...basis, papier: true }));
+  });
+  it('formularSchluessel: Positionen zählen, das Betragsfeld daneben nicht, leere Zeilen auch nicht', () => {
+    const positionen = [formularPosition('Schrauben', 1250), formularPosition('Erde', 100)];
+    const mit = formularSchluessel({ ...basis, positionen });
+    expect(mit).not.toBe(formularSchluessel(basis));
+    expect(mit).toBe(formularSchluessel({ ...basis, betrag: '1', positionen: [...positionen, formularPosition()] }));
+    expect(mit).not.toBe(formularSchluessel({ ...basis, positionen: [positionen[1], positionen[0]] }));
   });
 });
 

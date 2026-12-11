@@ -1,12 +1,14 @@
 /* Ein- & Ausgänge: Lesen per SQL, Schreiben NUR über Rust-Commands (Transaktion, Nummernvergabe, Protokoll, GoBD-Prüfungen).
  * - ladeBuchungen: Zeilen eines Zeitraums nach Zahlungsdatum. Storno-Gegenbuchungen selbst werden nicht gezeigt,
- *   das Original trägt `storniert = 1`.
+ *   das Original trägt `storniert = 1`. Dazu die Positionen (Tabelle buchungspositionen) aller dieser Zeilen in EINER
+ *   weiteren Abfrage, zugeordnet über positionenZuordnen (lib/buchungspositionen.ts).
  * - ladeOhneBelegAnzahl: Zähler in der Seitenleiste (§6.1) – gleiche Regel wie fehltBeleg() in lib/buchungen.ts.
  * - buchungAnlegen / buchungAendern / buchungStornieren / buchungLoeschbar / buchungLoeschen / papierbelegSetzen:
  *   invoke; Fehler kommen als deutscher Text. */
 import { invoke } from '@tauri-apps/api/core';
 import { abfrage, eine } from '../db';
 import type { BuchungDaten, BuchungZeile, KategorieWahl, KundeKurz } from '../buchungen';
+import { positionenZuordnen, type GeladenePosition } from '../buchungspositionen';
 
 /** Festgeschrieben: Spalte gesetzt oder Zahlungsdatum bis zum letzten festgeschriebenen Tag. */
 const FEST = `(b.festgeschrieben = 1 OR b.zahlungsdatum <= COALESCE((SELECT MAX(bis_datum) FROM festschreibungen), ''))`;
@@ -29,18 +31,36 @@ const ZEILE_SQL = `
     LEFT JOIN kunden ku ON ku.id = b.kunde_id
     LEFT JOIN rechnungen r ON r.id = b.rechnung_id`;
 
-/** Zeilen mit Zahlungsdatum von–bis, neueste zuerst. */
-export const ladeBuchungen = (von: string, bis: string): Promise<BuchungZeile[]> =>
-  abfrage<BuchungZeile>(
-    `${ZEILE_SQL}
-     WHERE b.storno_von_id IS NULL AND b.zahlungsdatum BETWEEN $1 AND $2
-     ORDER BY b.zahlungsdatum DESC, b.id DESC`,
-    [von, bis],
-  );
+const POSITIONEN_SQL = `
+  SELECT p.buchung_id, p.text, p.betrag_cent FROM buchungspositionen p JOIN buchungen b ON b.id = p.buchung_id`;
 
-/** Eine Zeile (zum Bearbeiten), null wenn es sie nicht (mehr) gibt. */
-export const ladeBuchung = (id: number): Promise<BuchungZeile | null> =>
-  eine<BuchungZeile>(`${ZEILE_SQL} WHERE b.id = $1`, [id]);
+/** Zeilen mit Zahlungsdatum von–bis, neueste zuerst, samt ihren Positionen (zwei Abfragen, nicht eine je Zeile). */
+export async function ladeBuchungen(von: string, bis: string): Promise<BuchungZeile[]> {
+  const [zeilen, positionen] = await Promise.all([
+    abfrage<BuchungZeile>(
+      `${ZEILE_SQL}
+       WHERE b.storno_von_id IS NULL AND b.zahlungsdatum BETWEEN $1 AND $2
+       ORDER BY b.zahlungsdatum DESC, b.id DESC`,
+      [von, bis],
+    ),
+    abfrage<GeladenePosition>(
+      `${POSITIONEN_SQL}
+       WHERE b.storno_von_id IS NULL AND b.rechnung_id IS NULL AND b.zahlungsdatum BETWEEN $1 AND $2
+       ORDER BY p.buchung_id, p.pos`,
+      [von, bis],
+    ),
+  ]);
+  return positionenZuordnen(zeilen, positionen);
+}
+
+/** Eine Zeile (zum Bearbeiten) samt Positionen, null wenn es sie nicht (mehr) gibt. */
+export async function ladeBuchung(id: number): Promise<BuchungZeile | null> {
+  const [zeile, positionen] = await Promise.all([
+    eine<BuchungZeile>(`${ZEILE_SQL} WHERE b.id = $1`, [id]),
+    abfrage<GeladenePosition>(`${POSITIONEN_SQL} WHERE p.buchung_id = $1 AND b.rechnung_id IS NULL ORDER BY p.pos`, [id]),
+  ]);
+  return zeile ? positionenZuordnen([zeile], positionen)[0] : null;
+}
 
 /** Anzahl der Zahlungen ohne Beleg (Zähler in der Seitenleiste). */
 export async function ladeOhneBelegAnzahl(): Promise<number> {

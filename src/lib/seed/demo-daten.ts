@@ -97,6 +97,9 @@ export interface DemoBuchung {
   storno_von: number | null;
   /** nur Ausgaben: „Papierbeleg abgeheftet“ (Tabelle papierbelege) */
   papier: boolean;
+  /** Aufteilung in Positionen (Tabelle buchungspositionen): nur Zahlungen ohne eigenen Beleg, keine Gegenbuchungen;
+   *  leer oder mindestens zwei, Summe = betrag_cent */
+  positionen: { text: string; betrag_cent: number }[];
 }
 
 /** Wie PlanpostenEingabe in src-tauri/src/liquiditaet.rs. */
@@ -287,6 +290,38 @@ const SONSTIGES: readonly (readonly [string, string, number, number])[] = [
   ['Bohrer- & Bit-Set', 'werkzeug', 29, 59],
   ['Anzeige Gemeindeblatt', 'werbung', 35, 80],
 ];
+/* Positionen einer Buchung ohne eigenen Beleg (Entscheidung vom 11.12.2026): Baumarkt-Bons und der Pflegevertrag werden
+ * aufgeteilt – fest nach Anteilen, ohne Zufallszahlen (die übrigen Daten bleiben so genau wie bisher). */
+const AUFTEILUNG: Readonly<Record<string, readonly (readonly [string, number])[]>> = {
+  'Schrauben, Dübel, Kleinteile': [
+    ['Schrauben', 4],
+    ['Dübel', 3],
+    ['Kleinteile', 3],
+  ],
+  'Müllsäcke & Arbeitshandschuhe': [
+    ['Müllsäcke', 2],
+    ['Arbeitshandschuhe', 3],
+  ],
+  'Silikon & Montagekleber': [
+    ['Silikon', 1],
+    ['Montagekleber', 1],
+  ],
+};
+const PFLEGEVERTRAG: readonly (readonly [string, number])[] = [
+  ['Rasen mähen (2×)', 7],
+  ['Beetpflege', 5],
+];
+
+/** Betrag nach Anteilen in ganze Cent; die letzte Position bekommt den Rest (Summe stimmt immer). */
+function nachAnteilen(betrag: number, teile: readonly (readonly [string, number])[]): { text: string; betrag_cent: number }[] {
+  const gesamt = teile.reduce((s, [, w]) => s + w, 0);
+  let rest = betrag;
+  return teile.map(([text, w], i) => {
+    const c = i === teile.length - 1 ? rest : Math.floor((betrag * w) / gesamt);
+    rest -= c;
+    return { text, betrag_cent: c };
+  });
+}
 type PosZeile = readonly [string, number, string, number];
 const JOBS: readonly { betreff: string; pos: readonly PosZeile[] }[] = [
   { betreff: 'Grünanlagenpflege', pos: [['Grünanlagenpflege Außenbereich', 12, 'Std.', 3800], ['Grünschnitt-Entsorgung', 1, 'pausch.', 6500]] },
@@ -823,6 +858,8 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
       storno_von: storno ? buchungIndex.get(storno)! : null,
       // nicht an Gegenbuchungen und stornierten Einträgen (wie papierbelege.rs)
       papier: b.typ === 'ausgabe' && b.papier && !storno && !stornoZiele.includes(b),
+      // nur Zahlungen ohne eigenen Beleg, nie an der Gegenbuchung (wie buchungspositionen.rs)
+      positionen: storno || b.r ? [] : b.typ === 'ausgabe' ? (AUFTEILUNG[b.text] ? nachAnteilen(b.betrag, AUFTEILUNG[b.text]) : []) : b.text.startsWith('Gartenpflege laut Pflegevertrag') ? nachAnteilen(b.betrag, PFLEGEVERTRAG) : [],
     };
   });
 

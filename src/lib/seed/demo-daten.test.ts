@@ -146,6 +146,23 @@ describe('demoDaten', () => {
     }
   });
 
+  it('teilt Baumarkt-Bons und den Pflegevertrag in Positionen auf – wie buchungspositionen.rs sie annimmt', () => {
+    const mit = d.buchungen.filter((b) => b.positionen.length);
+    expect(mit.some((b) => b.typ === 'ausgabe')).toBe(true);
+    expect(mit.some((b) => b.typ === 'einnahme')).toBe(true);
+    for (const b of mit) {
+      expect(b.positionen.length).toBeGreaterThanOrEqual(2);
+      expect(b.positionen.reduce((s, p) => s + p.betrag_cent, 0)).toBe(b.betrag_cent);
+      for (const p of b.positionen) {
+        expect(ganzeCent(p.betrag_cent) && p.betrag_cent > 0).toBe(true);
+        expect(p.text.trim()).toBe(p.text);
+        expect(p.text).not.toBe('');
+      }
+      // nur Zahlungen ohne eigenen Beleg, nie an einer Gegenbuchung
+      expect(b.beleg).toBeNull();
+      expect(b.storno_von).toBeNull();
+    }
+  });
   it('bleibt plausibel Kleinunternehmer: Vorjahr unter 25.000 €, Hochrechnung knapp darunter', () => {
     const vorjahr = kuUmsatz(d, Y - 1);
     expect(vorjahr).toBeGreaterThan(1_200_000);

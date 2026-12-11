@@ -1224,10 +1224,12 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ordner);
     }
 
-    /// 0016 legt nur neue Tabellen an (papierbelege, posten; die weiteren Aufgaben auf diesem Stand hängen ihre an):
+    /// 0016 legt nur neue Tabellen an (papierbelege, posten, buchungspositionen samt Indizes und GoBD-Triggern):
     /// alle Zeilen, Spalten, Trigger und Indizes von vorher unverändert, die neuen Tabellen leer. Ein Vermerk lässt sich
     /// auch an einer festgeschriebenen Buchung setzen und entfernen, die Buchung selbst bleibt gesperrt (Trigger aus
     /// 0004). Posten: Art, Text (je Art eindeutig), Geschäft nur bei Ausgaben, Betrag ganze Cent ab 0.
+    /// Buchungspositionen: Text nicht leer, Betrag ganze Cent > 0, Position je Buchung eindeutig, gesperrt wie die
+    /// Buchung (festgeschriebener Zeitraum oder `festgeschrieben`).
     #[test]
     fn migration_0016_legt_nur_neue_tabellen_an() {
         let ordner = testordner("migration-0016");
@@ -1258,9 +1260,10 @@ mod tests {
                 .map(|(k, v)| (k, v.0.as_str()))
                 .collect();
             assert!(
-                neu.iter()
-                    .all(|(_, art)| *art == "table" || *art == "index"),
-                "nur neue Tabellen (samt Indizes): {neu:?}"
+                neu.iter().all(|(name, art)| *art == "table"
+                    || *art == "index"
+                    || (*art == "trigger" && name.starts_with("buchungspositionen_"))),
+                "nur neue Tabellen (samt Indizes und Triggern der Positionen): {neu:?}"
             );
             assert!(neu.contains(&(&"papierbelege".to_string(), "table")));
             assert_eq!(
@@ -1350,6 +1353,80 @@ mod tests {
             .await
             .unwrap();
             geht(&mut c, "DELETE FROM posten").await.unwrap();
+
+            // Buchungspositionen: neue, leere Tabelle mit eindeutigem Index und drei GoBD-Triggern
+            assert!(neu.contains(&(&"buchungspositionen".to_string(), "table")));
+            assert!(neu.contains(&(&"buchungspositionen_buchung".to_string(), "index")));
+            for t in ["neu", "aendern", "loeschen"] {
+                let name = format!("buchungspositionen_festgeschrieben_{t}");
+                assert!(neu.contains(&(&name, "trigger")), "{name}");
+            }
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM buchungspositionen")
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap(),
+                0
+            );
+            let position = |werte: &str| {
+                format!(
+                    "INSERT INTO buchungspositionen (buchung_id, pos, text, betrag_cent) VALUES ({werte})"
+                )
+            };
+            // Buchung 4 (31.12.2026) liegt nach der Festschreibung bis 31.3.2026: frei
+            geht(&mut c, &position("4, 1, 'Schrauben', 1000"))
+                .await
+                .unwrap();
+            geht(&mut c, &position("4, 2, 'Dübel', 234")).await.unwrap();
+            geht(
+                &mut c,
+                "UPDATE buchungspositionen SET text = 'Dübel 6 mm' WHERE buchung_id = 4 AND pos = 2",
+            )
+            .await
+            .unwrap();
+            for falsch in [
+                // Position je Buchung eindeutig, Text nicht leer, Betrag ganze Cent > 0, Buchung vorhanden
+                "4, 1, 'Nochmal', 100",
+                "4, 3, '   ', 100",
+                "4, 3, 'Null', 0",
+                "4, 3, 'Minus', -1",
+                "4, 3, 'Bruch', 12.5",
+                "4, 0, 'Pos 0', 100",
+                "999, 1, 'Fehlt', 100",
+                // Buchung 2 (5.3.2026) liegt im festgeschriebenen Zeitraum
+                "2, 1, 'Gesperrt', 100",
+            ] {
+                assert!(
+                    geht(&mut c, &position(falsch)).await.is_err(),
+                    "müsste scheitern: {falsch}"
+                );
+            }
+            // als festgeschrieben markierte Buchung: weder neu noch ändern noch löschen
+            geht(
+                &mut c,
+                "UPDATE buchungen SET festgeschrieben = 1 WHERE id = 4",
+            )
+            .await
+            .unwrap();
+            for falsch in [
+                position("4, 3, 'Neu', 100"),
+                "UPDATE buchungspositionen SET betrag_cent = 999 WHERE buchung_id = 4".to_string(),
+                "DELETE FROM buchungspositionen WHERE buchung_id = 4".to_string(),
+            ] {
+                assert!(
+                    geht(&mut c, &falsch).await.is_err(),
+                    "müsste scheitern: {falsch}"
+                );
+            }
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM buchungspositionen WHERE buchung_id = 4"
+                )
+                .fetch_one(&mut c)
+                .await
+                .unwrap(),
+                2
+            );
             assert!(
                 crate::datenpruefung::integritaet(&mut c)
                     .await
@@ -1920,7 +1997,7 @@ mod tests {
         ),
         (
             16,
-            "06b8c14bdf213b31fa52ac44954089fc85eed4dea6aed29ed3fb1c979bb99383",
+            "9b6ba47e06c67a04775cfdd7245e8326c77d63703c4bc80fdc560f2aef711009",
         ),
     ];
 

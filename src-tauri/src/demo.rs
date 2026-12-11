@@ -29,6 +29,7 @@ use tauri::{Manager, Runtime};
 use tauri_plugin_sql::{DbInstances, DbPool};
 
 use crate::buchungen::{datum_lesen, in_transaktion};
+use crate::buchungspositionen::{self, BuchungsPosition};
 use crate::datenbank::{self, MIGRATIONEN, MigrationsQuelle, db_fehler, url_zu};
 use crate::liquiditaet::{self, PlanpostenEingabe, WiederkehrendEingabe};
 use crate::nummern;
@@ -179,6 +180,10 @@ pub struct DemoBuchung {
     /// nur Ausgaben: Beleg liegt auf Papier im Ordner (Tabelle `papierbelege`, src/papierbelege.rs). Fehlt = nein.
     #[serde(default)]
     pub papier: bool,
+    /// nur Zahlungen ohne eigenen Beleg: Aufteilung in Positionen (Tabelle `buchungspositionen`,
+    /// src/buchungspositionen.rs), mindestens zwei, Summe = Betrag. Fehlt = keine.
+    #[serde(default)]
+    pub positionen: Vec<BuchungsPosition>,
 }
 
 /// Posten-Vorlage für Beschreibungen (Tabelle `posten`, Migration 0016; im Frontend src/lib/queries/posten.ts).
@@ -685,6 +690,14 @@ pub async fn fuellen(
                     .await
                     .map_err(db_fehler)?;
             }
+            // Positionen wie über buchungspositionen.rs geprüft (Summe, Zulässigkeit), ohne Protokoll: Beispieldaten
+            if !b.positionen.is_empty() {
+                let liste = buchungspositionen::pruefen(&b.positionen, b.betrag_cent)
+                    .map_err(|f| format!("Buchung {}: {f}", b.nummer))?;
+                buchungspositionen::ersetzen_in(tx, id, &liste)
+                    .await
+                    .map_err(|f| format!("Buchung {}: {f}", b.nummer))?;
+            }
             buchung_ids.push(id);
         }
 
@@ -959,6 +972,7 @@ mod tests {
             beleg: None,
             storno_von: None,
             papier: false,
+            positionen: vec![],
         }
     }
 
@@ -1029,6 +1043,17 @@ mod tests {
         // Tankquittung auf Papier im Ordner (Ablagevermerk)
         let mut tanken = buchung("2026-0001", "ausgabe", "2026-01-05", 6123);
         tanken.papier = true;
+        // aufgeteilt in Positionen (bleiben beim Storno am Original)
+        tanken.positionen = vec![
+            BuchungsPosition {
+                text: "Diesel".into(),
+                betrag_cent: 5800,
+            },
+            BuchungsPosition {
+                text: "Scheibenreiniger".into(),
+                betrag_cent: 323,
+            },
+        ];
         DemoDaten {
             heute: "2026-10-17".into(),
             firma,
@@ -1167,6 +1192,21 @@ mod tests {
                 .unwrap();
             assert_eq!(plan, 1);
             assert!(wk.contains("\"tag\":20"), "{wk}");
+            // Positionen der Tankquittung, in ihrer Reihenfolge, nur am Original
+            let pos: Vec<(String, i64, String, i64)> = sqlx::query_as(
+                "SELECT b.nummer, p.pos, p.text, p.betrag_cent FROM buchungspositionen p
+                 JOIN buchungen b ON b.id = p.buchung_id ORDER BY p.buchung_id, p.pos",
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(
+                pos,
+                vec![
+                    ("2026-0001".into(), 1, "Diesel".into(), 5800),
+                    ("2026-0001".into(), 2, "Scheibenreiniger".into(), 323),
+                ]
+            );
             // Posten-Vorlagen: je Art fortlaufend sortiert, Betrag und Geschäft wie angegeben
             let posten: Vec<(String, String, i64, Option<i64>, Option<String>)> = sqlx::query_as(
                 "SELECT typ, text, sortierung, betrag_cent, lieferant FROM posten ORDER BY typ, sortierung",
@@ -1341,6 +1381,19 @@ mod tests {
             assert!(f.contains("Kategorie passt nicht"), "{f}");
             assert_eq!(zahl(&mut c, "SELECT count(*) FROM posten").await, 0);
             assert_eq!(zahl(&mut c, "SELECT count(*) FROM buchungen").await, 0);
+            // Positionen, die den Betrag nicht ergeben: ebenfalls alles zurück
+            let mut d = beispiel();
+            d.buchungen[1].positionen[1].betrag_cent = 324;
+            let f = fuellen(&mut c, &d, JETZT).await.unwrap_err();
+            assert!(
+                f.contains("Buchung 2026-0001: Die Positionen ergeben"),
+                "{f}"
+            );
+            assert_eq!(zahl(&mut c, "SELECT count(*) FROM buchungen").await, 0);
+            assert_eq!(
+                zahl(&mut c, "SELECT count(*) FROM buchungspositionen").await,
+                0
+            );
 
             fuellen(&mut c, &beispiel(), JETZT).await.unwrap();
             let f = fuellen(&mut c, &beispiel(), JETZT).await.unwrap_err();

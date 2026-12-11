@@ -3,7 +3,8 @@
  * (kein HTML5-Drag-and-drop: die Mac-App fängt Drops am Fenster für Belege ab) oder mit ↑/↓ auf dem Griff.
  * Bekannte Positionstexte übernehmen Einheit und Preis, solange noch keiner eingetragen ist. Mit `posten` schlägt die
  * Beschreibung zuerst die hinterlegten Posten vor (Vorschlagsfeld; ein Posten setzt den Text und, wenn er einen Betrag hat
- * und das Preisfeld leer ist, den Einzelpreis – Entscheidung vom 11.12.2026), danach die bisherigen Positionstexte. */
+ * und das Preisfeld leer ist, den Einzelpreis – Entscheidung vom 11.12.2026), danach die bisherigen Positionstexte.
+ * Mit `ohneMenge` (Positionen einer Buchung ohne eigenen Beleg, lib/buchungspositionen.ts) nur Text und Betrag je Zeile. */
 import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { GripVertical, Plus, Trash2 } from 'lucide-react';
 import type { BuchungTyp } from '../../lib/buchungen';
@@ -32,6 +33,8 @@ interface Props {
   posten?: readonly Posten[];
   /** welche Posten passen (Standard: Einnahmen; Eigenbeleg: Ausgaben) */
   postenTyp?: BuchungTyp;
+  /** nur Text und Betrag je Zeile (Positionen einer Buchung): keine Menge, keine Einheit */
+  ohneMenge?: boolean;
 }
 
 /** Betrag einer Zeile; leere Felder zählen 0, unlesbare ⇒ null („–“). */
@@ -46,7 +49,7 @@ const zeilenBetrag = (p: PositionFormular): number | null => {
   }
 };
 
-export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen = false, summe, summeHinweis, posten, postenTyp = 'einnahme' }: Props) {
+export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen = false, summe, summeHinweis, posten, postenTyp = 'einnahme', ohneMenge = false }: Props) {
   const liste = useRef<HTMLDivElement>(null);
   const [ziehen, setZiehen] = useState<{ von: number; nach: number } | null>(null);
   // bisherige Positionstexte kommen schon nach Häufigkeit sortiert
@@ -55,6 +58,8 @@ export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen =
     [vorschlaege, postenTyp],
   );
   const mitPosten = posten !== undefined && !nurLesen;
+  const textPlatzhalter = ohneMenge ? 'Wofür?' : 'Beschreibung der Leistung';
+  const neueZeile = (einheit: string): PositionFormular => (ohneMenge ? leerePosition('') : leerePosition(einheit));
 
   const setzen = (i: number, teil: Partial<PositionFormular>) => onChange(positionen.map((p, j) => (j === i ? { ...p, ...teil } : p)));
   const verschieben = (von: number, nach: number) => {
@@ -129,8 +134,28 @@ export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen =
     else setzen(i, { beschreibung: v.text, ...bekannterText(p, v.text) });
   };
 
+  /** Einzelpreis bzw. (ohne Menge) Betrag der Zeile */
+  const preisFeld = (p: PositionFormular, i: number) => (
+    <div className={`input-wrap ${ohneMenge ? 'bl-pos-betrag' : ''}`}>
+      <input
+        className={`input sm money ${p.preis.trim() && parseBetrag(p.preis) === null ? 'invalid' : ''}`}
+        inputMode="decimal"
+        value={p.preis}
+        placeholder="0,00"
+        aria-label={`Position ${i + 1}: ${ohneMenge ? 'Betrag' : 'Einzelpreis'}`}
+        readOnly={nurLesen}
+        onChange={(e) => setzen(i, { preis: e.target.value })}
+        onBlur={(e) => {
+          const c = parseBetrag(e.target.value);
+          if (c !== null) setzen(i, { preis: preisEingabe(c) });
+        }}
+      />
+      <span className="suffix">€</span>
+    </div>
+  );
+
   return (
-    <div className="bl-pos-ed">
+    <div className={`bl-pos-ed ${ohneMenge ? 'einfach' : ''}`}>
       <div className="bl-pos-list" ref={liste}>
         {positionen.map((p, i) => {
           const betrag = zeilenBetrag(p);
@@ -156,7 +181,7 @@ export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen =
                 <Vorschlagsfeld
                   className="input sm bl-pos-text"
                   value={p.beschreibung}
-                  placeholder="Beschreibung der Leistung"
+                  placeholder={textPlatzhalter}
                   aria-label={`Position ${i + 1}: Beschreibung`}
                   onChange={(v) => setzen(i, { beschreibung: v })}
                   onBlur={() => textGewaehlt(i)}
@@ -168,61 +193,49 @@ export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen =
                   className="input sm bl-pos-text"
                   list="bl-postexte"
                   value={p.beschreibung}
-                  placeholder="Beschreibung der Leistung"
+                  placeholder={textPlatzhalter}
                   aria-label={`Position ${i + 1}: Beschreibung`}
                   readOnly={nurLesen}
                   onChange={(e) => setzen(i, { beschreibung: e.target.value })}
                   onBlur={() => textGewaehlt(i)}
                 />
               )}
+              {ohneMenge ? preisFeld(p, i) : null}
               <button
                 type="button"
                 className="icon-btn sm bl-pos-del"
                 title="Position entfernen"
                 aria-label={`Position ${i + 1} entfernen`}
                 disabled={nurLesen}
-                onClick={() => onChange(positionen.length > 1 ? positionen.filter((_, j) => j !== i) : [leerePosition(p.einheit)])}
+                onClick={() => onChange(positionen.length > 1 ? positionen.filter((_, j) => j !== i) : [neueZeile(p.einheit)])}
               >
                 <Trash2 />
               </button>
-              <div className="bl-pos-line2">
-                <input
-                  className={`input sm num ${p.menge.trim() && parseMenge(p.menge) === null ? 'invalid' : ''}`}
-                  inputMode="decimal"
-                  value={p.menge}
-                  aria-label={`Position ${i + 1}: Menge`}
-                  readOnly={nurLesen}
-                  onChange={(e) => setzen(i, { menge: e.target.value })}
-                />
-                <input
-                  className="input sm"
-                  list="bl-einheiten"
-                  value={p.einheit}
-                  placeholder="Einheit"
-                  aria-label={`Position ${i + 1}: Einheit`}
-                  readOnly={nurLesen}
-                  onChange={(e) => setzen(i, { einheit: e.target.value })}
-                />
-                <span className="bl-pos-op">×</span>
-                <div className="input-wrap">
+              {ohneMenge ? null : (
+                <div className="bl-pos-line2">
                   <input
-                    className={`input sm money ${p.preis.trim() && parseBetrag(p.preis) === null ? 'invalid' : ''}`}
+                    className={`input sm num ${p.menge.trim() && parseMenge(p.menge) === null ? 'invalid' : ''}`}
                     inputMode="decimal"
-                    value={p.preis}
-                    placeholder="0,00"
-                    aria-label={`Position ${i + 1}: Einzelpreis`}
+                    value={p.menge}
+                    aria-label={`Position ${i + 1}: Menge`}
                     readOnly={nurLesen}
-                    onChange={(e) => setzen(i, { preis: e.target.value })}
-                    onBlur={(e) => {
-                      const c = parseBetrag(e.target.value);
-                      if (c !== null) setzen(i, { preis: preisEingabe(c) });
-                    }}
+                    onChange={(e) => setzen(i, { menge: e.target.value })}
                   />
-                  <span className="suffix">€</span>
+                  <input
+                    className="input sm"
+                    list="bl-einheiten"
+                    value={p.einheit}
+                    placeholder="Einheit"
+                    aria-label={`Position ${i + 1}: Einheit`}
+                    readOnly={nurLesen}
+                    onChange={(e) => setzen(i, { einheit: e.target.value })}
+                  />
+                  <span className="bl-pos-op">×</span>
+                  {preisFeld(p, i)}
+                  <span className="bl-pos-op">=</span>
+                  <b className="bl-pos-sum num">{betrag === null ? '–' : formatBetrag(betrag)}</b>
                 </div>
-                <span className="bl-pos-op">=</span>
-                <b className="bl-pos-sum num">{betrag === null ? '–' : formatBetrag(betrag)}</b>
-              </div>
+              )}
             </div>
           );
         })}
@@ -232,7 +245,7 @@ export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen =
           type="button"
           className="btn ghost bl-pos-add"
           onClick={() => {
-            onChange([...positionen, leerePosition(positionen[positionen.length - 1]?.einheit || 'Stk.')]);
+            onChange([...positionen, neueZeile(positionen[positionen.length - 1]?.einheit || 'Stk.')]);
             requestAnimationFrame(() => {
               const t = liste.current?.querySelectorAll<HTMLInputElement>('.bl-pos-text');
               t?.[t.length - 1]?.focus();

@@ -835,6 +835,7 @@ mod tests {
             belege,
             termin_id: None,
             papier: None,
+            positionen: None,
         }
     }
 

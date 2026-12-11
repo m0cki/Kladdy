@@ -59,6 +59,7 @@ import {
   kundeAufloesen,
   kundenLabel,
   nameSchluessel,
+  ohnePositionen,
   papierMoeglich,
   privatProzent,
   pruefeFormular,
@@ -75,6 +76,7 @@ import {
   type Zahlungsart,
 } from '../../lib/buchungen';
 import { anhaengen, vorgemerkteAnhaengen } from '../../lib/belegablage';
+import { aufteilen, beschreibungAus, positionenFormular, positionenSumme, zusammenfassen } from '../../lib/buchungspositionen';
 import { pdfNachholen } from '../../lib/belegaktionen';
 import { belegZusatz, belegeAnzahl, type VorgemerkterBeleg } from '../../lib/belege';
 import { datenbankVerfuegbar } from '../../lib/db';
@@ -139,6 +141,7 @@ import { BelegDropzone, VorgemerkteBelege, VorhandeneBelege, useBelegeZuBuchung 
 import { belegDialog } from '../belege/BelegDialog';
 import { loeschDialog } from '../buchungen/LoeschDialog';
 import { TypstVorschau } from '../belege/TypstVorschau';
+import { PositionenEditor } from '../belege/PositionenEditor';
 import { BelegAnschrift, BelegDatumFelder, BelegPositionen, BelegZumErtrag } from './BelegZumErtrag';
 import { useBelegErkennung, type ErkennungAnsicht } from './BelegErkennung';
 
@@ -233,6 +236,7 @@ function leeresFormular(stamm: Stamm, v: Vorbelegung): Formular {
     privat: '',
     zahlungsart: v.zahlungsart ?? standardZahlungsweg(typ),
     papier: false,
+    positionen: null,
   };
 }
 
@@ -252,7 +256,16 @@ function formularAus(b: BuchungZeile): Formular {
     privat: b.privatanteil_prozent ? String(b.privatanteil_prozent) : '',
     zahlungsart: b.zahlungsart ?? 'bank',
     papier: !!b.papier,
+    // aufgeteilt (Tabelle buchungspositionen): die Positionen stehen an Stelle des Betragsfelds
+    positionen: b.positionen && b.positionen.length >= 2 ? positionenFormular(b.positionen) : null,
   };
+}
+
+/** Positionen der Buchung ⇒ Positionen des Belegs („Beleg erstellen“: Menge 1, Preis = Zeilenbetrag); null = nicht
+ *  aufgeteilt. Ganz leere Zeilen fallen weg. */
+function belegPositionenAus(f: Formular): PositionFormular[] | null {
+  const voll = (f.positionen ?? []).filter((p) => p.beschreibung.trim() || p.preis.trim());
+  return voll.length ? voll.map((p) => ertragPosition(p.beschreibung, parseBetrag(p.preis) ?? 0)) : null;
 }
 
 /** Live-Vorschau des Belegs ein/aus – je Mac gemerkt (Darstellung, kein Geschäftsdatum). */
@@ -369,7 +382,7 @@ export function ErfassenSchublade() {
       const e1: Ertrag = esOk ? e0 : { ...e0, weg: 'ohne' };
       // Ein- & Ausgänge › „Beleg erstellen“ an der Zeile: gleich mit der Position aus Betrag und Text der Buchung
       const vorwahl = auftrag.art === 'bearbeiten' && nachholbar && esOk ? auftrag.beleg : undefined;
-      const e: Ertrag = vorwahl ? { ...e1, art: vorwahl, weg: 'beleg', positionen: zuPositionen(e1, f0).positionen } : e1;
+      const e: Ertrag = vorwahl ? { ...e1, art: vorwahl, weg: 'beleg', positionen: belegPositionenAus(f0) ?? zuPositionen(e1, f0).positionen } : e1;
       // „Beleg erstellen“: der Betrag ist die Summe der Positionen
       const summe = !z && f0.typ === 'einnahme' && e.weg === 'beleg' ? ertragSumme(e) : 0;
       const f: Formular = summe > 0 ? { ...f0, betrag: betragAlsEingabe(summe) } : f0;
@@ -469,7 +482,8 @@ export function ErfassenSchublade() {
               beschreibung: u.beschreibung,
               ...(u.kategorieId != null ? { kategorieId: u.kategorieId } : {}),
               ...(u.wer != null ? { wer: u.wer } : {}),
-              ...(u.betrag != null ? { betrag: u.betrag } : {}),
+              // aufgeteilt: der Betrag ist die Summe der Positionen
+              ...(u.betrag != null && !f.positionen ? { betrag: u.betrag } : {}),
             }
           : f,
       );
@@ -637,7 +651,8 @@ export function ErfassenSchublade() {
       // beim eigenen Beleg ersetzen die Positionen die Beschreibung (geprüft in ertragPruefen)
       // nachträglich bleibt der Text der Einnahme, wie er ist (geändert nur, wenn oben geändert)
       const pruefText = weg === 'beleg' && (!nachtraeglich || !form.beschreibung.trim()) ? ertragBuchungstext(ertrag) : form.beschreibung;
-      const r = pruefeFormular({ ...form, beschreibung: pruefText }, {
+      // Positionen der Buchung gelten nur ohne eigenen Beleg („Nur buchen“, Ausgaben); sonst bleiben sie nur stehen
+      const r = pruefeFormular({ ...form, beschreibung: pruefText, positionen: weg === 'ohne' ? form.positionen : null }, {
         kategorien: stamm.kategorien,
         kunden: stamm.kunden,
         heute: h,
@@ -706,7 +721,8 @@ export function ErfassenSchublade() {
         }
         setSpeichert(true);
         try {
-          const res = await belegZuBuchung(zeile.id, geaendert ? r.daten : null, v.daten, {
+          // die Positionen der Einnahme weichen denen des Belegs (Rust entfernt sie samt Protokoll)
+          const res = await belegZuBuchung(zeile.id, geaendert ? ohnePositionen(r.daten) : null, v.daten, {
             dokument: { ...v.dokument, akzent: akzentPapier(ui.settings) },
             vorlage: v.vorlage,
             kategorie_id: r.daten.kategorie_id,
@@ -939,11 +955,18 @@ export function ErfassenSchublade() {
     const re = ertrag.weg === 'offen' ? ertragStamm?.offene.find((x) => x.id === ertrag.offenId) : undefined;
     if (re) setForm((f) => (f && f.belegnummer.trim() === re.nummer ? { ...f, belegnummer: '' } : f));
     if (w === 'beleg' && form) {
-      // Betrag und Beschreibung wandern in die Position, der Betrag oben ist ab jetzt deren Summe
-      const z = zuPositionen(ertrag, form);
+      // Betrag und Beschreibung wandern in die Position, der Betrag oben ist ab jetzt deren Summe; aufgeteilt werden
+      // die Positionen der Buchung die des Belegs (sie selbst bleiben für „Nur buchen“ stehen)
+      const aufgeteilt = belegPositionenAus(form);
+      const z = aufgeteilt ? { positionen: aufgeteilt, betrag: betragAusPositionen({ positionen: aufgeteilt }) } : zuPositionen(ertrag, form);
       setErtrag({ weg: w, offenId: null, positionen: z.positionen });
       // nachträglich bleibt der Betrag der Einnahme stehen – die Positionen müssen ihn ergeben
       if (!nachtraeglich) setForm((f) => (f ? { ...f, betrag: z.betrag } : f));
+    } else if (w === 'ohne' && form?.positionen) {
+      // zurück zu „Nur buchen“ mit aufgeteilter Buchung: der Betrag ist wieder die Summe ihrer Positionen
+      const summe = positionenSumme(form.positionen);
+      setForm((f) => (f ? { ...f, betrag: summe > 0 ? betragAlsEingabe(summe) : '' } : f));
+      setErtrag({ weg: w, offenId: null });
     } else {
       // „Beleg erstellen“ verlassen: die Positionen geben die Beschreibung der Buchung vor (falls noch leer)
       const text = ertrag.weg === 'beleg' && ertrag.positionen.some((x) => x.beschreibung.trim()) ? ertragBuchungstext(ertrag) : '';
@@ -952,6 +975,30 @@ export function ErfassenSchublade() {
     }
     setFehler({});
   };
+  /* ---------- Positionen der Buchung (ohne eigenen Beleg, Entscheidung vom 11.12.2026) ---------- */
+  // „In Positionen aufteilen“: der Betrag wird die erste Position, der Fokus geht in die leere zweite Zeile
+  const onAufteilen = () => {
+    setForm((f) => (f ? { ...f, positionen: aufteilen(f.betrag, f.beschreibung) } : f));
+    fehlerWeg('betrag');
+    setTimeout(() => betragFokus()?.focus(), 30);
+  };
+  // „Zu einem Betrag zusammenfassen“: die Summe ins Betragsfeld, eine leere Beschreibung aus den Positionen
+  const onZusammenfassen = () => {
+    setForm((f) => {
+      if (!f?.positionen) return f;
+      const z = zusammenfassen(f.positionen, f.beschreibung);
+      return { ...f, positionen: null, betrag: z.betrag, beschreibung: z.beschreibung };
+    });
+    setFehler((x) => ({ ...x, betrag: undefined, beschreibung: undefined }));
+    setTimeout(() => document.getElementById('bf-betrag')?.focus(), 30);
+  };
+  // der Betrag folgt der Summe (für Hinweise und einen späteren Wechsel zu „Beleg erstellen“)
+  const onBuchungsPositionen = (positionen: PositionFormular[]) => {
+    const summe = positionenSumme(positionen);
+    setForm((f) => (f ? { ...f, positionen, betrag: summe > 0 ? betragAlsEingabe(summe) : '' } : f));
+    fehlerWeg('betrag');
+  };
+
   const onPositionen = (positionen: PositionFormular[]) => {
     setErtrag({ positionen });
     if (nachtraeglich) return; // der Betrag der Einnahme wird nie still angepasst
@@ -1186,6 +1233,9 @@ export function ErfassenSchublade() {
             }}
             onPosten={postenGewaehlt}
             onPostenMerken={(text) => void postenMerken(text)}
+            onAufteilen={onAufteilen}
+            onZusammenfassen={onZusammenfassen}
+            onBuchungsPositionen={onBuchungsPositionen}
             vorschlagen={(id) => {
               if (katGewaehlt || bearbeitung || katVonPosten || id == null) return;
               setForm((f) => (f && f.kategorieId !== id ? { ...f, kategorieId: id } : f));
@@ -1221,6 +1271,10 @@ interface InhaltProps {
   onPosten: (p: Posten) => void;
   /** „„…“ als Posten merken“ */
   onPostenMerken: (text: string) => void;
+  /** „In Positionen aufteilen“ bzw. „Zu einem Betrag zusammenfassen“ (Positionen der Buchung) */
+  onAufteilen: () => void;
+  onZusammenfassen: () => void;
+  onBuchungsPositionen: (p: PositionFormular[]) => void;
   /** Kategorie als Vorschlag setzen (nur solange nicht selbst gewählt) */
   vorschlagen: (id: number | null) => void;
   /** Beleg zum Ertrag (neue Einnahme), sonst 'ohne' */
@@ -1264,7 +1318,7 @@ const TIP_NR = 'Bei Ausgaben die Rechnungs- oder Bonnummer des Geschäfts. Bei E
 function FormularInhalt(props: InhaltProps) {
   const { form, stamm, zeile, sp, belege, nimmtBelege, fehler, katVorschlag, erkannt, set, fehlerWeg, onTyp, onKategorie, vorschlagen } = props;
   const { weg, belegArt, offenRechnung, ertragBereich, onEigenbeleg, terminHinweis, nachtraeglich, positionenBereich, anschriftBereich, datumZusatz, vorschauSpalte } = props;
-  const { onPapierSofort, papierSpeichert, onPosten, onPostenMerken } = props;
+  const { onPapierSofort, papierSpeichert, onPosten, onPostenMerken, onAufteilen, onZusammenfassen, onBuchungsPositionen } = props;
   const { pathname } = useLocation();
   const seiteZeitraum = useUi((s) => s.zeitraum);
   const ro = sp !== null;
@@ -1280,7 +1334,10 @@ function FormularInhalt(props: InhaltProps) {
   const mitNr = weg === 'ohne' && !(typ === 'einnahme' && ertragBereich != null && !nachtraeglich);
   const kats = stamm.kategorien.filter((k) => k.typ === typ);
   const kat = stamm.kategorien.find((k) => k.id === form.kategorieId);
-  const cent = parseBetrag(form.betrag);
+  // Positionen der Buchung: nur ohne eigenen Beleg („Nur buchen“, Ausgaben), nicht bei Beleg erstellen / offener Rechnung
+  const aufgeteilt = weg === 'ohne' && form.positionen ? form.positionen : null;
+  const aufteilbar = weg === 'ohne' && !ro && !aufgeteilt;
+  const cent = aufgeteilt ? positionenSumme(aufgeteilt) : parseBetrag(form.betrag);
 
   /* Hinweise */
   let betragHint: ReactNode = null;
@@ -1411,6 +1468,30 @@ function FormularInhalt(props: InhaltProps) {
             01.12.2026); nachträglich bleibt der Betrag der Einnahme darüber stehen */}
         {positionenBereich && !nachtraeglich ? (
           positionenBereich
+        ) : aufgeteilt ? (
+          <div className="field bu-pos bu-bpos" id="bf-betrag">
+            <span className="field-label">
+              Positionen
+              <small className="muted">gebucht wird der Gesamtbetrag</small>
+              {ro ? null : (
+                <button type="button" className="link bu-bpos-link" onClick={onZusammenfassen}>
+                  Zu einem Betrag zusammenfassen
+                </button>
+              )}
+            </span>
+            <PositionenEditor
+              ohneMenge
+              positionen={aufgeteilt}
+              onChange={onBuchungsPositionen}
+              vorschlaege={[]}
+              posten={ro ? undefined : stamm.posten}
+              postenTyp={typ}
+              nurLesen={ro}
+              summe={cent ?? 0}
+            />
+            <Fehler text={fehler.betrag} />
+            {betragHint && !fehler.betrag ? <p className="hint">{betragHint}</p> : null}
+          </div>
         ) : (
           <div className="field">
             <label className="field-label" htmlFor="bf-betrag">
@@ -1442,6 +1523,11 @@ function FormularInhalt(props: InhaltProps) {
             {betragHint && !fehler.betrag ? <p className="hint">{betragHint}</p> : null}
             {zuordnen && !ro ? <p className="hint">Betrag der gewählten Rechnung – gebucht wird die Rechnungssumme.</p> : null}
             {weg === 'beleg' && nachtraeglich && !ro && !fehler.betrag ? <p className="hint">Betrag der Einnahme – die Positionen darunter müssen ihn genau ergeben.</p> : null}
+            {aufteilbar ? (
+              <button type="button" className="link bu-bpos-link" title="Mehrere Posten auf einem Bon oder einer Zahlung – gebucht wird der Gesamtbetrag" onClick={onAufteilen}>
+                In Positionen aufteilen
+              </button>
+            ) : null}
           </div>
         )}
         {positionenBereich && nachtraeglich ? positionenBereich : null}
@@ -1551,7 +1637,15 @@ function FormularInhalt(props: InhaltProps) {
             <Vorschlagsfeld
               id="bf-beschreibung"
               className={`input ${fehler.beschreibung ? 'invalid' : ''}`}
-              placeholder={ausgabe ? 'Wofür? z. B. Diesel für den Transporter' : 'Wofür? z. B. Rasen mähen, Hecke schneiden'}
+              placeholder={
+                aufgeteilt
+                  ? beschreibungAus(aufgeteilt.map((p) => ({ text: p.beschreibung })))
+                    ? `Optional – sonst „${beschreibungAus(aufgeteilt.map((p) => ({ text: p.beschreibung })))}“`
+                    : 'Optional – sonst aus den Positionen'
+                  : ausgabe
+                    ? 'Wofür? z. B. Diesel für den Transporter'
+                    : 'Wofür? z. B. Rasen mähen, Hecke schneiden'
+              }
               value={form.beschreibung}
               readOnly={ro || zuordnen}
               onChange={beschreibungAendern}

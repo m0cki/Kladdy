@@ -3,7 +3,9 @@
  * Kunden über ihre Nummer („Name · K-0012“) inkl. Nachfrage bei gleichem Namen, Geschäfte-Vorschläge und
  * Formular-Prüfung ⇒ `daten` für die Rust-Commands buchung_anlegen / buchung_aendern.
  * Geld nur in Cent (money.ts). Mit Vitest getestet (buchungen.test.ts). */
+import { beschreibungAus, positionenPruefen, positionenSchluessel, type BuchungsPosition } from './buchungspositionen';
 import { anteil, formatBetrag, parseBetrag } from './money';
+import type { PositionFormular } from './rechnungen';
 import { normalize, normalizeWithMap } from './suche';
 import { istDatum, zeitraumAusParams, zeitraumParams, type ZeitraumModus } from './zeitraum';
 
@@ -62,6 +64,9 @@ export interface BuchungZeile {
   festgeschrieben: number;
   /** 1 = Vermerk „Papierbeleg abgeheftet“ (Tabelle papierbelege, nur Ausgaben) */
   papier: number;
+  /** Aufteilung in Positionen (Tabelle buchungspositionen, nur Zahlungen ohne eigenen Beleg), in ihrer Reihenfolge;
+   *  fehlt = keine (lib/buchungspositionen.ts) */
+  positionen?: BuchungsPosition[];
 }
 
 /* ================= Regeln ================= */
@@ -145,12 +150,14 @@ const betragSuchtext = (cent: number) => {
   return `${de} ${de.replace(/\./g, '')} ${de.replace(/\./g, '').replace(',', '.')}`;
 };
 
-/** Suchtext einer Zeile: Nummer, Beschreibung, Beleg-Nr., Kunde/Geschäft, Kategorie, Zahlungsweg, Betrag (deutsch & mit Punkt). */
+/** Suchtext einer Zeile: Nummer, Beschreibung, Texte der Positionen, Beleg-Nr., Kunde/Geschäft, Kategorie, Zahlungsweg,
+ *  Betrag (deutsch & mit Punkt). */
 export const heuhaufen = (b: BuchungZeile): string =>
   normalize(
     [
       b.nummer,
       b.beschreibung,
+      ...(b.positionen ?? []).map((p) => p.text),
       b.belegnummer ?? '',
       b.rechnung_nummer ?? '',
       b.papier ? 'Papierbeleg' : '',
@@ -388,6 +395,8 @@ export interface Formular {
   zahlungsart: Zahlungsart;
   /** nur Ausgaben: „Papierbeleg abgeheftet“ */
   papier?: boolean;
+  /** „In Positionen aufteilen“ (lib/buchungspositionen.ts): statt des Betragsfelds; null/fehlt = ein Betrag */
+  positionen?: PositionFormular[] | null;
 }
 
 /** Was an buchung_anlegen / buchung_aendern geht (Vertrag mit src-tauri). */
@@ -411,6 +420,9 @@ export interface BuchungDaten {
   belege?: string[];
   /** nur neue Einnahme „Ohne eigenen Beleg“ zu einem Termin: schließt ihn ab (src-tauri/src/termine.rs) */
   termin_id?: number;
+  /** Aufteilung in Positionen (src-tauri/src/buchungspositionen.rs): leer = keine bzw. vorhandene entfernen, sonst
+   *  mindestens zwei, Summe = betrag_cent. Fehlt = beim Ändern unverändert. Nicht beim Beleg zur Buchung. */
+  positionen?: BuchungsPosition[];
 }
 
 export type FormFeld = 'betrag' | 'kategorie' | 'zahlungsdatum' | 'beschreibung' | 'wer' | 'privat';
@@ -441,9 +453,14 @@ export type PruefErgebnis = { ok: true; daten: BuchungDaten } | { ok: false; feh
 /** Formular prüfen und in `daten` umwandeln. Fehler in Reihenfolge der Felder (das erste bekommt den Fokus). */
 export function pruefeFormular(f: Formular, ctx: PruefKontext): PruefErgebnis {
   const fehler: Partial<Record<FormFeld, string>> = {};
+  // aufgeteilt: die Positionen ergeben den Betrag (und, wenn keine eingetragen ist, die Beschreibung)
+  const pos = f.positionen ? positionenPruefen(f.positionen) : null;
   const roh = f.betrag.trim();
-  const cent = parseBetrag(roh);
-  if (!roh) fehler.betrag = 'Bitte einen Betrag eingeben.';
+  let cent = parseBetrag(roh);
+  if (pos) {
+    cent = pos.ok ? pos.summe : null;
+    if (!pos.ok) fehler.betrag = pos.fehler;
+  } else if (!roh) fehler.betrag = 'Bitte einen Betrag eingeben.';
   else if (cent === null || cent <= 0) fehler.betrag = 'Betrag nicht lesbar – z. B. 12,50 oder 1.234,56';
   else if (cent >= MAX_CENT) fehler.betrag = 'Dieser Betrag ist unrealistisch hoch.';
 
@@ -453,8 +470,8 @@ export function pruefeFormular(f: Formular, ctx: PruefKontext): PruefErgebnis {
   if (!istDatum(f.zahlungsdatum)) fehler.zahlungsdatum = 'Bitte das Zahlungsdatum wählen.';
   else if (ctx.festBis && f.zahlungsdatum <= ctx.festBis) fehler.zahlungsdatum = `Bis ${datumKurz(ctx.festBis)} ist festgeschrieben – bitte ein späteres Datum.`;
 
-  const beschreibung = f.beschreibung.trim();
-  if (!beschreibung) fehler.beschreibung = 'Wofür? Bitte kurz beschreiben – das gehört zur Aufzeichnung.';
+  const beschreibung = f.beschreibung.trim() || (pos?.ok ? beschreibungAus(pos.liste) : '');
+  if (!beschreibung && !(pos && !pos.ok)) fehler.beschreibung = 'Wofür? Bitte kurz beschreiben – das gehört zur Aufzeichnung.';
 
   let kundeId: number | null = null;
   let neuerKunde: string | null = null;
@@ -489,9 +506,16 @@ export function pruefeFormular(f: Formular, ctx: PruefKontext): PruefErgebnis {
       beschreibung,
       heute: ctx.heute,
       papier: f.typ === 'ausgabe' && !!f.papier,
+      positionen: pos?.ok ? pos.liste : [],
     },
   };
 }
+
+/** Daten ohne Positionen – für den Beleg zur Buchung (dort stehen die Positionen auf dem Beleg, Rust lehnt sie ab). */
+export const ohnePositionen = (d: BuchungDaten): BuchungDaten => {
+  const { positionen: _weg, ...rest } = d;
+  return rest;
+};
 
 /** 'YYYY-MM-DD' ⇒ „15.10.2026“ */
 export const datumKurz = (iso: string): string => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
@@ -500,7 +524,20 @@ export const datumTagMonat = (iso: string): string => `${iso.slice(8, 10)}.${iso
 
 /** Formular-Vergleich für „ungespeichert“: gleiche Eingaben ⇒ gleicher Schlüssel. */
 export const formularSchluessel = (f: Formular): string =>
-  JSON.stringify([f.typ, f.betrag.trim(), f.kategorieId, f.zahlungsdatum, f.belegnummer.trim(), f.beschreibung.trim(), f.wer.trim(), f.kundeBewusstNeu, f.privat.trim() || '0', f.zahlungsart, f.typ === 'ausgabe' && !!f.papier]);
+  JSON.stringify([
+    f.typ,
+    f.positionen ? null : f.betrag.trim(),
+    f.kategorieId,
+    f.zahlungsdatum,
+    f.belegnummer.trim(),
+    f.beschreibung.trim(),
+    f.wer.trim(),
+    f.kundeBewusstNeu,
+    f.privat.trim() || '0',
+    f.zahlungsart,
+    f.typ === 'ausgabe' && !!f.papier,
+    positionenSchluessel(f.positionen),
+  ]);
 
 /* ---------- Beleg nachträglich ausstellen ---------- */
 

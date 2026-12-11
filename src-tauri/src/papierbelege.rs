@@ -192,6 +192,7 @@ mod tests {
             belege: vec![],
             termin_id: None,
             papier: None,
+            positionen: None,
         }
     }
 

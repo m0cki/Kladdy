@@ -32,6 +32,9 @@ const GOBD_TRIGGER: &[&str] = &[
     "buchungen_festgeschrieben_aendern",
     "buchungen_festgeschrieben_loeschen",
     "buchungen_festgeschrieben_neu",
+    "buchungspositionen_festgeschrieben_aendern",
+    "buchungspositionen_festgeschrieben_loeschen",
+    "buchungspositionen_festgeschrieben_neu",
     "festschreibungen_nie_loeschen",
     "festschreibungen_unveraenderlich",
     "protokoll_nie_loeschen",
@@ -53,6 +56,8 @@ const MUSS_SCHEITERN: &[&str] = &[
     "DELETE FROM festschreibungen",
     "DELETE FROM buchungen WHERE festgeschrieben <> 0",
     "UPDATE buchungen SET betrag_cent = betrag_cent + 1 WHERE festgeschrieben <> 0",
+    // 0016: keine Positionen an festgeschriebene Buchungen anhängen
+    "INSERT INTO buchungspositionen (buchung_id, pos, text, betrag_cent) SELECT id, 1, 'x', 1 FROM buchungen WHERE festgeschrieben <> 0",
     "DELETE FROM rechnungen WHERE nummer IS NOT NULL",
     "UPDATE rechnungen SET summe_cent = summe_cent + 1 WHERE nummer IS NOT NULL",
     // 0015 lockert nur kunde_id Wert ⇒ NULL an stornierten Belegen; an anderen und samt Schnappschuss bleibt es gesperrt

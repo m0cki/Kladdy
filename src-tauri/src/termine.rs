@@ -1041,6 +1041,7 @@ mod tests {
             belege: vec![],
             termin_id: Some(termin),
             papier: None,
+            positionen: None,
         }
     }
 

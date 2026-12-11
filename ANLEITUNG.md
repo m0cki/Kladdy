@@ -625,6 +625,17 @@ CREATE TABLE posten (
 );
 CREATE UNIQUE INDEX posten_text ON posten (typ, text COLLATE NOCASE);
 
+-- Migration 0016: Positionen einer Buchung ohne eigenen Beleg (Text + Zeilenbetrag brutto, Regeln s. u.)
+CREATE TABLE buchungspositionen (
+  id INTEGER PRIMARY KEY,
+  buchung_id INTEGER NOT NULL REFERENCES buchungen(id),
+  pos INTEGER NOT NULL CHECK (typeof(pos) = 'integer' AND pos >= 1),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  betrag_cent INTEGER NOT NULL CHECK (typeof(betrag_cent) = 'integer' AND betrag_cent > 0)
+);
+CREATE UNIQUE INDEX buchungspositionen_buchung ON buchungspositionen (buchung_id, pos);
+-- dazu Trigger buchungspositionen_festgeschrieben_neu/_aendern/_loeschen (gesperrt wie die Buchung)
+
 CREATE TABLE nummernkreise (
   id TEXT PRIMARY KEY,                         -- 'buchung' | 'rechnung' | 'quittung' | 'angebot' | 'eigenbeleg' | 'kunde'
   muster TEXT NOT NULL,                        -- z. B. 'RE-{JJJJ}-{NNN}', Kunde 'K-{NNNN}'
@@ -785,6 +796,26 @@ Regeln:
   das Protokoll (`tabelle` 'posten', 'neu' mit der Zeile, 'geaendert' nur mit den geänderten Feldern, 'geloescht' mit der
   ganzen Zeile; Umsortieren ein einziges `UPDATE … CASE`). Test `migration_0016_legt_nur_neue_tabellen_an` prüft CHECKs und
   Eindeutigkeit; Sicherungen und Datenprüfung erfassen die Tabelle ohne Änderung, Demo-Daten bringen Posten beider Arten mit.
+- **Buchungspositionen** (Entscheidung vom 11.12.2026, ebenfalls Migration 0016, Tabelle `buchungspositionen`): Eine
+  **Ausgabe** oder eine **Einnahme ohne eigenen Beleg** lässt sich in Positionen aufteilen (Baumarkt-Bon mit drei Posten,
+  Pflegevertrag aus zwei Leistungen). Je Position nur **Text und Zeilenbetrag** (brutto, wie auf dem Bon) – keine Menge,
+  keine Einheit; die Kategorie gilt für die ganze Buchung. Optional: gespeichert wird nur ab **zwei** Positionen (eine
+  einzige ist einfach Betrag und Beschreibung). **Invariante in Rust:** Summe der Positionen == `buchungen.betrag_cent`,
+  nie still angepasst (`buchungspositionen.rs`, Gegenstück `lib/buchungspositionen.ts`, Vitest). Abgelehnt: eine einzelne
+  Position, leerer Text, Betrag ≤ 0, abweichende Summe, Buchungen mit eigenem Beleg (`rechnung_id`: dort stehen die
+  Positionen auf dem Beleg), AfA/Pauschalen und Storno-Gegenbuchungen. Geschrieben nur in den Transaktionen von
+  `buchung_anlegen`/`buchung_aendern` (Feld `positionen`: fehlt = unverändert, leere Liste = entfernen, sonst ersetzen; ein
+  geänderter Betrag ohne neue Positionen scheitert an der Summenregel) und `buchung_loeschen` (löscht sie mit). Protokoll
+  im Eintrag der Buchung (`tabelle` 'buchungen', Schlüssel `"positionen"` in alt/neu: 'neu', 'geaendert' nur bei
+  Änderung, 'geloescht' mit der ganzen Zeile samt Positionen). **Storno:** die Positionen bleiben am Original, die
+  Gegenbuchung hat keine. Bekommt die Zahlung nachträglich einen eigenen Beleg (`beleg_zu_buchung`, Verknüpfen einer
+  vorhandenen Zahlung), weichen ihre Positionen denen des Belegs – mit Protokoll in derselben Transaktion. **GoBD-Trigger**
+  `buchungspositionen_festgeschrieben_neu/_aendern/_loeschen`: Anlegen, Ändern und Löschen scheitern, wenn die Buchung
+  im festgeschriebenen Zeitraum liegt oder `festgeschrieben` gesetzt ist (Fixture-Leiter: `GOBD_TRIGGER` und ein Eintrag
+  in `MUSS_SCHEITERN`). Kein `ON DELETE CASCADE`. Auswertung, EÜR und Export rechnen unverändert mit der Buchung.
+  Sicherungen und Datenprüfung erfassen die Tabelle ohne Änderung; die Demo-Daten teilen einige Baumarkt-Ausgaben und den
+  Pflegevertrag auf. Test `migration_0016_legt_nur_neue_tabellen_an` prüft CHECKs, Eindeutigkeit, Fremdschlüssel und
+  Trigger.
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
   Storno-Buchung (`storno_von_id`), die ursprüngliche Buchung bleibt erhalten.
@@ -942,6 +973,12 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
   Der Prototyp löscht dabei sofort (mit Rückgängig); in der App wird stattdessen **storniert** (Gegenbuchung, GoBD).
   Zusätzlich **„Löschen …“** (🗑, auch an stornierten Zeilen für Buchung + Storno) mit Bestätigungsdialog, Regeln wie §2.5/§6.4.
   Zahlungen zu einem ausgestellten Beleg zeigen ein Schloss: nur per Storno des Belegs änderbar (GoBD).
+- **Aufgeteilte Buchungen** (Entscheidung vom 11.12.2026, §5 `buchungspositionen`): Die Zeile zeigt den Gesamtbetrag; neben
+  der Beschreibung ein dezenter Umschalter mit Pfeil „3 Positionen“ (Knopf, `aria-expanded`, per Tastatur bedienbar).
+  Aufgeklappt stehen darunter eingerückte Unterzeilen mit Text und Betrag (gleiche Vorzeichen-Anzeige wie die Zeile, echtes
+  Minus „−“, gedämpft, ohne Aktionen beim Überfahren). Geladen werden die Positionen aller sichtbaren Buchungen mit **einer**
+  Abfrage (`ladeBuchungen`), nicht je Zeile; die Suche findet auch Positionstexte. Nicht bei Zahlungen mit eigenem Beleg
+  (deren Positionen stehen auf dem Beleg).
 - Unter der Tabelle nur die Anzahl („142 Einträge“). Summen und Diagramme stehen in der Auswertung.
 - Leerer Zustand: „Noch nichts im Zeitraum – oben rechts **+ Erfassen** oder ein Beleg-PDF aufs Fenster ziehen.“
 
@@ -988,6 +1025,17 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      Autoreinigung einzeln), darunter groß der **Gesamtbetrag** (nur Anzeige, mit „umsatzsteuerfrei nach § 19 UStG“ bzw. den
      Steuerzeilen). Gebucht wird der Gesamtbetrag (Summe in ganzen Cent); ein zweites Betragsfeld gibt es nicht, das Feld
      „Beschreibung“ entfällt. Bei „Offene Rechnung zuordnen“, „Nur buchen“ und Ausgaben bleiben Betragsfeld und Beschreibung.
+     Bei „Nur buchen“ bzw. „Ohne eigenen Beleg“ und bei Ausgaben lässt sich der Betrag optional **aufteilen** (Entscheidung
+     vom 11.12.2026, §5 `buchungspositionen`): unter dem Betrag der dezente Link „In Positionen aufteilen“ ⇒ an Stelle des
+     Betragsfelds eine Positionen-Liste nur mit **Text und Betrag** je Zeile (hinzufügen/entfernen/umsortieren,
+     `PositionenEditor` mit `ohneMenge`), darunter groß der Gesamtbetrag (nur Anzeige; gebucht wird er). Wechsel ohne
+     Verlust (`lib/buchungspositionen.ts`): der Betrag wird die erste Position (Text = Beschreibung, solange eine dasteht),
+     dazu eine leere zweite Zeile; „Zu einem Betrag zusammenfassen“ schreibt die Summe zurück ins Betragsfeld. Die
+     **Beschreibung bleibt**; ist sie leer, entsteht sie beim Speichern aus den Positionen („Schrauben und 2 weitere“, wie
+     der Buchungstext eines Belegs). Positionstexte schlagen die Posten der passenden Art vor (ein Posten mit Betrag füllt
+     einen leeren Zeilenbetrag). Fehler stehen am Betrag, der Fokus springt in die erste leere Zeile. Beim Bearbeiten
+     erscheinen gespeicherte Positionen wieder, bei gesperrten Buchungen nur lesend. Wechsel zu „Beleg erstellen“ übernimmt
+     sie als Belegpositionen (Menge 1); die Belegerkennung liefert keine Positionen.
      **Wechsel ohne Verlust** (`lib/ertrag.ts` `zuPositionen`/`betragAusPositionen`): Betrag ⇒ Positionen: der Betrag wird
      Preis der einzigen Position (Menge 1; die Beschreibung ihr Text, solange sie keinen hat), mehrere Positionen kommen
      unverändert zurück; Positionen ⇒ Betragsfeld: dort steht ihre Summe, die Positionen bleiben im Zustand und sind beim
@@ -2502,7 +2550,8 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      (ohne Protokoll je Zeile, nichts festgeschrieben). Tectonic: `src-tauri/src/tectonic.rs` (`tectonic_finden` in der
      Reihenfolge aus §3.1, für `compile_latex` wiederverwendbar; `tectonic_suchen`, `tectonic_pfad_pruefen`,
      `tectonic_pruefen` mit `--version` und Zeitlimit), eigener Pfad in `einstellungen['tectonic_pfad']`
-- **Nächste Migration:** `0016` (`0015` = `kunden_loeschen_storno`: Trigger erlaubt `rechnungen.kunde_id` Wert ⇒ NULL nur an stornierten Belegen und Stornobelegen, §5, §2.10; `0014` = `vorlagen_abschnitte`; `0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
+- **Nächste Migration:** `0017` (`0016` = `papier_posten_positionen`: neue Tabellen `papierbelege`, `posten` und
+  `buchungspositionen` samt Index und GoBD-Triggern, §5, noch nicht ausgeliefert; `0015` = `kunden_loeschen_storno`: Trigger erlaubt `rechnungen.kunde_id` Wert ⇒ NULL nur an stornierten Belegen und Stornobelegen, §5, §2.10; `0014` = `vorlagen_abschnitte`; `0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
 - **Phase 1 abgeschlossen.** Weiter mit **Phase 2** in Teilen (je ein PR): 1. Diagramm-Komponenten (§9.6, §9.5) ·
   2. Auswertung mit großem Umschalter + Überblick (§6.9.1) · 3. Liquidität (§6.9.2) · 4. Suche/Befehlspalette ⌘K (§6.2)
 - **Phase 2 in Teilen:**
