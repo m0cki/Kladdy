@@ -1,12 +1,17 @@
 /* Positionen der Beleg-Maske (§6.6 „Positionen mit Ziehen zum Umsortieren“, Prototyp posEditorHTML): Beschreibung,
  * Menge × Einheit × Einzelpreis = Betrag je Zeile, darunter der Gesamtbetrag. Umsortieren über den Griff per Zeiger
  * (kein HTML5-Drag-and-drop: die Mac-App fängt Drops am Fenster für Belege ab) oder mit ↑/↓ auf dem Griff.
- * Bekannte Positionstexte übernehmen Einheit und Preis, solange noch keiner eingetragen ist. */
-import { useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+ * Bekannte Positionstexte übernehmen Einheit und Preis, solange noch keiner eingetragen ist. Mit `posten` schlägt die
+ * Beschreibung zuerst die hinterlegten Posten vor (Vorschlagsfeld; ein Posten setzt den Text und, wenn er einen Betrag hat
+ * und das Preisfeld leer ist, den Einzelpreis – Entscheidung vom 11.12.2026), danach die bisherigen Positionstexte. */
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { GripVertical, Plus, Trash2 } from 'lucide-react';
+import type { BuchungTyp } from '../../lib/buchungen';
 import { formatBetrag, parseBetrag } from '../../lib/money';
+import { beschreibungsVorschlaege, positionUebernahme, type FruehereBeschreibung, type Posten } from '../../lib/posten';
 import { EINHEITEN, leerePosition, parseMenge, preisEingabe, type PositionFormular } from '../../lib/rechnungen';
 import { positionBetrag } from '../../lib/vorlagen/dokument';
+import { Vorschlagsfeld, type Vorschlag } from '../ui/Vorschlagsfeld';
 
 export interface PositionsVorschlag {
   beschreibung: string;
@@ -23,6 +28,10 @@ interface Props {
   summe: number;
   /** Unterzeile der Summe, z. B. „umsatzsteuerfrei nach § 19 UStG“ */
   summeHinweis?: string;
+  /** Posten-Vorlagen (alle Arten); ohne = nur die bisherigen Positionstexte als Liste des Browsers */
+  posten?: readonly Posten[];
+  /** welche Posten passen (Standard: Einnahmen; Eigenbeleg: Ausgaben) */
+  postenTyp?: BuchungTyp;
 }
 
 /** Betrag einer Zeile; leere Felder zählen 0, unlesbare ⇒ null („–“). */
@@ -37,9 +46,15 @@ const zeilenBetrag = (p: PositionFormular): number | null => {
   }
 };
 
-export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen = false, summe, summeHinweis }: Props) {
+export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen = false, summe, summeHinweis, posten, postenTyp = 'einnahme' }: Props) {
   const liste = useRef<HTMLDivElement>(null);
   const [ziehen, setZiehen] = useState<{ von: number; nach: number } | null>(null);
+  // bisherige Positionstexte kommen schon nach Häufigkeit sortiert
+  const frueher = useMemo<FruehereBeschreibung[]>(
+    () => vorschlaege.map((v, i) => ({ typ: postenTyp, text: v.beschreibung, anzahl: vorschlaege.length - i, zuletzt: '' })),
+    [vorschlaege, postenTyp],
+  );
+  const mitPosten = posten !== undefined && !nurLesen;
 
   const setzen = (i: number, teil: Partial<PositionFormular>) => onChange(positionen.map((p, j) => (j === i ? { ...p, ...teil } : p)));
   const verschieben = (von: number, nach: number) => {
@@ -85,11 +100,33 @@ export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen =
     requestAnimationFrame(() => liste.current?.querySelectorAll<HTMLButtonElement>('.bl-pos-grip')[j]?.focus());
   };
 
+  /** Bekannter Positionstext: Einheit und Preis übernehmen, solange kein Preis eingetragen ist. */
+  const bekannterText = (p: PositionFormular, text: string): Partial<PositionFormular> => {
+    const v = p.preis.trim() ? undefined : vorschlaege.find((x) => x.beschreibung === text);
+    return v ? { einheit: v.einheit ?? p.einheit, preis: preisEingabe(v.einzelpreis_cent) } : {};
+  };
   const textGewaehlt = (i: number) => {
+    const teil = bekannterText(positionen[i], positionen[i].beschreibung);
+    if (Object.keys(teil).length) setzen(i, teil);
+  };
+
+  const listeFuer = (text: string): Vorschlag[] =>
+    beschreibungsVorschlaege(text, postenTyp, posten ?? [], frueher).flatMap((v): Vorschlag[] => {
+      if (v.art === 'posten') {
+        const c = v.posten.betrag_cent;
+        return [{ schluessel: `p${v.posten.id}`, art: 'posten', text: v.posten.text, rechts: c ? formatBetrag(c) : undefined }];
+      }
+      if (v.art === 'frueher') {
+        const c = vorschlaege.find((x) => x.beschreibung === v.text)?.einzelpreis_cent;
+        return [{ schluessel: `f${v.text}`, art: 'frueher', text: v.text, rechts: c ? formatBetrag(c) : undefined }];
+      }
+      return [];
+    });
+  const gewaehlt = (i: number, v: Vorschlag) => {
     const p = positionen[i];
-    if (p.preis.trim()) return;
-    const v = vorschlaege.find((x) => x.beschreibung === p.beschreibung);
-    if (v) setzen(i, { einheit: v.einheit ?? p.einheit, preis: preisEingabe(v.einzelpreis_cent) });
+    const po = v.art === 'posten' ? posten?.find((x) => `p${x.id}` === v.schluessel) : undefined;
+    if (po) setzen(i, positionUebernahme(po, p.preis));
+    else setzen(i, { beschreibung: v.text, ...bekannterText(p, v.text) });
   };
 
   return (
@@ -115,16 +152,29 @@ export function PositionenEditor({ positionen, onChange, vorschlaege, nurLesen =
                 <span>{i + 1}</span>
                 <GripVertical />
               </button>
-              <input
-                className="input sm bl-pos-text"
-                list="bl-postexte"
-                value={p.beschreibung}
-                placeholder="Beschreibung der Leistung"
-                aria-label={`Position ${i + 1}: Beschreibung`}
-                readOnly={nurLesen}
-                onChange={(e) => setzen(i, { beschreibung: e.target.value })}
-                onBlur={() => textGewaehlt(i)}
-              />
+              {mitPosten ? (
+                <Vorschlagsfeld
+                  className="input sm bl-pos-text"
+                  value={p.beschreibung}
+                  placeholder="Beschreibung der Leistung"
+                  aria-label={`Position ${i + 1}: Beschreibung`}
+                  onChange={(v) => setzen(i, { beschreibung: v })}
+                  onBlur={() => textGewaehlt(i)}
+                  vorschlaege={listeFuer(p.beschreibung)}
+                  onWahl={(v) => gewaehlt(i, v)}
+                />
+              ) : (
+                <input
+                  className="input sm bl-pos-text"
+                  list="bl-postexte"
+                  value={p.beschreibung}
+                  placeholder="Beschreibung der Leistung"
+                  aria-label={`Position ${i + 1}: Beschreibung`}
+                  readOnly={nurLesen}
+                  onChange={(e) => setzen(i, { beschreibung: e.target.value })}
+                  onBlur={() => textGewaehlt(i)}
+                />
+              )}
               <button
                 type="button"
                 className="icon-btn sm bl-pos-del"

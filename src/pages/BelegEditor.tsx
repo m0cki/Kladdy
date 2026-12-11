@@ -106,6 +106,8 @@ import { StatusKnopf, statusAktionAusfuehren } from '../components/belege/BelegS
 import { belegDialog } from '../components/belege/BelegDialog';
 import { NummerFeld } from '../components/belege/NummerFeld';
 import { PositionenEditor, type PositionsVorschlag } from '../components/belege/PositionenEditor';
+import type { Posten } from '../lib/posten';
+import { ladePosten } from '../lib/queries/posten';
 import { KategorieIcon, ZAHLUNGSWEG_ICON } from '../components/buchungen/Symbole';
 import { Monogramm } from '../components/kunden/Monogramm';
 import { EmptyState } from '../components/ui/EmptyState';
@@ -126,6 +128,8 @@ interface Stamm {
   kennwerte: Map<number, KennwerteJahr>;
   einstellungen: BelegEinstellungen;
   vorschlaege: PositionsVorschlag[];
+  /** Posten-Vorlagen: Vorschläge für die Positionstexte (Entscheidung vom 11.12.2026) */
+  posten: Posten[];
   geschaefte: string[];
   vorlagen: Record<Belegart, VorlagenWahl[]>;
   /** schon vorhandene Belegnummern (mit Art und Datum) – Vorschlag bzw. Vorschau der nächsten Nummer, Hinweis „gibt es schon“ */
@@ -135,7 +139,7 @@ interface Stamm {
 }
 
 async function ladeStamm(): Promise<Stamm> {
-  const [[kunden, firma, ustModus, kategorien, kreise, kennwerte, einstellungen, vorschlaege, geschaefte, logo], vorlagen, vergebene, belegnummernAuto] = await Promise.all([
+  const [[kunden, firma, ustModus, kategorien, kreise, kennwerte, einstellungen, vorschlaege, geschaefte, logo], vorlagen, vergebene, belegnummernAuto, posten] = await Promise.all([
     Promise.all([
       ladeKundenAnschrift(),
       ladeFirma(),
@@ -152,6 +156,8 @@ async function ladeStamm(): Promise<Stamm> {
     // nur für Vorschlag und Hinweise; gesetzt wird beim Ausstellen in Rust
     vorhandeneBelege().catch(() => new Map<string, { art: string; datum: string | null }>()),
     ladeBelegnummernAuto(),
+    // nur eine Eingabehilfe – fehlen die Posten, geht die Maske trotzdem
+    ladePosten().catch((): Posten[] => []),
   ]);
   return {
     kunden,
@@ -163,6 +169,7 @@ async function ladeStamm(): Promise<Stamm> {
     kennwerte,
     einstellungen,
     vorschlaege,
+    posten,
     geschaefte: geschaefte.map((g) => g.name),
     vorlagen: Object.fromEntries(BELEGARTEN.map((a, i) => [a, vorlagen[i]])) as Record<Belegart, VorlagenWahl[]>,
     vergebene,
@@ -1207,6 +1214,7 @@ function LeistungenKarte({ m, i }: { m: MaskeKontext; i: number }) {
           positionen={form.positionen}
           onChange={(p) => set('positionen', p)}
           vorschlaege={stamm.vorschlaege}
+          posten={stamm.posten}
           nurLesen={!editierbar}
           summe={m.summe}
           summeHinweis={m.doc.ust_modus === 'klein' ? 'umsatzsteuerfrei nach § 19 UStG' : undefined}
@@ -1410,7 +1418,7 @@ function QuittungBetragKarte({ m, i }: { m: MaskeKontext; i: number }) {
     <Karte k="betrag" titel="Betrag" icon={Banknote} i={i}>
       <div className="bl-stack">
         {form.mehrere ? (
-          <PositionenEditor positionen={form.positionen} onChange={(p) => setForm((f) => ({ ...f, positionen: p }))} vorschlaege={stamm.vorschlaege} nurLesen={!editierbar} summe={summe} />
+          <PositionenEditor positionen={form.positionen} onChange={(p) => setForm((f) => ({ ...f, positionen: p }))} vorschlaege={stamm.vorschlaege} posten={stamm.posten} nurLesen={!editierbar} summe={summe} />
         ) : (
           <BetragFeld m={m} id="bl-betrag" />
         )}

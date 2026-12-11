@@ -612,6 +612,19 @@ CREATE TABLE papierbelege (
   vermerkt_am TEXT NOT NULL
 );
 
+-- Migration 0016: Posten = hinterlegte Beschreibungen für wiederkehrende Ein- und Ausgaben (Eingabehilfe, Regeln s. u.)
+CREATE TABLE posten (
+  id INTEGER PRIMARY KEY,
+  typ TEXT NOT NULL CHECK (typ IN ('einnahme','ausgabe')),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  kategorie_id INTEGER REFERENCES kategorien(id),             -- optional, Kategorie derselben Art
+  lieferant TEXT CHECK (lieferant IS NULL OR typ = 'ausgabe'),  -- Geschäft, nur bei Ausgaben
+  betrag_cent INTEGER CHECK (betrag_cent IS NULL OR (typeof(betrag_cent) = 'integer' AND betrag_cent >= 0)),
+  sortierung INTEGER NOT NULL DEFAULT 0,                       -- Reihenfolge je Art
+  erstellt_am TEXT NOT NULL, geaendert_am TEXT NOT NULL
+);
+CREATE UNIQUE INDEX posten_text ON posten (typ, text COLLATE NOCASE);
+
 CREATE TABLE nummernkreise (
   id TEXT PRIMARY KEY,                         -- 'buchung' | 'rechnung' | 'quittung' | 'angebot' | 'eigenbeleg' | 'kunde'
   muster TEXT NOT NULL,                        -- z. B. 'RE-{JJJJ}-{NNN}', Kunde 'K-{NNNN}'
@@ -762,6 +775,16 @@ Regeln:
   gleich, nur neue Tabellen; Vermerk an festgeschriebener Buchung möglich, die Buchung bleibt gesperrt). 0016 ist noch
   nicht ausgeliefert; die Leiter migriert `kladdy-v0015` (v1.5.0) darüber. Sicherungen (`VACUUM INTO`) und Datenprüfung (alle Tabellen) erfassen die
   Tabelle ohne Änderung.
+- **Posten** (Entscheidung vom 11.12.2026, ebenfalls Migration 0016, Tabelle `posten`): hinterlegte Beschreibungen für
+  wiederkehrende Ein- und Ausgaben, damit gleiche Kosten und Leistungen immer gleich heißen (z. B. „Tanken Diesel“,
+  „Handyvertrag“, „Heckenschnitt“). Je Posten Art, Text, optional Kategorie (derselben Art), bei Ausgaben Geschäft und ein
+  Standardbetrag. **Reine Eingabehilfe:** Buchungen und Positionen verweisen nicht darauf (sie tragen ihren Text selbst),
+  daher dürfen Posten jederzeit geändert, gelöscht und umsortiert werden. Text je Art eindeutig ohne Groß/klein (im Code
+  getrimmt und mit zusammengefasstem Leerraum geprüft, `postenPruefen` in `lib/posten.ts`; der Index `posten_text` ist das
+  Netz). Schreiben wie bei den Kategorien aus dem Frontend (`lib/queries/posten.ts`): je Änderung ein SQL-Befehl, danach
+  das Protokoll (`tabelle` 'posten', 'neu' mit der Zeile, 'geaendert' nur mit den geänderten Feldern, 'geloescht' mit der
+  ganzen Zeile; Umsortieren ein einziges `UPDATE … CASE`). Test `migration_0016_legt_nur_neue_tabellen_an` prüft CHECKs und
+  Eindeutigkeit; Sicherungen und Datenprüfung erfassen die Tabelle ohne Änderung, Demo-Daten bringen Posten beider Arten mit.
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
   Storno-Buchung (`storno_von_id`), die ursprüngliche Buchung bleibt erhalten.
@@ -932,6 +955,17 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
 4. Zahlungsdatum (Standard heute), Beleg-Nr., Beschreibung, **Wer**: bei Einnahmen **Kunde** (Vorschläge „Name · K-0012“, bei gleichem
    Namen Nachfrage, §6.8; ein neuer Name legt einen Kunden an), bei Ausgaben **Geschäft** (Freitext mit Vorschlägen aus bisherigen Ausgaben, z. B. „Aral Tankstelle“).
    „Mehr Optionen“: Privatanteil in %.
+   **Beschreibung mit Vorschlägen** (Entscheidung vom 11.12.2026, Vorschlagsfeld wie die Liste der Suche, ↑/↓, ↩, Esc schließt
+   nur die Liste): zuerst die passenden **Posten** der Art (§5, markiert, mit Kategorie, Geschäft, Betrag), danach frühere
+   Beschreibungen derselben Art (ohne Dopplungen, häufigste und jüngste zuerst, begrenzt); leeres Feld zeigt beim Fokus alle
+   Posten in ihrer Reihenfolge. Ein **Posten** setzt die Beschreibung genau auf seinen Text und füllt – nur wenn er sie hat –
+   Kategorie (solange nicht selbst gewählt, beim Bearbeiten nie), Geschäft (leeres Feld oder das eines vorher gewählten
+   Postens) und Betrag (nur ein leeres Feld, ein eingetragener Betrag wird nie überschrieben). Eine frühere Beschreibung
+   übernimmt nur den Text (wie Tippen: Stichworte schlagen ggf. die Kategorie vor). Am Ende „„…“ als Posten merken“, solange
+   es den Text noch nicht als Posten gibt: legt ihn mit der aktuellen Kategorie und (bei Ausgaben) dem Geschäft ohne Betrag
+   an (Toast, im Protokoll). Bei „Beleg erstellen“ schlagen die **Positionstexte** die Einnahme-Posten vor (danach die
+   bisherigen Positionstexte); ein Posten setzt den Text und, wenn er einen Betrag hat und der Einzelpreis leer ist, den
+   Einzelpreis – ebenso in der Beleg-Maske (Rechnung, Angebot, Quittung mit Positionen). Logik in `lib/posten.ts` (Vitest).
 5. **Bezahlt per:** drei Kacheln **Bar · Überweisung (auch Karte) · PayPal**.
 6. **Beleg** – abhängig vom Typ:
    - **Ausgabe:** Dropzone mit Erkennung (s. u.) oder „Kein Beleg? ⇒ Eigenbeleg erstellen“. Darunter das Häkchen
@@ -1242,10 +1276,17 @@ Unterreiter (wie im Prototyp): **EÜR · Wareneingangsbuch · Kleinunternehmer �
 
 Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quittung; gilt auch als Vorauswahl für vorbereitete
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
-PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Nummernkreise**
+PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, **Posten**, EÜR-Zuordnung) · **Nummernkreise**
 (Schalter für die automatische Vergabe, Muster mit Vorschau; Suche findet auch „Belegnummern“. Entscheidung vom 30.11.2026: kurzer Name wie in Lexware Office und sevDesk, „Belegnummern & Nummernkreise“ wurde in der Seitenleiste abgeschnitten) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. kein Tectonic mehr: der Satz mit Typst ist eingebaut, PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
 laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen: §3.2).
+
+**Posten** (Entscheidung vom 11.12.2026; Bereich **Steuern**, eigene Karte direkt nach den Kategorien – kein neuer Bereich,
+die Seitenleiste bleibt wie am 30.11.2026 festgelegt): Liste getrennt nach Ausgaben und Einnahmen mit Text, Kategorie,
+Geschäft (nur Ausgaben) und Betrag; „Posten für Ausgaben“ / „Posten für Einnahmen“ anlegen, bearbeiten (die Art steht nach
+dem Anlegen fest), löschen (Toast mit „Rückgängig“), mit ↑/↓ umsortieren – die Reihenfolge ist die der Vorschläge bei leerem
+Feld. Alles im Protokoll (§5). Über ⌘K auffindbar (Posten, Vorlage, Beschreibung, wiederkehrend, Textbaustein). Hinweis in der
+Karte: Ändern oder Löschen betrifft nur künftige Einträge.
 
 **Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
 automatisch gespeichert“ (Entscheidung vom 30.11.2026).

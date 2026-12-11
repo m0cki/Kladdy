@@ -49,6 +49,7 @@ import { Seg } from '../ui/Seg';
 import { BelegDropzone, VorgemerkteBelege } from '../belege/BelegDateien';
 import { NummerFeld } from '../belege/NummerFeld';
 import { PositionenEditor } from '../belege/PositionenEditor';
+import type { Posten } from '../../lib/posten';
 
 interface Props {
   form: Formular;
@@ -374,10 +375,13 @@ export function BelegPositionen({
   fehler,
   betragFehler,
   buchung,
+  posten,
 }: {
   form: Formular;
   ertrag: Ertrag;
   stamm: ErtragStamm;
+  /** Posten-Vorlagen (Einnahmen werden vorgeschlagen, Entscheidung vom 11.12.2026) */
+  posten?: readonly Posten[];
   onPositionen: (p: PositionFormular[]) => void;
   /** Fehler zu den Positionen (ertragPruefen) */
   fehler?: ErtragFehler;
@@ -399,6 +403,7 @@ export function BelegPositionen({
         positionen={ertrag.positionen}
         onChange={onPositionen}
         vorschlaege={stamm.vorschlaege}
+        posten={posten}
         summe={ertragSumme(ertrag)}
         summeHinweis={stamm.ustModus === 'klein' ? 'umsatzsteuerfrei nach § 19 UStG' : undefined}
       />

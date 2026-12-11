@@ -121,6 +121,16 @@ export interface DemoWiederkehrend {
   aktiv: boolean;
 }
 
+/** Posten-Vorlage für Beschreibungen (Tabelle posten, wie DemoPosten in src-tauri/src/demo.rs). */
+export interface DemoPosten {
+  typ: 'einnahme' | 'ausgabe';
+  text: string;
+  kategorie_id: number | null;
+  /** Geschäft (nur Ausgaben) */
+  lieferant: string | null;
+  betrag_cent: number | null;
+}
+
 export interface DemoDaten {
   heute: string;
   firma: Firma;
@@ -132,6 +142,8 @@ export interface DemoDaten {
   planposten: DemoPlanposten[];
   /** Liquidität: die festen Kosten von oben als wiederkehrende Posten (die Demo-Buchungen sind bewusst nicht verknüpft) */
   wiederkehrend: DemoWiederkehrend[];
+  /** Posten-Vorlagen: so heißen die wiederkehrenden Ein- und Ausgaben der Demo (Reihenfolge je Art) */
+  posten: DemoPosten[];
 }
 
 /** Kategorien aus 0002_standarddaten.sql (feste IDs). */
@@ -845,5 +857,17 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
     };
   });
 
-  return { heute, firma: { ...DEMO_FIRMA }, kunden: kundenAus, belege: belegeAus, termine: termineAus, buchungen: buchungenAus, planposten, wiederkehrend };
+  // Posten-Vorlagen: dieselben Texte wie in den Buchungen, feste Kosten mit Betrag
+  const posten: DemoPosten[] = [
+    { typ: 'ausgabe', text: 'Tanken Diesel', kategorie_id: DEMO_KATEGORIE.sprit, lieferant: GESCHAEFT.aral, betrag_cent: null },
+    ...WIEDERKEHREND.map((w): DemoPosten => ({ typ: 'ausgabe', text: w.text, kategorie_id: w.kat, lieferant: GESCHAEFT[w.g], betrag_cent: w.betrag })),
+    { typ: 'ausgabe', text: 'Blumenerde & Rindenmulch', kategorie_id: DEMO_KATEGORIE.produkte, lieferant: GESCHAEFT.gruenland, betrag_cent: null },
+    { typ: 'ausgabe', text: 'Grünschnitt-Entsorgung Wertstoffhof', kategorie_id: DEMO_KATEGORIE.sonstiges, lieferant: null, betrag_cent: null },
+    { typ: 'einnahme', text: 'Rasenmähen inkl. Grünschnitt', kategorie_id: DEMO_KATEGORIE.dienstleistung, lieferant: null, betrag_cent: null },
+    { typ: 'einnahme', text: 'Heckenschnitt', kategorie_id: DEMO_KATEGORIE.dienstleistung, lieferant: null, betrag_cent: null },
+    { typ: 'einnahme', text: 'Winterdienst (Einsatz)', kategorie_id: DEMO_KATEGORIE.dienstleistung, lieferant: null, betrag_cent: null },
+    { typ: 'einnahme', text: 'Grünschnitt-Entsorgung', kategorie_id: DEMO_KATEGORIE.dienstleistung, lieferant: null, betrag_cent: 6500 },
+  ];
+
+  return { heute, firma: { ...DEMO_FIRMA }, kunden: kundenAus, belege: belegeAus, termine: termineAus, buchungen: buchungenAus, planposten, wiederkehrend, posten };
 }

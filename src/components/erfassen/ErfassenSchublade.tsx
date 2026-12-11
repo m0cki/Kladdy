@@ -119,6 +119,8 @@ import {
   type Loeschbarkeit,
 } from '../../lib/queries/buchungen';
 import { ladeErtragStamm, type ErtragStamm } from '../../lib/queries/ertrag';
+import { ladeFruehereBeschreibungen, ladePosten, postenAnlegen } from '../../lib/queries/posten';
+import { LIEFERANT_MAX, beschreibungsVorschlaege, postenText, postenUebernahme, type FruehereBeschreibung, type Posten } from '../../lib/posten';
 import { belegAusstellen, belegBezahlt, belegScanAnhaengen, belegZuBuchung, ladeBeleg } from '../../lib/queries/rechnungen';
 import { ladeTermin } from '../../lib/queries/termine';
 import { belegName, formularAusEntwurf, type BelegZeile as RechnungsZeile, type PositionFormular } from '../../lib/rechnungen';
@@ -131,6 +133,7 @@ import { akzentPapier } from '../../lib/settings';
 import { Drawer } from '../ui/Drawer';
 import { EmptyState } from '../ui/EmptyState';
 import { Seg } from '../ui/Seg';
+import { Vorschlagsfeld, type Vorschlag } from '../ui/Vorschlagsfeld';
 import { KategorieIcon, ZAHLUNGSWEG_ICON } from '../buchungen/Symbole';
 import { BelegDropzone, VorgemerkteBelege, VorhandeneBelege, useBelegeZuBuchung } from '../belege/BelegDateien';
 import { belegDialog } from '../belege/BelegDialog';
@@ -144,17 +147,24 @@ interface Stamm {
   kunden: KundeKurz[];
   geschaefte: Geschaeft[];
   festBis: string | null;
+  /** Posten-Vorlagen (Vorschläge für die Beschreibung, §6.4) */
+  posten: Posten[];
+  /** frühere Beschreibungen (Vorschläge nach den Posten) */
+  frueher: FruehereBeschreibung[];
 }
 
 /** `behalten`: Kategorie der bearbeiteten Buchung – bleibt als Kachel wählbar, auch wenn sie inzwischen ausgeblendet ist. */
 async function ladeStamm(behalten: number | null = null): Promise<Stamm> {
-  const [kategorien, kunden, lieferanten, festBis] = await Promise.all([
+  const [kategorien, kunden, lieferanten, festBis, posten, frueher] = await Promise.all([
     ladeKategorienWahl({ auch: behalten }),
     ladeKundenKurz(),
     ladeLieferanten(),
     ladeFestBis(),
+    // Vorschläge sind nur eine Hilfe – fehlen sie, geht das Erfassen trotzdem
+    ladePosten().catch((): Posten[] => []),
+    ladeFruehereBeschreibungen().catch((): FruehereBeschreibung[] => []),
   ]);
-  return { kategorien, kunden, geschaefte: geschaefte(lieferanten), festBis };
+  return { kategorien, kunden, geschaefte: geschaefte(lieferanten), festBis, posten, frueher };
 }
 
 const standardKategorie = (kats: readonly KategorieWahl[], typ: BuchungTyp): number | null => kats.find((k) => k.typ === typ)?.id ?? null;
@@ -303,6 +313,10 @@ export function ErfassenSchublade() {
   const [fehler, setFehler] = useState<Partial<Record<FormFeld, string>>>({});
   const [katVorschlag, setKatVorschlag] = useState(false);
   const [katGewaehlt, setKatGewaehlt] = useState(false);
+  /** Posten-Auswahl: Kategorie kam aus einem Posten (dann schlägt der Text keine andere mehr vor) bzw. welches
+   *  Geschäft ein Posten eingetragen hat (nur das darf ein anderer Posten wieder ersetzen) */
+  const [katVonPosten, setKatVonPosten] = useState(false);
+  const [werVonPosten, setWerVonPosten] = useState<string | null>(null);
   const [speichert, setSpeichert] = useState(false);
   /** zu welchem Auftrag (n) das geladene Formular gehört – bis zum Laden zeigt die Schublade noch den alten Stand */
   const [geladenN, setGeladenN] = useState(0);
@@ -320,6 +334,8 @@ export function ErfassenSchublade() {
     setFehler({});
     setKatVorschlag(false);
     setKatGewaehlt(false);
+    setKatVonPosten(false);
+    setWerVonPosten(null);
     (async () => {
       const neu = auftrag.art === 'neu';
       // Beim Bearbeiten zuerst die Buchung: ihre Kategorie bleibt wählbar, auch wenn sie inzwischen ausgeblendet ist
@@ -441,6 +457,57 @@ export function ErfassenSchublade() {
   }, []);
   const fehlerWeg = (k: FormFeld) => setFehler((x) => (x[k] ? { ...x, [k]: undefined } : x));
 
+  // Posten gewählt (Beschreibung, §6.4): Text immer, Kategorie/Geschäft/Betrag nur in freie Felder (lib/posten.ts)
+  const postenGewaehlt = useCallback(
+    (p: Posten) => {
+      if (!form || !stamm) return;
+      const u = postenUebernahme(p, { kategorieFrei: !katGewaehlt && !bearbeitung, wer: form.wer, werVonPosten, betrag: form.betrag }, stamm.kategorien);
+      setForm((f) =>
+        f
+          ? {
+              ...f,
+              beschreibung: u.beschreibung,
+              ...(u.kategorieId != null ? { kategorieId: u.kategorieId } : {}),
+              ...(u.wer != null ? { wer: u.wer } : {}),
+              ...(u.betrag != null ? { betrag: u.betrag } : {}),
+            }
+          : f,
+      );
+      setFehler((x) => ({
+        ...x,
+        beschreibung: undefined,
+        ...(u.kategorieId != null ? { kategorie: undefined } : {}),
+        ...(u.wer != null ? { wer: undefined } : {}),
+        ...(u.betrag != null ? { betrag: undefined } : {}),
+      }));
+      if (u.kategorieId != null) {
+        setKatVorschlag(true);
+        setKatVonPosten(true);
+      }
+      if (u.wer != null) setWerVonPosten(u.wer);
+    },
+    [form, stamm, katGewaehlt, bearbeitung, werVonPosten],
+  );
+
+  // „„…“ als Posten merken“: Text mit der aktuellen Kategorie (und bei Ausgaben dem Geschäft), ohne Betrag
+  const postenMerken = useCallback(
+    async (text: string) => {
+      if (!form || !stamm) return;
+      const ui = useUi.getState();
+      const kat = stamm.kategorien.find((k) => k.id === form.kategorieId && k.typ === form.typ);
+      const wer = form.typ === 'ausgabe' ? postenText(form.wer) : '';
+      try {
+        await postenAnlegen({ typ: form.typ, text, kategorieId: kat ? String(kat.id) : '', lieferant: wer.length <= LIEFERANT_MAX ? wer : '', betrag: '' });
+        const posten = await ladePosten().catch(() => null);
+        if (posten) setStamm((s) => (s ? { ...s, posten } : s));
+        ui.showToast({ text: `„${postenText(text)}“ als Posten gemerkt (im Protokoll) · ändern unter Einstellungen › Steuern`, icon: 'check' });
+      } catch (e) {
+        ui.showToast({ text: fehlerText(e), icon: 'warn', sticky: true });
+      }
+    },
+    [form, stamm],
+  );
+
   // „Papierbeleg abgeheftet“ an einer gesperrten (festgeschriebenen) Ausgabe: sofort speichern, eigener Command –
   // die Buchung selbst bleibt unverändert, der Vermerk kommt ins Protokoll (src-tauri/src/papierbelege.rs)
   const [papierSpeichert, setPapierSpeichert] = useState(false);
@@ -517,6 +584,8 @@ export function ErfassenSchublade() {
         setFehler({});
         setKatVorschlag(false);
         setKatGewaehlt(false);
+        setKatVonPosten(false);
+        setWerVonPosten(null);
         document.querySelector('.bu-drawer .drawer-body')?.scrollTo({ top: 0 });
         setTimeout(() => betragFokus()?.focus({ preventScroll: true }), 30);
       };
@@ -1040,6 +1109,7 @@ export function ErfassenSchublade() {
                   form={form}
                   ertrag={ertrag}
                   stamm={ertragStamm}
+                  posten={stamm.posten}
                   onPositionen={onPositionen}
                   fehler={ertragFehler}
                   betragFehler={nachtraeglich ? undefined : fehler.betrag}
@@ -1104,6 +1174,8 @@ export function ErfassenSchublade() {
                 return { ...f, typ: t, wer, zahlungsart, kategorieId: kat?.typ === t ? f.kategorieId : standardKategorie(stamm.kategorien, t) };
               });
               setKatVorschlag(false);
+              setKatVonPosten(false);
+              setWerVonPosten(null);
               setFehler({});
             }}
             onKategorie={(id) => {
@@ -1112,8 +1184,10 @@ export function ErfassenSchublade() {
               setKatVorschlag(false);
               fehlerWeg('kategorie');
             }}
+            onPosten={postenGewaehlt}
+            onPostenMerken={(text) => void postenMerken(text)}
             vorschlagen={(id) => {
-              if (katGewaehlt || bearbeitung || id == null) return;
+              if (katGewaehlt || bearbeitung || katVonPosten || id == null) return;
               setForm((f) => (f && f.kategorieId !== id ? { ...f, kategorieId: id } : f));
               setKatVorschlag(true);
             }}
@@ -1143,6 +1217,10 @@ interface InhaltProps {
   fehlerWeg: (k: FormFeld) => void;
   onTyp: (t: BuchungTyp) => void;
   onKategorie: (id: number) => void;
+  /** Posten aus den Vorschlägen der Beschreibung gewählt */
+  onPosten: (p: Posten) => void;
+  /** „„…“ als Posten merken“ */
+  onPostenMerken: (text: string) => void;
   /** Kategorie als Vorschlag setzen (nur solange nicht selbst gewählt) */
   vorschlagen: (id: number | null) => void;
   /** Beleg zum Ertrag (neue Einnahme), sonst 'ohne' */
@@ -1186,7 +1264,7 @@ const TIP_NR = 'Bei Ausgaben die Rechnungs- oder Bonnummer des Geschäfts. Bei E
 function FormularInhalt(props: InhaltProps) {
   const { form, stamm, zeile, sp, belege, nimmtBelege, fehler, katVorschlag, erkannt, set, fehlerWeg, onTyp, onKategorie, vorschlagen } = props;
   const { weg, belegArt, offenRechnung, ertragBereich, onEigenbeleg, terminHinweis, nachtraeglich, positionenBereich, anschriftBereich, datumZusatz, vorschauSpalte } = props;
-  const { onPapierSofort, papierSpeichert } = props;
+  const { onPapierSofort, papierSpeichert, onPosten, onPostenMerken } = props;
   const { pathname } = useLocation();
   const seiteZeitraum = useUi((s) => s.zeitraum);
   const ro = sp !== null;
@@ -1243,6 +1321,22 @@ function FormularInhalt(props: InhaltProps) {
 
   const kundenOptionen = useMemo(() => stamm.kunden.map((k) => ({ value: kundenLabel(k), label: k.ort || 'ohne Adresse' })), [stamm.kunden]);
   const katName = useMemo(() => new Map(stamm.kategorien.map((k) => [k.id, k.name])), [stamm.kategorien]);
+  // Beschreibung: Posten zuerst, dann frühere Beschreibungen, am Ende „als Posten merken“ (lib/posten.ts)
+  const beschreibungsListe = useMemo(
+    (): Vorschlag[] =>
+      beschreibungsVorschlaege(form.beschreibung, typ, stamm.posten, stamm.frueher, { merken: true }).map((v): Vorschlag => {
+        if (v.art !== 'posten') return { schluessel: `${v.art[0]}${v.text}`, art: v.art, text: v.text };
+        const p = v.posten;
+        const sub = [p.kategorie_id != null ? katName.get(p.kategorie_id) : null, p.lieferant].filter(Boolean).join(' · ');
+        return { schluessel: `p${p.id}`, art: 'posten', text: p.text, sub: sub || undefined, rechts: p.betrag_cent ? formatBetrag(p.betrag_cent) : undefined };
+      }),
+    [form.beschreibung, typ, stamm.posten, stamm.frueher, katName],
+  );
+  const beschreibungAendern = (text: string) => {
+    set('beschreibung', text);
+    fehlerWeg('beschreibung');
+    vorschlagen(kategorieAusText(text, stamm.kategorien, typ));
+  };
   const abgelegt = useBelegeZuBuchung(zeile?.id ?? null);
   const hatDateien = abgelegt.length > 0 || belege.length > 0;
   // dieselbe Regel wie in der Liste (fehltBeleg): Datei, eigener Beleg, Belegnummer oder „Papierbeleg abgeheftet“
@@ -1454,17 +1548,21 @@ function FormularInhalt(props: InhaltProps) {
               Beschreibung
               {erkannt.marke('beschreibung')}
             </label>
-            <input
+            <Vorschlagsfeld
               id="bf-beschreibung"
               className={`input ${fehler.beschreibung ? 'invalid' : ''}`}
-              autoComplete="off"
               placeholder={ausgabe ? 'Wofür? z. B. Diesel für den Transporter' : 'Wofür? z. B. Rasen mähen, Hecke schneiden'}
               value={form.beschreibung}
               readOnly={ro || zuordnen}
-              onChange={(e) => {
-                set('beschreibung', e.target.value);
-                fehlerWeg('beschreibung');
-                vorschlagen(kategorieAusText(e.target.value, stamm.kategorien, typ));
+              onChange={beschreibungAendern}
+              vorschlaege={beschreibungsListe}
+              onWahl={(v) => {
+                if (v.art === 'merken') onPostenMerken(v.text);
+                else if (v.art === 'frueher') beschreibungAendern(v.text);
+                else {
+                  const p = stamm.posten.find((x) => `p${x.id}` === v.schluessel);
+                  if (p) onPosten(p);
+                }
               }}
             />
             <Fehler text={fehler.beschreibung} />

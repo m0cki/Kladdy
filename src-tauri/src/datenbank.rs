@@ -1224,9 +1224,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ordner);
     }
 
-    /// 0016 legt nur neue Tabellen an (papierbelege; die weiteren Aufgaben auf diesem Stand hängen ihre an): alle
-    /// Zeilen, Spalten, Trigger und Indizes von vorher unverändert, `papierbelege` leer. Ein Vermerk lässt sich auch an
-    /// einer festgeschriebenen Buchung setzen und entfernen, die Buchung selbst bleibt gesperrt (Trigger aus 0004).
+    /// 0016 legt nur neue Tabellen an (papierbelege, posten; die weiteren Aufgaben auf diesem Stand hängen ihre an):
+    /// alle Zeilen, Spalten, Trigger und Indizes von vorher unverändert, die neuen Tabellen leer. Ein Vermerk lässt sich
+    /// auch an einer festgeschriebenen Buchung setzen und entfernen, die Buchung selbst bleibt gesperrt (Trigger aus
+    /// 0004). Posten: Art, Text (je Art eindeutig), Geschäft nur bei Ausgaben, Betrag ganze Cent ab 0.
     #[test]
     fn migration_0016_legt_nur_neue_tabellen_an() {
         let ordner = testordner("migration-0016");
@@ -1302,6 +1303,53 @@ mod tests {
                 .await
                 .is_err()
             );
+
+            // Posten: neue, leere Tabelle; Eingabehilfe ohne Verweis aus buchungen
+            assert!(neu.contains(&(&"posten".to_string(), "table")));
+            assert!(neu.contains(&(&"posten_text".to_string(), "index")));
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM posten")
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap(),
+                0
+            );
+            let posten = |werte: &str| {
+                format!(
+                    "INSERT INTO posten (typ, text, kategorie_id, lieferant, betrag_cent, sortierung, erstellt_am, \
+                     geaendert_am) VALUES ({werte}, 1, 'a', 'a')"
+                )
+            };
+            geht(&mut c, &posten("'ausgabe', 'Diesel', 3, 'Aral', 6000"))
+                .await
+                .unwrap();
+            geht(&mut c, &posten("'einnahme', 'Diesel', NULL, NULL, NULL"))
+                .await
+                .unwrap();
+            for falsch in [
+                // gleicher Text derselben Art (Groß/klein egal)
+                "'ausgabe', 'DIESEL', NULL, NULL, NULL",
+                "'privat', 'Miete', NULL, NULL, NULL",
+                "'ausgabe', '   ', NULL, NULL, NULL",
+                // Geschäft nur bei Ausgaben, Betrag ganze Cent ab 0, Kategorie vorhanden
+                "'einnahme', 'Rasen', NULL, 'Aral', NULL",
+                "'ausgabe', 'Öl', NULL, NULL, -1",
+                "'ausgabe', 'Öl', NULL, NULL, 12.5",
+                "'ausgabe', 'Öl', 999, NULL, NULL",
+            ] {
+                assert!(
+                    geht(&mut c, &posten(falsch)).await.is_err(),
+                    "müsste scheitern: {falsch}"
+                );
+            }
+            // jederzeit änderbar und löschbar (auch bei Festschreibung)
+            geht(
+                &mut c,
+                "UPDATE posten SET betrag_cent = NULL, geaendert_am = 'b' WHERE text = 'Diesel'",
+            )
+            .await
+            .unwrap();
+            geht(&mut c, "DELETE FROM posten").await.unwrap();
             assert!(
                 crate::datenpruefung::integritaet(&mut c)
                     .await
@@ -1872,7 +1920,7 @@ mod tests {
         ),
         (
             16,
-            "e3e3ef8916d45892a09b9ea41de70b482625786171ec32fe67a00aef0ccd699d",
+            "06b8c14bdf213b31fa52ac44954089fc85eed4dea6aed29ed3fb1c979bb99383",
         ),
     ];
 
