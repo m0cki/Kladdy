@@ -1208,6 +1208,7 @@ mod tests {
                 ]
             );
             // Posten-Vorlagen: je Art fortlaufend sortiert, Betrag und Geschäft wie angegeben
+            #[allow(clippy::type_complexity)]
             let posten: Vec<(String, String, i64, Option<i64>, Option<String>)> = sqlx::query_as(
                 "SELECT typ, text, sortierung, betrag_cent, lieferant FROM posten ORDER BY typ, sortierung",
             )
