@@ -741,8 +741,9 @@ Regeln:
   Belegen bleiben verboten, Schnappschuss-Spalten unverändert geschützt. Nur `kunden.rs` (`loeschen`) nutzt das, in der
   Lösch-Transaktion und mit Protokoll. Tests in `datenbank.rs` (`trigger_erlaubt_kunde_nur_bei_storno_loesen`,
   `migration_0015_lockert_nur_kunde_id`: auf gefüllter 0014-Datenbank alle Daten und Spalten gleich, nur dieser Trigger
-  anders) und zwei neue Einträge in `MUSS_SCHEITERN` der Fixture-Leiter. Keine neue Fixture (0014 ist nicht ausgeliefert,
-  `kladdy-v0013` bleibt der jüngste ausgelieferte Stand).
+  anders) und zwei neue Einträge in `MUSS_SCHEITERN` der Fixture-Leiter. Ausgeliefert mit v1.5.0 (zusammen mit 0014);
+  die Fixture `kladdy-v0015` (Stand 15) deckt beide ab: Vorlagen mit `abschnitte_json` neben unveränderten Bausteinen,
+  Schnappschuss Version 2, gelöschter Kunde mit entknüpftem storniertem Beleg, Stornobeleg, Buchung und Gegenbuchung.
 - **Papierbeleg abgeheftet** (Entscheidung vom 11.12.2026, Migration 0016 `papier_posten_positionen`, Tabelle
   `papierbelege`): Häkchen an einer **Ausgabe**, deren Beleg auf Papier im Ordner liegt. Eine Ausgabe gilt dann nicht als
   „ohne Beleg“ – ebenso wenig mit eingetragener Belegnummer. **Eine** Regel für Liste, Filter, Zähler, Auswertung und
@@ -758,8 +759,8 @@ Regeln:
   Häkchen; bestehende Daten werden nicht umgeschrieben. Digital erhaltene Rechnungen (PDF per E-Mail, E-Rechnung) gehören
   als Datei an die Buchung – ein Ausdruck genügt dafür nicht (GoBD); die Schublade weist dezent darauf hin.
   Test `migration_0016_legt_nur_neue_tabellen_an` (gefüllte 0015-Datenbank: alle Daten, Spalten und Schema-Objekte
-  gleich, nur neue Tabellen; Vermerk an festgeschriebener Buchung möglich, die Buchung bleibt gesperrt). Keine neue
-  Fixture (0014–0016 sind nicht ausgeliefert). Sicherungen (`VACUUM INTO`) und Datenprüfung (alle Tabellen) erfassen die
+  gleich, nur neue Tabellen; Vermerk an festgeschriebener Buchung möglich, die Buchung bleibt gesperrt). 0016 ist noch
+  nicht ausgeliefert; die Leiter migriert `kladdy-v0015` (v1.5.0) darüber. Sicherungen (`VACUUM INTO`) und Datenprüfung (alle Tabellen) erfassen die
   Tabelle ohne Änderung.
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
@@ -823,7 +824,8 @@ Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration 
    `quote()`), `integrity_check` „ok“, `foreign_key_check` leer, kein Trigger und kein Index verschwunden, alle
    GoBD-Trigger da und wirksam (Löschen/Ändern von Protokoll, Belegen, Festschreibungen, festgeschriebenen Buchungen und
    ausgestellten Belegen scheitert), Schema gleich dem einer frisch migrierten Datenbank. Neue Migrationen sind damit
-   automatisch abgedeckt. **Gewollte Änderungen** an vorhandenen Daten stehen in `datenpruefung::AUSNAHMEN` (Version,
+   automatisch abgedeckt. Fixtures heute: `kladdy-v0012`, `kladdy-v0013` (v1.3.x), `kladdy-v0015` (v1.5.0; v1.4.x
+   brachte keine Migration). **Gewollte Änderungen** an vorhandenen Daten stehen in `datenpruefung::AUSNAHMEN` (Version,
    Tabelle, Art: neue Zeilen, Zeilen weg, geänderte Spalten, Tabelle oder Trigger weg) und nennen jeweils den Test, der
    genau das prüft (`ausnahmen_haben_eigene_tests` verlangt, dass es ihn gibt). Heute: 0008 neue Kategorien, 0011
    `vorlagen_design` und `vorlage_id` der Entwürfe.
