@@ -135,6 +135,11 @@ pub const MIGRATIONEN: &[MigrationsDatei] = &[
         beschreibung: "kunden_loeschen_storno",
         sql: include_str!("../migrations/0015_kunden_loeschen_storno.sql"),
     },
+    MigrationsDatei {
+        version: 16,
+        beschreibung: "papier_posten_positionen",
+        sql: include_str!("../migrations/0016_papier_posten_positionen.sql"),
+    },
 ];
 
 /// Verbindungs-URL zu einer Datei im App-Verzeichnis, wie sie das Plugin und `Database.load` erwarten.
@@ -1219,6 +1224,95 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ordner);
     }
 
+    /// 0016 legt nur neue Tabellen an (papierbelege; die weiteren Aufgaben auf diesem Stand hängen ihre an): alle
+    /// Zeilen, Spalten, Trigger und Indizes von vorher unverändert, `papierbelege` leer. Ein Vermerk lässt sich auch an
+    /// einer festgeschriebenen Buchung setzen und entfernen, die Buchung selbst bleibt gesperrt (Trigger aus 0004).
+    #[test]
+    fn migration_0016_legt_nur_neue_tabellen_an() {
+        let ordner = testordner("migration-0016");
+        let db = ordner.join("kladdy.db");
+        tauri::async_runtime::block_on(async {
+            migrieren(&db, 15).await;
+            let mut c = verbinden(&db).await;
+            fuellen(&mut c, 15).await;
+            belege_fuer_0013(&mut c).await;
+            let spalten = spalten_lesen(&mut c).await;
+            let daten = abbild(&mut c, &spalten).await;
+            let vorher = schema_lesen(&mut c).await;
+            c.close().await.unwrap();
+
+            migrieren(&db, 16).await;
+            let mut c = verbinden(&db).await;
+            assert_eq!(abbild(&mut c, &spalten).await, daten);
+            let mut nachher_spalten = spalten_lesen(&mut c).await;
+            nachher_spalten.retain(|t, _| spalten.contains_key(t));
+            assert_eq!(nachher_spalten, spalten, "keine Spalte an alten Tabellen");
+            let nachher = schema_lesen(&mut c).await;
+            for (name, sql) in &vorher {
+                assert_eq!(nachher.get(name), Some(sql), "{name:?} unverändert");
+            }
+            let neu: Vec<(&String, &str)> = nachher
+                .iter()
+                .filter(|(k, _)| !vorher.contains_key(*k))
+                .map(|(k, v)| (k, v.0.as_str()))
+                .collect();
+            assert!(
+                neu.iter()
+                    .all(|(_, art)| *art == "table" || *art == "index"),
+                "nur neue Tabellen (samt Indizes): {neu:?}"
+            );
+            assert!(neu.contains(&(&"papierbelege".to_string(), "table")));
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM papierbelege")
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap(),
+                0
+            );
+            // Vermerk an Buchung 2 (5.3.2026), nachdem bis 31.3.2026 festgeschrieben ist: setzen und entfernen geht
+            geht(
+                &mut c,
+                "INSERT INTO festschreibungen (bis_datum, am) VALUES ('2026-03-31', 'b')",
+            )
+            .await
+            .unwrap();
+            geht(
+                &mut c,
+                "INSERT INTO papierbelege (buchung_id, vermerkt_am) VALUES (2, 'c')",
+            )
+            .await
+            .unwrap();
+            geht(&mut c, "DELETE FROM papierbelege WHERE buchung_id = 2")
+                .await
+                .unwrap();
+            assert!(
+                geht(
+                    &mut c,
+                    "UPDATE buchungen SET belegnummer = 'x' WHERE id = 2"
+                )
+                .await
+                .is_err()
+            );
+            // nur an vorhandenen Buchungen (Fremdschlüssel)
+            assert!(
+                geht(
+                    &mut c,
+                    "INSERT INTO papierbelege (buchung_id, vermerkt_am) VALUES (999, 'c')"
+                )
+                .await
+                .is_err()
+            );
+            assert!(
+                crate::datenpruefung::integritaet(&mut c)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            c.close().await.unwrap();
+        });
+        let _ = std::fs::remove_dir_all(&ordner);
+    }
+
     /// 0009: Protokoll und Festschreibungen sind nur anfügbar. Nur alt_json/neu_json dürfen sich
     /// ändern (Anonymisierung nach Fristablauf), alles andere und jedes Löschen bricht ab.
     #[test]
@@ -1775,6 +1869,10 @@ mod tests {
         (
             15,
             "1dd4d90f79f287f2d20cdf98c4f9835b8021448f73489b213ae14faae09d8846",
+        ),
+        (
+            16,
+            "e3e3ef8916d45892a09b9ea41de70b482625786171ec32fe67a00aef0ccd699d",
         ),
     ];
 

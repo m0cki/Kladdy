@@ -3231,6 +3231,7 @@ mod tests {
                 heute: HEUTE.into(),
                 belege: vec![],
                 termin_id: None,
+                papier: None,
             };
             let b = buchungen::anlegen(&mut c, ohne, &einnahme, JETZT)
                 .await
@@ -3277,6 +3278,7 @@ mod tests {
             heute: HEUTE.into(),
             belege: vec![],
             termin_id: None,
+            papier: None,
         }
     }
 

@@ -28,6 +28,7 @@ use crate::belege;
 use crate::datenbank::{self, db_fehler};
 use crate::kunden;
 use crate::nummern;
+use crate::papierbelege;
 use crate::termine;
 
 /// Eingabe aus der Erfassen-Schublade (src/lib/…). Feldnamen exakt so (snake_case).
@@ -63,6 +64,10 @@ pub struct BuchungEingabe {
     /// nur beim Anlegen einer Einnahme: Termin, den sie „ohne eigenen Beleg“ abschließt (termine.rs, §6.5)
     #[serde(default)]
     pub termin_id: Option<i64>,
+    /// nur bei Ausgaben: Häkchen „Papierbeleg abgeheftet“ (src/papierbelege.rs, Tabelle `papierbelege`).
+    /// None (fehlt) = beim Ändern unverändert, beim Anlegen ohne Vermerk.
+    #[serde(default)]
+    pub papier: Option<bool>,
 }
 
 /// Antwort an das Frontend.
@@ -102,6 +107,7 @@ struct Geprueft {
     jahr_heute: i64,
     belege: Vec<String>,
     termin_id: Option<i64>,
+    papier: Option<bool>,
 }
 
 /// Getrimmter Text, leer ⇒ None.
@@ -191,6 +197,11 @@ fn pruefen(d: &BuchungEingabe) -> Result<Geprueft, String> {
     if d.termin_id.is_some() && !einnahme {
         return Err("Ein Termin gehört nur zu einer Einnahme.".into());
     }
+    if einnahme && d.papier == Some(true) {
+        return Err(
+            "„Papierbeleg abgeheftet“ gibt es nur bei Ausgaben – bei Einnahmen heißt es „Papierquittung“.".into(),
+        );
+    }
     Ok(Geprueft {
         typ: d.typ.clone(),
         zahlungsdatum: d.zahlungsdatum.clone(),
@@ -207,6 +218,7 @@ fn pruefen(d: &BuchungEingabe) -> Result<Geprueft, String> {
         jahr_heute,
         belege: d.belege.clone(),
         termin_id: d.termin_id,
+        papier: d.papier,
     })
 }
 
@@ -445,6 +457,10 @@ async fn anlegen_in(
     .last_insert_rowid();
     let neu = zeile_json(tx, "buchungen", id).await?;
     protokollieren(tx, zeitpunkt, "buchungen", id, "neu", None, neu.as_ref()).await?;
+    // Ausgabe mit Papierbeleg im Ordner: Ablagevermerk in derselben Transaktion (eigene Tabelle, eigenes Protokoll)
+    if g.papier == Some(true) {
+        papierbelege::angleichen_in(tx, id, true, zeitpunkt).await?;
+    }
     // Einnahme ohne eigenen Beleg zum Termin: Termin erledigt „ohne Beleg“, sein Entwurf wird verworfen
     if let Some(t) = g.termin_id {
         termine::abschliessen_in(tx, t, true, zeitpunkt).await?;
@@ -626,6 +642,15 @@ async fn aendern_in(
         if diff_neu.contains_key("zahlungsdatum") {
             belege::aufbewahrung_verlaengern(tx, id, &g.zahlungsdatum, zeitpunkt).await?;
         }
+    }
+    // Ablagevermerk „Papierbeleg abgeheftet“ (kein Buchungsinhalt, eigenes Protokoll); Einnahmen tragen keinen
+    let papier = if g.typ == "ausgabe" {
+        g.papier
+    } else {
+        Some(false)
+    };
+    if let Some(p) = papier {
+        papierbelege::angleichen_in(tx, id, p, zeitpunkt).await?;
     }
     let belege = belege::belege_ablegen(
         tx,
@@ -1072,6 +1097,10 @@ async fn loeschen_in(
         )
         .await?;
     }
+    // Ablagevermerk „Papierbeleg abgeheftet“: mit Protokoll entfernen (Fremdschlüssel auf die Buchung)
+    for (zid, _) in &plan.zeilen {
+        papierbelege::angleichen_in(tx, *zid, false, zeitpunkt).await?;
+    }
     // Storno-Buchung zuerst (sie verweist auf das Original)
     for (zid, z) in plan.zeilen.iter().rev() {
         sqlx::query("DELETE FROM buchungen WHERE id = ?")
@@ -1185,6 +1214,7 @@ mod tests {
             heute: "2026-10-15".into(),
             belege: vec![],
             termin_id: None,
+            papier: None,
         }
     }
 

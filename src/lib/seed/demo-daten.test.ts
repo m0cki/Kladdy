@@ -134,6 +134,18 @@ describe('demoDaten', () => {
     }
   });
 
+  it('hat einige Ausgaben mit „Papierbeleg abgeheftet“ – nur Ausgaben, ohne Nummer, nicht storniert', () => {
+    const papier = d.buchungen.filter((b) => b.papier);
+    expect(papier.length).toBeGreaterThan(0);
+    const storniert = new Set(d.buchungen.filter((b) => b.storno_von !== null).map((b) => b.storno_von));
+    for (const b of papier) {
+      expect(b.typ).toBe('ausgabe');
+      expect(b.belegnummer).toBeNull();
+      expect(b.storno_von).toBeNull();
+      expect(storniert.has(d.buchungen.indexOf(b))).toBe(false);
+    }
+  });
+
   it('bleibt plausibel Kleinunternehmer: Vorjahr unter 25.000 €, Hochrechnung knapp darunter', () => {
     const vorjahr = kuUmsatz(d, Y - 1);
     expect(vorjahr).toBeGreaterThan(1_200_000);

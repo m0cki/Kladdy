@@ -23,7 +23,9 @@ export type ProtokollTabelleId =
   | 'anlagen'
   | 'planposten'
   | 'wiederkehrend'
-  | 'vorlagen';
+  | 'vorlagen'
+  /** Vermerk „Papierbeleg abgeheftet“ (Migration 0016): datensatz_id = buchung_id, nur über Rust (papierbelege.rs) */
+  | 'papierbelege';
 
 /** Stammdaten mit Textschlüssel (Migration 0003): datensatz_id = 0, Schlüssel in protokoll.schluessel,
  *  z. B. 'firma' (einstellungen), '2026' (steuer_parameter und euer_zuordnung: Jahr), 'rechnung' (nummernkreise). */

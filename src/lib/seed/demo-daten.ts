@@ -95,6 +95,8 @@ export interface DemoBuchung {
   beleg: number | null;
   /** Index in `buchungen`: diese Zeile ist die Storno-Gegenbuchung dazu */
   storno_von: number | null;
+  /** nur Ausgaben: „Papierbeleg abgeheftet“ (Tabelle papierbelege) */
+  papier: boolean;
 }
 
 /** Wie PlanpostenEingabe in src-tauri/src/liquiditaet.rs. */
@@ -347,6 +349,8 @@ interface B {
   text: string;
   r: R | null;
   stornoVon: B | null;
+  /** Ausgabe: Kassenbon auf Papier abgeheftet, ohne eingetragene Nummer */
+  papier: boolean;
   seq: number;
 }
 
@@ -417,8 +421,10 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
   const buchungen: B[] = [];
   const belege: R[] = [];
   const termine: T[] = [];
-  const buche = (b: Omit<B, 'seq' | 'k' | 'r' | 'stornoVon' | 'lieferant' | 'belegnr'> & Partial<Pick<B, 'k' | 'r' | 'stornoVon' | 'lieferant' | 'belegnr'>>): B => {
-    const x: B = { k: null, r: null, stornoVon: null, lieferant: null, belegnr: null, ...b, seq: ++seq };
+  const buche = (
+    b: Omit<B, 'seq' | 'k' | 'r' | 'stornoVon' | 'lieferant' | 'belegnr' | 'papier'> & Partial<Pick<B, 'k' | 'r' | 'stornoVon' | 'lieferant' | 'belegnr' | 'papier'>>,
+  ): B => {
+    const x: B = { k: null, r: null, stornoVon: null, lieferant: null, belegnr: null, papier: false, ...b, seq: ++seq };
     buchungen.push(x);
     return x;
   };
@@ -531,15 +537,22 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
         if (!imZeitraum(d)) continue;
         const g: Geschaeft = z.rnd() < 0.6 ? 'aral' : 'shell';
         const liter = z.zwischen(32, 58);
+        // Reihenfolge der Zufallszahlen wie bisher: Betrag, Zahlungsweg, Bonnummer
+        const betrag = cent(liter * z.zwischen(1.68, 1.84));
+        const zahlungsart: DemoZahlungsart = z.rnd() < 0.85 ? 'bank' : 'bar';
+        const bon = belegNr[g]();
+        // bar getankt: Kassenbon auf Papier abgeheftet, ohne eingetragene Nummer
+        const papier = zahlungsart === 'bar';
         buche({
           typ: 'ausgabe',
           datum: d,
-          betrag: cent(liter * z.zwischen(1.68, 1.84)),
+          betrag,
           kat: DEMO_KATEGORIE.sprit,
           lieferant: GESCHAEFT[g],
-          zahlungsart: z.rnd() < 0.85 ? 'bank' : 'bar',
+          zahlungsart,
           text: `Tanken Diesel (${liter.toFixed(1).replace('.', ',')} l)`,
-          belegnr: belegNr[g](),
+          belegnr: papier ? null : bon,
+          papier,
         });
       }
       if (m === 3) {
@@ -796,6 +809,8 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
       beschreibung: storno ? `Storno von ${buchungNummer.get(storno)!}: ${b.text}` : b.text,
       beleg: b.r ? belegIndex.get(b.r)! : null,
       storno_von: storno ? buchungIndex.get(storno)! : null,
+      // nicht an Gegenbuchungen und stornierten Einträgen (wie papierbelege.rs)
+      papier: b.typ === 'ausgabe' && b.papier && !storno && !stornoZiele.includes(b),
     };
   });
 

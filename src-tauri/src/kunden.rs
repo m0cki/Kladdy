@@ -882,6 +882,7 @@ mod tests {
                     heute: "2026-10-15".into(),
                     belege: vec![],
                     termin_id: None,
+                    papier: None,
                 },
                 JETZT,
             )
@@ -945,6 +946,7 @@ mod tests {
                 heute: "2026-10-15".into(),
                 belege: vec![],
                 termin_id: None,
+                papier: None,
             },
             JETZT,
         )

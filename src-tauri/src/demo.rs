@@ -176,6 +176,9 @@ pub struct DemoBuchung {
     pub beschreibung: String,
     pub beleg: Option<usize>,
     pub storno_von: Option<usize>,
+    /// nur Ausgaben: Beleg liegt auf Papier im Ordner (Tabelle `papierbelege`, src/papierbelege.rs). Fehlt = nein.
+    #[serde(default)]
+    pub papier: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -345,12 +348,20 @@ pub fn pruefen(d: &DemoDaten) -> Result<(), String> {
                 if b.lieferant.is_some() {
                     return Err(format!("{feld}: Einnahmen haben kein Geschäft."));
                 }
+                if b.papier {
+                    return Err(format!(
+                        "{feld}: „Papierbeleg abgeheftet“ gibt es nur bei Ausgaben."
+                    ));
+                }
             }
             "ausgabe" => {
                 if b.kunde.is_some() || b.beleg.is_some() {
                     return Err(format!(
                         "{feld}: Ausgaben haben keinen Kunden und keinen Beleg."
                     ));
+                }
+                if b.papier && b.storno_von.is_some() {
+                    return Err(format!("{feld}: Eine Gegenbuchung hat keinen Papierbeleg."));
                 }
             }
             t => return Err(format!("{feld}: unbekannter Typ „{t}“.")),
@@ -627,6 +638,15 @@ pub async fn fuellen(
             .await
             .map_err(db_fehler)?
             .last_insert_rowid();
+            // Papierbeleg im Ordner (Ablagevermerk wie über papierbelege.rs, ohne Protokoll: Beispieldaten)
+            if b.papier {
+                sqlx::query("INSERT INTO papierbelege (buchung_id, vermerkt_am) VALUES (?, ?)")
+                    .bind(id)
+                    .bind(&zeit)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_fehler)?;
+            }
             buchung_ids.push(id);
         }
 
@@ -867,6 +887,7 @@ mod tests {
             beschreibung: "Tanken".into(),
             beleg: None,
             storno_von: None,
+            papier: false,
         }
     }
 
@@ -934,6 +955,9 @@ mod tests {
         storno.storno_von = Some(1);
         storno.belegnummer = Some("2026-0001".into());
         storno.beschreibung = "Storno von 2026-0001: Tanken".into();
+        // Tankquittung auf Papier im Ordner (Ablagevermerk)
+        let mut tanken = buchung("2026-0001", "ausgabe", "2026-01-05", 6123);
+        tanken.papier = true;
         DemoDaten {
             heute: "2026-10-17".into(),
             firma,
@@ -947,11 +971,7 @@ mod tests {
                 termin(1, "2026-10-20", "geplant"),
                 termin(0, "2026-03-02", "erledigt"),
             ],
-            buchungen: vec![
-                einnahme,
-                buchung("2026-0001", "ausgabe", "2026-01-05", 6123),
-                storno,
-            ],
+            buchungen: vec![einnahme, tanken, storno],
             planposten: vec![PlanpostenEingabe {
                 datum: "2026-11-14".into(),
                 text: "Aufsitzmäher".into(),
@@ -1107,6 +1127,15 @@ mod tests {
                 .await,
                 2
             );
+            // Papierbeleg: Vermerk an der Ausgabe 2026-0001
+            assert_eq!(
+                zahl(
+                    &mut c,
+                    "SELECT b.nummer = '2026-0001' FROM papierbelege p JOIN buchungen b ON b.id = p.buchung_id"
+                )
+                .await,
+                1
+            );
             // erledigt ohne Beleg ⇒ ohne_beleg
             let ohne: Vec<i64> = sqlx::query_scalar("SELECT ohne_beleg FROM termine ORDER BY id")
                 .fetch_all(&mut c)
@@ -1219,6 +1248,11 @@ mod tests {
                 }),
             ),
             ("Storno", Box::new(|d| d.buchungen[2].betrag_cent = 1)),
+            (
+                "nur bei Ausgaben",
+                Box::new(|d| d.buchungen[0].papier = true),
+            ),
+            ("Gegenbuchung", Box::new(|d| d.buchungen[2].papier = true)),
             ("Uhrzeit", Box::new(|d| d.termine[0].bis = "09:00".into())),
             (
                 "Zukunft",

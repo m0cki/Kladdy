@@ -21,6 +21,7 @@ import {
   markiere,
   nameOhneNummer,
   privatProzent,
+  papierMoeglich,
   pruefeFormular,
   belegNachholbar,
   sperre,
@@ -55,6 +56,7 @@ const zeile = (z: Partial<BuchungZeile> & { id: number }): BuchungZeile => ({
   belege_anzahl: 0,
   storniert: 0,
   festgeschrieben: 0,
+  papier: 0,
   ...z,
 });
 
@@ -79,6 +81,24 @@ describe('Regeln', () => {
     expect(fehltBeleg(zeile({ id: 1, storniert: 1 }))).toBe(false);
     expect(fehltBeleg(zeile({ id: 1, rechnung_id: 4 }))).toBe(false);
     expect(fehltBeleg(zeile({ id: 1, art: 'afa' }))).toBe(false);
+  });
+  it('fehltBeleg: „Papierbeleg abgeheftet“ zählt wie ein Beleg – Liste (0/1) und Schublade (true/false) gleich', () => {
+    expect(fehltBeleg(zeile({ id: 1, papier: 1 }))).toBe(false);
+    // Schublade: Formularstand einer neuen Ausgabe ohne Dateien
+    const neu = { art: 'zahlung' as const, storniert: 0, belege_anzahl: 0, rechnung_id: null };
+    expect(fehltBeleg({ ...neu, belegnummer: '', papier: false })).toBe(true);
+    expect(fehltBeleg({ ...neu, belegnummer: '', papier: true })).toBe(false);
+    expect(fehltBeleg({ ...neu, belegnummer: 'Bon 4711', papier: false })).toBe(false);
+    expect(fehltBeleg({ ...neu, belege_anzahl: 1 })).toBe(false);
+    expect(fehltBeleg(neu)).toBe(true);
+  });
+  it('papierMoeglich: nur echte Ausgaben, nicht storniert, keine Gegenbuchung – auch festgeschrieben', () => {
+    expect(papierMoeglich('ausgabe', null)).toBe(true);
+    expect(papierMoeglich('einnahme', null)).toBe(false);
+    expect(papierMoeglich('ausgabe', zeile({ id: 1, festgeschrieben: 1 }))).toBe(true);
+    expect(papierMoeglich('ausgabe', zeile({ id: 1, storniert: 1 }))).toBe(false);
+    expect(papierMoeglich('ausgabe', zeile({ id: 1, storno_von_id: 7 }))).toBe(false);
+    expect(papierMoeglich('ausgabe', zeile({ id: 1, art: 'afa' }))).toBe(false);
   });
   it('sperre und kannStornieren', () => {
     expect(sperre(zeile({ id: 1 }))).toBeNull();
@@ -120,6 +140,12 @@ describe('filtere', () => {
     expect(r.zeilen.map((b) => b.id)).toEqual([3, 2, 1, 4]);
     expect(r.tabs).toEqual({ alle: 4, einnahme: 1, ausgabe: 3 });
     expect(r.ohneBeleg).toBe(2);
+  });
+  it('Papierbeleg abgeheftet: nicht im Filter/Zähler „ohne Beleg“, per Suche findbar', () => {
+    const mit = [...alle, zeile({ id: 5, beschreibung: 'Parkschein', papier: 1, zahlungsdatum: '2026-09-30' })];
+    expect(filtere(mit, LEERER_FILTER).ohneBeleg).toBe(2);
+    expect(filtere(mit, { ...LEERER_FILTER, ohneBeleg: true }).zeilen.map((b) => b.id)).toEqual([2, 1]);
+    expect(filtere(mit, { ...LEERER_FILTER, q: 'papierbeleg' }).zeilen.map((b) => b.id)).toEqual([5]);
   });
   it('Typ-Tab filtert, Zähler an den Tabs bleiben', () => {
     const r = filtere(alle, { ...LEERER_FILTER, typ: 'einnahme' });
@@ -239,8 +265,15 @@ describe('pruefeFormular', () => {
         belegnummer: 'Bon 4711',
         beschreibung: 'Diesel',
         heute: '2026-10-15',
+        papier: false,
       },
     });
+  });
+  it('Papierbeleg: nur bei Ausgaben', () => {
+    const a = pruefeFormular({ ...basis, papier: true }, ctx);
+    expect(a.ok && a.daten.papier).toBe(true);
+    const e = pruefeFormular({ ...basis, typ: 'einnahme', kategorieId: 1, wer: '', papier: true }, ctx);
+    expect(e.ok && e.daten.papier).toBe(false);
   });
   it('„12.50“ und Privatanteil', () => {
     const r = pruefeFormular({ ...basis, betrag: '12.50', privat: '30' }, ctx);
@@ -288,6 +321,8 @@ describe('pruefeFormular', () => {
   it('formularSchluessel: Leerzeichen und leerer Privatanteil egal', () => {
     expect(formularSchluessel(basis)).toBe(formularSchluessel({ ...basis, beschreibung: 'Diesel', privat: '0' }));
     expect(formularSchluessel(basis)).not.toBe(formularSchluessel({ ...basis, betrag: '12' }));
+    expect(formularSchluessel(basis)).toBe(formularSchluessel({ ...basis, papier: false }));
+    expect(formularSchluessel(basis)).not.toBe(formularSchluessel({ ...basis, papier: true }));
   });
 });
 

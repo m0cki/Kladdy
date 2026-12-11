@@ -60,16 +60,30 @@ export interface BuchungZeile {
   storniert: number;
   /** 1 = festgeschrieben (Spalte oder Zeitraum bis festschreibungen.bis_datum) */
   festgeschrieben: number;
+  /** 1 = Vermerk „Papierbeleg abgeheftet“ (Tabelle papierbelege, nur Ausgaben) */
+  papier: number;
 }
 
 /* ================= Regeln ================= */
 
-/** Fehlt der Beleg? Nur echte Zahlungen, nicht storniert, ohne Datei und ohne eigenen Beleg (QU/RE). */
-/** Fehlt der Beleg? Nein, wenn eine Datei dranhängt, ein eigener Beleg (QU/RE) verknüpft ist oder eine Belegnummer
- *  eingetragen ist (z. B. die Nummer einer Papierquittung oder eines Kassenbons – der Beleg liegt dann im Ordner). */
+/** Fehlt der Beleg? Nur echte Zahlungen, nicht storniert. Nein, wenn eine Datei dranhängt, ein eigener Beleg (QU/RE)
+ *  verknüpft ist, eine Belegnummer eingetragen ist (z. B. die Nummer eines Kassenbons) oder bei einer Ausgabe
+ *  „Papierbeleg abgeheftet“ vermerkt ist – der Beleg liegt dann im Ordner. Dieselbe Regel für Liste, Filter, Zähler,
+ *  Auswertung und Schublade (Entscheidung vom 11.12.2026). */
 export const fehltBeleg = (
-  b: Pick<BuchungZeile, 'art' | 'storniert' | 'belege_anzahl' | 'rechnung_id'> & { belegnummer?: string | null },
-): boolean => b.art === 'zahlung' && !b.storniert && !b.belege_anzahl && b.rechnung_id == null && !b.belegnummer?.trim();
+  b: Pick<BuchungZeile, 'art' | 'storniert' | 'belege_anzahl' | 'rechnung_id'> & {
+    belegnummer?: string | null;
+    papier?: number | boolean | null;
+  },
+): boolean => b.art === 'zahlung' && !b.storniert && !b.belege_anzahl && b.rechnung_id == null && !b.belegnummer?.trim() && !b.papier;
+
+/** Lässt sich „Papierbeleg abgeheftet“ vermerken? Nur echte Ausgaben, keine Storno-Gegenbuchung, nicht storniert
+ *  (Rust prüft dasselbe in papierbelege.rs). Auch bei festgeschriebenen Buchungen – der Vermerk ist keine Änderung
+ *  der Buchung. `null` = neue Buchung. */
+export const papierMoeglich = (
+  typ: BuchungTyp,
+  b: Pick<BuchungZeile, 'art' | 'storniert'> & { storno_von_id?: number | null } | null,
+): boolean => typ === 'ausgabe' && (b === null || (b.art === 'zahlung' && !b.storniert && b.storno_von_id == null));
 
 export type Sperre = 'storniert' | 'beleg' | 'festgeschrieben' | 'modul';
 
@@ -139,6 +153,7 @@ export const heuhaufen = (b: BuchungZeile): string =>
       b.beschreibung,
       b.belegnummer ?? '',
       b.rechnung_nummer ?? '',
+      b.papier ? 'Papierbeleg' : '',
       gegenueber(b),
       b.kategorie_name,
       zahlungswegName(b.zahlungsart),
@@ -371,6 +386,8 @@ export interface Formular {
   /** Privatanteil in %, wie eingegeben */
   privat: string;
   zahlungsart: Zahlungsart;
+  /** nur Ausgaben: „Papierbeleg abgeheftet“ */
+  papier?: boolean;
 }
 
 /** Was an buchung_anlegen / buchung_aendern geht (Vertrag mit src-tauri). */
@@ -388,6 +405,8 @@ export interface BuchungDaten {
   belegnummer: string | null;
   beschreibung: string;
   heute: string;
+  /** Vermerk „Papierbeleg abgeheftet“ (nur Ausgaben; Rust legt ihn in derselben Transaktion an bzw. entfernt ihn) */
+  papier: boolean;
   /** Quellpfade von Belegdateien: Rust kopiert und verknüpft sie in derselben Transaktion (nur wenn welche vorgemerkt sind) */
   belege?: string[];
   /** nur neue Einnahme „Ohne eigenen Beleg“ zu einem Termin: schließt ihn ab (src-tauri/src/termine.rs) */
@@ -469,6 +488,7 @@ export function pruefeFormular(f: Formular, ctx: PruefKontext): PruefErgebnis {
       belegnummer: f.belegnummer.trim() || null,
       beschreibung,
       heute: ctx.heute,
+      papier: f.typ === 'ausgabe' && !!f.papier,
     },
   };
 }
@@ -480,7 +500,7 @@ export const datumTagMonat = (iso: string): string => `${iso.slice(8, 10)}.${iso
 
 /** Formular-Vergleich für „ungespeichert“: gleiche Eingaben ⇒ gleicher Schlüssel. */
 export const formularSchluessel = (f: Formular): string =>
-  JSON.stringify([f.typ, f.betrag.trim(), f.kategorieId, f.zahlungsdatum, f.belegnummer.trim(), f.beschreibung.trim(), f.wer.trim(), f.kundeBewusstNeu, f.privat.trim() || '0', f.zahlungsart]);
+  JSON.stringify([f.typ, f.betrag.trim(), f.kategorieId, f.zahlungsdatum, f.belegnummer.trim(), f.beschreibung.trim(), f.wer.trim(), f.kundeBewusstNeu, f.privat.trim() || '0', f.zahlungsart, f.typ === 'ausgabe' && !!f.papier]);
 
 /* ---------- Beleg nachträglich ausstellen ---------- */
 

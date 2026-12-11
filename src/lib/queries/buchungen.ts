@@ -2,8 +2,8 @@
  * - ladeBuchungen: Zeilen eines Zeitraums nach Zahlungsdatum. Storno-Gegenbuchungen selbst werden nicht gezeigt,
  *   das Original trägt `storniert = 1`.
  * - ladeOhneBelegAnzahl: Zähler in der Seitenleiste (§6.1) – gleiche Regel wie fehltBeleg() in lib/buchungen.ts.
- * - buchungAnlegen / buchungAendern / buchungStornieren / buchungLoeschbar / buchungLoeschen: invoke; Fehler kommen als
- *   deutscher Text. */
+ * - buchungAnlegen / buchungAendern / buchungStornieren / buchungLoeschbar / buchungLoeschen / papierbelegSetzen:
+ *   invoke; Fehler kommen als deutscher Text. */
 import { invoke } from '@tauri-apps/api/core';
 import { abfrage, eine } from '../db';
 import type { BuchungDaten, BuchungZeile, KategorieWahl, KundeKurz } from '../buchungen';
@@ -12,6 +12,8 @@ import type { BuchungDaten, BuchungZeile, KategorieWahl, KundeKurz } from '../bu
 const FEST = `(b.festgeschrieben = 1 OR b.zahlungsdatum <= COALESCE((SELECT MAX(bis_datum) FROM festschreibungen), ''))`;
 const STORNIERT = `EXISTS (SELECT 1 FROM buchungen s WHERE s.storno_von_id = b.id)`;
 const BELEGE = `(SELECT COUNT(*) FROM belege be WHERE be.buchung_id = b.id)`;
+/** Vermerk „Papierbeleg abgeheftet“ (Tabelle papierbelege, Migration 0016) */
+const PAPIER = `EXISTS (SELECT 1 FROM papierbelege pb WHERE pb.buchung_id = b.id)`;
 
 const ZEILE_SQL = `
   SELECT b.id, b.nummer, b.typ, b.zahlungsdatum, b.belegdatum, b.betrag_cent, b.privatanteil_prozent, b.kategorie_id,
@@ -20,7 +22,8 @@ const ZEILE_SQL = `
          b.belegnummer, b.beschreibung, b.rechnung_id, r.nummer AS rechnung_nummer, b.storno_von_id,
          ${BELEGE} AS belege_anzahl,
          CASE WHEN ${STORNIERT} THEN 1 ELSE 0 END AS storniert,
-         CASE WHEN ${FEST} THEN 1 ELSE 0 END AS festgeschrieben
+         CASE WHEN ${FEST} THEN 1 ELSE 0 END AS festgeschrieben,
+         CASE WHEN ${PAPIER} THEN 1 ELSE 0 END AS papier
     FROM buchungen b
     JOIN kategorien k ON k.id = b.kategorie_id
     LEFT JOIN kunden ku ON ku.id = b.kunde_id
@@ -44,7 +47,8 @@ export async function ladeOhneBelegAnzahl(): Promise<number> {
   const r = await eine<{ n: number }>(
     `SELECT COUNT(*) AS n FROM buchungen b
       WHERE b.storno_von_id IS NULL AND b.art = 'zahlung' AND b.rechnung_id IS NULL
-        AND NOT ${STORNIERT} AND ${BELEGE} = 0 AND TRIM(COALESCE(b.belegnummer, '')) = ''`,
+        AND NOT ${STORNIERT} AND ${BELEGE} = 0 AND TRIM(COALESCE(b.belegnummer, '')) = ''
+        AND NOT ${PAPIER}`,
   );
   return r?.n ?? 0;
 }
@@ -135,3 +139,7 @@ export const buchungLoeschbar = (id: number): Promise<Loeschbarkeit> => invoke<L
 
 /** Endgültig löschen (nur vor der Festschreibung, ohne ausgestellten Beleg; ein Storno-Paar gemeinsam) – Rust prüft erneut. */
 export const buchungLoeschen = (id: number): Promise<LoeschErgebnis> => invoke<LoeschErgebnis>('buchung_loeschen', { id });
+
+/** Vermerk „Papierbeleg abgeheftet“ einer Ausgabe setzen oder entfernen – auch bei festgeschriebenen Buchungen, die
+ *  Buchung selbst bleibt unverändert (src-tauri/src/papierbelege.rs, mit Protokoll). true = es hat sich etwas geändert. */
+export const papierbelegSetzen = (id: number, papier: boolean): Promise<boolean> => invoke<boolean>('papierbeleg_setzen', { id, papier });

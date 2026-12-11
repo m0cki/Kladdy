@@ -50,6 +50,7 @@ import {
   abziehbar,
   belegNachholbar,
   datumKurz,
+  fehltBeleg,
   formularSchluessel,
   geschaefte,
   geschaeftZu,
@@ -58,6 +59,7 @@ import {
   kundeAufloesen,
   kundenLabel,
   nameSchluessel,
+  papierMoeglich,
   privatProzent,
   pruefeFormular,
   sperre,
@@ -113,6 +115,7 @@ import {
   ladeKategorienWahl,
   ladeKundenKurz,
   ladeLieferanten,
+  papierbelegSetzen,
   type Loeschbarkeit,
 } from '../../lib/queries/buchungen';
 import { ladeErtragStamm, type ErtragStamm } from '../../lib/queries/ertrag';
@@ -219,6 +222,7 @@ function leeresFormular(stamm: Stamm, v: Vorbelegung): Formular {
     kundeBewusstNeu: null,
     privat: '',
     zahlungsart: v.zahlungsart ?? standardZahlungsweg(typ),
+    papier: false,
   };
 }
 
@@ -237,6 +241,7 @@ function formularAus(b: BuchungZeile): Formular {
     kundeBewusstNeu: null,
     privat: b.privatanteil_prozent ? String(b.privatanteil_prozent) : '',
     zahlungsart: b.zahlungsart ?? 'bank',
+    papier: !!b.papier,
   };
 }
 
@@ -435,6 +440,29 @@ export function ErfassenSchublade() {
     setForm((f) => (f ? { ...f, [k]: v } : f));
   }, []);
   const fehlerWeg = (k: FormFeld) => setFehler((x) => (x[k] ? { ...x, [k]: undefined } : x));
+
+  // „Papierbeleg abgeheftet“ an einer gesperrten (festgeschriebenen) Ausgabe: sofort speichern, eigener Command –
+  // die Buchung selbst bleibt unverändert, der Vermerk kommt ins Protokoll (src-tauri/src/papierbelege.rs)
+  const [papierSpeichert, setPapierSpeichert] = useState(false);
+  const papierSofort = useCallback(
+    async (papier: boolean) => {
+      if (!zeile) return;
+      const ui = useUi.getState();
+      setPapierSpeichert(true);
+      try {
+        await papierbelegSetzen(zeile.id, papier);
+        setForm((f) => (f ? { ...f, papier } : f));
+        setZeile((z) => (z && z.id === zeile.id ? { ...z, papier: papier ? 1 : 0 } : z));
+        ui.datenGeaendert();
+        ui.showToast({ text: `${papier ? 'Papierbeleg vermerkt' : 'Vermerk „Papierbeleg“ entfernt'} (im Protokoll) · ${zeile.nummer}`, icon: 'check' });
+      } catch (e) {
+        ui.showToast({ text: fehlerText(e), icon: 'warn', sticky: true });
+      } finally {
+        setPapierSpeichert(false);
+      }
+    },
+    [zeile],
+  );
   // beim eigenen Beleg ist die Datei das unterschriebene Exemplar – daraus wird nichts ins Formular übernommen
   const erkannt = useBelegErkennung({
     auftragN,
@@ -1048,6 +1076,8 @@ export function ErfassenSchublade() {
               ) : null
             }
             onEigenbeleg={eigenbeleg}
+            onPapierSofort={nurLesen ? (p) => void papierSofort(p) : null}
+            papierSpeichert={papierSpeichert}
             terminHinweis={
               bezug && form.typ === 'einnahme' && !bearbeitung ? (
                 <TerminHinweis bezug={bezug} weg={weg} art={ertrag.art} />
@@ -1136,6 +1166,9 @@ interface InhaltProps {
   /** Live-Vorschau des Belegs als dritte Spalte */
   vorschauSpalte: ReactNode;
   onEigenbeleg: () => void;
+  /** gesperrte Buchung: „Papierbeleg abgeheftet“ sofort speichern (papierbeleg_setzen); null = mit dem Formular speichern */
+  onPapierSofort: ((papier: boolean) => void) | null;
+  papierSpeichert: boolean;
 }
 
 const Fehler = ({ text }: { text?: string }) =>
@@ -1153,6 +1186,7 @@ const TIP_NR = 'Bei Ausgaben die Rechnungs- oder Bonnummer des Geschäfts. Bei E
 function FormularInhalt(props: InhaltProps) {
   const { form, stamm, zeile, sp, belege, nimmtBelege, fehler, katVorschlag, erkannt, set, fehlerWeg, onTyp, onKategorie, vorschlagen } = props;
   const { weg, belegArt, offenRechnung, ertragBereich, onEigenbeleg, terminHinweis, nachtraeglich, positionenBereich, anschriftBereich, datumZusatz, vorschauSpalte } = props;
+  const { onPapierSofort, papierSpeichert } = props;
   const { pathname } = useLocation();
   const seiteZeitraum = useUi((s) => s.zeitraum);
   const ro = sp !== null;
@@ -1211,6 +1245,19 @@ function FormularInhalt(props: InhaltProps) {
   const katName = useMemo(() => new Map(stamm.kategorien.map((k) => [k.id, k.name])), [stamm.kategorien]);
   const abgelegt = useBelegeZuBuchung(zeile?.id ?? null);
   const hatDateien = abgelegt.length > 0 || belege.length > 0;
+  // dieselbe Regel wie in der Liste (fehltBeleg): Datei, eigener Beleg, Belegnummer oder „Papierbeleg abgeheftet“
+  const ohneBeleg =
+    ausgabe &&
+    fehltBeleg({
+      art: zeile?.art ?? 'zahlung',
+      storniert: zeile?.storniert ?? 0,
+      belege_anzahl: abgelegt.length + belege.length,
+      rechnung_id: zeile?.rechnung_id ?? null,
+      belegnummer: form.belegnummer,
+      papier: form.papier,
+    });
+  // Häkchen auch bei festgeschriebenen Ausgaben (dort sofort gespeichert); bei angehängter Datei nur zum Entfernen
+  const papierOk = papierMoeglich(typ, zeile) && (ro ? onPapierSofort !== null : true) && (!hatDateien || !!form.papier);
   const wann = ro ? 'wird mit „Beleg anhängen“ abgelegt' : 'wird beim Speichern abgelegt';
 
   return (
@@ -1546,10 +1593,10 @@ function FormularInhalt(props: InhaltProps) {
             />
           )
         ) : null}
-        {ausgabe && !ro && !hatDateien ? (
+        {ausgabe && !ro && !hatDateien && !form.papier ? (
           <div className="bu-nobeleg">
             {/* die Warnung erst, wenn ein Betrag da ist – im leeren Formular nur der Weg zum Eigenbeleg */}
-            {(cent ?? 0) > 0 ? (
+            {ohneBeleg && (cent ?? 0) > 0 ? (
               <p className="hint warn">
                 <TriangleAlert />
                 Ohne Beleg fehlt der Nachweis fürs Finanzamt. Rechnung oder Kassenbon hierher ziehen.
@@ -1562,6 +1609,24 @@ function FormularInhalt(props: InhaltProps) {
               </button>
             </div>
           </div>
+        ) : null}
+        {ausgabe && papierOk ? (
+          <label className="bu-nur-opt bu-papier-opt">
+            <input
+              type="checkbox"
+              checked={!!form.papier}
+              disabled={papierSpeichert}
+              onChange={(e) => (onPapierSofort ? onPapierSofort(e.target.checked) : set('papier', e.target.checked))}
+            />
+            <span>
+              <b>Papierbeleg abgeheftet</b>
+              <small>
+                Der Beleg liegt auf Papier im Ordner. Digital erhaltene Rechnungen (PDF per E-Mail, E-Rechnung) als Datei
+                anhängen – ein Ausdruck reicht dafür nicht (GoBD).
+                {ro ? ' Lässt sich jederzeit ändern, der Eintrag selbst bleibt unverändert (im Protokoll).' : ''}
+              </small>
+            </span>
+          </label>
         ) : null}
         {ro && nimmtBelege && belege.length ? (
           <p className="hint">

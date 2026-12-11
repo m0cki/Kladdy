@@ -547,6 +547,12 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
           ) : null}
           {b.belege_anzahl ? (
             <BelegClip buchungId={b.id} anzahl={b.belege_anzahl} />
+          ) : b.papier ? (
+            // Ausgabe mit Häkchen „Papierbeleg abgeheftet“ (Tabelle papierbelege)
+            <span className="bu-papier" title="Papierbeleg im Ordner abgeheftet – auf den Beleg diese Buchungsnummer schreiben">
+              <FileText />
+              Papier
+            </span>
           ) : fehltBeleg(b) ? (
             <span
               className="badge warn bu-missing"
@@ -555,7 +561,7 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
               Beleg fehlt
             </span>
           ) : null}
-          {!nr && !b.belege_anzahl && !fehltBeleg(b) ? <span className="bu-dash">ohne Beleg</span> : null}
+          {!nr && !b.belege_anzahl && !b.papier && !fehltBeleg(b) ? <span className="bu-dash">ohne Beleg</span> : null}
         </span>
       </td>
       <td className="l">

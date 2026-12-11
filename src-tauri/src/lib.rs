@@ -15,6 +15,7 @@ mod liquiditaet;
 #[cfg(test)]
 mod migrationsschutz;
 mod nummern;
+mod papierbelege;
 mod pdf_cache;
 mod rechnungen;
 mod sicherungen;
@@ -159,6 +160,7 @@ pub fn run() {
             buchungen::buchung_stornieren,
             buchungen::buchung_loeschbar,
             buchungen::buchung_loeschen,
+            papierbelege::papierbeleg_setzen,
             belege::beleg_pruefen,
             belege::beleg_anhaengen,
             belege::beleg_oeffnen,

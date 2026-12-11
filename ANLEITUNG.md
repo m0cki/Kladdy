@@ -606,6 +606,12 @@ CREATE TABLE belege (
   aufbewahren_bis TEXT NOT NULL, erstellt_am TEXT NOT NULL
 );
 
+-- Migration 0016: Vermerk „Papierbeleg abgeheftet“ an einer Ausgabe (Regeln s. u.)
+CREATE TABLE papierbelege (
+  buchung_id INTEGER PRIMARY KEY REFERENCES buchungen(id),
+  vermerkt_am TEXT NOT NULL
+);
+
 CREATE TABLE nummernkreise (
   id TEXT PRIMARY KEY,                         -- 'buchung' | 'rechnung' | 'quittung' | 'angebot' | 'eigenbeleg' | 'kunde'
   muster TEXT NOT NULL,                        -- z. B. 'RE-{JJJJ}-{NNN}', Kunde 'K-{NNNN}'
@@ -737,6 +743,24 @@ Regeln:
   `migration_0015_lockert_nur_kunde_id`: auf gefüllter 0014-Datenbank alle Daten und Spalten gleich, nur dieser Trigger
   anders) und zwei neue Einträge in `MUSS_SCHEITERN` der Fixture-Leiter. Keine neue Fixture (0014 ist nicht ausgeliefert,
   `kladdy-v0013` bleibt der jüngste ausgelieferte Stand).
+- **Papierbeleg abgeheftet** (Entscheidung vom 11.12.2026, Migration 0016 `papier_posten_positionen`, Tabelle
+  `papierbelege`): Häkchen an einer **Ausgabe**, deren Beleg auf Papier im Ordner liegt. Eine Ausgabe gilt dann nicht als
+  „ohne Beleg“ – ebenso wenig mit eingetragener Belegnummer. **Eine** Regel für Liste, Filter, Zähler, Auswertung und
+  Schublade: `fehltBeleg` in `lib/buchungen.ts` (Vitest). Bewusst eine **eigene Tabelle statt einer Spalte**: Der Vermerk
+  ist kein Buchungsinhalt, sondern ein Ablagevermerk und bleibt **auch bei festgeschriebenen Buchungen** änderbar – die
+  GoBD-Trigger auf `buchungen` greifen weiter, die Buchung selbst bleibt unverändert. Kein `ON DELETE CASCADE`.
+  Schreiben nur in Rust (`papierbelege.rs`), jedes Setzen/Entfernen mit Protokoll (`tabelle` 'papierbelege',
+  `datensatz_id` = Buchungs-ID, 'neu' bzw. 'geloescht' mit der Zeile): neue Ausgabe in der Transaktion von
+  `buchung_anlegen`, Änderung in der von `buchung_aendern` (Feld `papier`, fehlt = unverändert; Typ ⇒ Einnahme entfernt
+  den Vermerk), an gesperrten Buchungen über den eigenen Command `papierbeleg_setzen`; `buchung_loeschen` entfernt den
+  Vermerk mit. Nur an echten Ausgaben, nicht an stornierten Einträgen und Gegenbuchungen (Entfernen geht immer).
+  **Einnahmen** behalten die „Papierquittung“ (`belegnummer` 'Papier', `PAPIER_BELEG` in `lib/ertrag.ts`), kein zweites
+  Häkchen; bestehende Daten werden nicht umgeschrieben. Digital erhaltene Rechnungen (PDF per E-Mail, E-Rechnung) gehören
+  als Datei an die Buchung – ein Ausdruck genügt dafür nicht (GoBD); die Schublade weist dezent darauf hin.
+  Test `migration_0016_legt_nur_neue_tabellen_an` (gefüllte 0015-Datenbank: alle Daten, Spalten und Schema-Objekte
+  gleich, nur neue Tabellen; Vermerk an festgeschriebener Buchung möglich, die Buchung bleibt gesperrt). Keine neue
+  Fixture (0014–0016 sind nicht ausgeliefert). Sicherungen (`VACUUM INTO`) und Datenprüfung (alle Tabellen) erfassen die
+  Tabelle ohne Änderung.
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
   Storno-Buchung (`storno_von_id`), die ursprüngliche Buchung bleibt erhalten.
@@ -887,7 +911,8 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
   Kategorie, Zahlungsweg Bar/Überweisung/PayPal, nur ohne Beleg). Aktive Filter als entfernbare Chips darunter. Hinweis-Link
   „3 ohne Beleg“ (filtert genau diese).
 - **Tabelle** (`table-layout: fixed`, Zeilenhöhe ~46 px, neueste zuerst): Datum · **Beleg-Nr.** (mono; QU/RE als Link auf den
-  Beleg, 📎 wenn Datei vorhanden, „fehlt“-Badge) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
+  Beleg, 📎 wenn Datei vorhanden, dezent „Papier“ bei „Papierbeleg abgeheftet“ (Entscheidung vom 11.12.2026, §5),
+  „fehlt“-Badge; Belegnummer oder „Papier“ zählen nicht als „ohne Beleg“) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
   Zahlungsweg (Icon + Name) · Betrag (Eingang `--pos` „+“, Ausgang „−“) · beim Hover ✎ Bearbeiten (mit Protokoll) / 🗑 Entfernen.
   Der Prototyp löscht dabei sofort (mit Rückgängig); in der App wird stattdessen **storniert** (Gegenbuchung, GoBD).
   Zusätzlich **„Löschen …“** (🗑, auch an stornierten Zeilen für Buchung + Storno) mit Bestätigungsdialog, Regeln wie §2.5/§6.4.
@@ -907,7 +932,12 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
    „Mehr Optionen“: Privatanteil in %.
 5. **Bezahlt per:** drei Kacheln **Bar · Überweisung (auch Karte) · PayPal**.
 6. **Beleg** – abhängig vom Typ:
-   - **Ausgabe:** Dropzone mit Erkennung (s. u.) oder „Kein Beleg? ⇒ Eigenbeleg erstellen“.
+   - **Ausgabe:** Dropzone mit Erkennung (s. u.) oder „Kein Beleg? ⇒ Eigenbeleg erstellen“. Darunter das Häkchen
+     **„Papierbeleg abgeheftet“** (Entscheidung vom 11.12.2026, §5 Regeln) mit dem dezenten Hinweis, dass digital
+     erhaltene Rechnungen (PDF per E-Mail, E-Rechnung) als Datei anzuhängen sind – ein Ausdruck reicht nicht (GoBD).
+     Gesetzt oder mit eingetragener Beleg-Nr. entfällt die Warnung „Ohne Beleg fehlt der Nachweis …“ (dieselbe Regel
+     `fehltBeleg` wie die Liste). Bei festgeschriebenen Ausgaben bleibt das Häkchen bedienbar und speichert sofort
+     (`papierbeleg_setzen`, Toast „Papierbeleg vermerkt (im Protokoll)“); bei stornierten Einträgen fehlt es.
    - **Einnahme:** Abschnitt „Beleg zum Ertrag“ (Beschriftung wie im Prototyp) mit drei Wegen: **Beleg erstellen** (Standard) ·
      **Offene Rechnung zuordnen** · **Ohne eigenen Beleg**. Bei „Beleg erstellen“ wählt man nur die **Art: Quittung | Rechnung**
      (Vorauswahl aus Einstellungen → Belege, Standard Quittung; bei Rechnung zusätzlich „bereits bezahlt | noch offen“),

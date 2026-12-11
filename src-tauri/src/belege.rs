@@ -834,6 +834,7 @@ mod tests {
             heute: "2026-10-15".into(),
             belege,
             termin_id: None,
+            papier: None,
         }
     }
 
