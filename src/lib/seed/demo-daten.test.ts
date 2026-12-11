@@ -134,6 +134,35 @@ describe('demoDaten', () => {
     }
   });
 
+  it('hat einige Ausgaben mit „Papierbeleg abgeheftet“ – nur Ausgaben, ohne Nummer, nicht storniert', () => {
+    const papier = d.buchungen.filter((b) => b.papier);
+    expect(papier.length).toBeGreaterThan(0);
+    const storniert = new Set(d.buchungen.filter((b) => b.storno_von !== null).map((b) => b.storno_von));
+    for (const b of papier) {
+      expect(b.typ).toBe('ausgabe');
+      expect(b.belegnummer).toBeNull();
+      expect(b.storno_von).toBeNull();
+      expect(storniert.has(d.buchungen.indexOf(b))).toBe(false);
+    }
+  });
+
+  it('teilt Baumarkt-Bons und den Pflegevertrag in Positionen auf – wie buchungspositionen.rs sie annimmt', () => {
+    const mit = d.buchungen.filter((b) => b.positionen.length);
+    expect(mit.some((b) => b.typ === 'ausgabe')).toBe(true);
+    expect(mit.some((b) => b.typ === 'einnahme')).toBe(true);
+    for (const b of mit) {
+      expect(b.positionen.length).toBeGreaterThanOrEqual(2);
+      expect(b.positionen.reduce((s, p) => s + p.betrag_cent, 0)).toBe(b.betrag_cent);
+      for (const p of b.positionen) {
+        expect(ganzeCent(p.betrag_cent) && p.betrag_cent > 0).toBe(true);
+        expect(p.text.trim()).toBe(p.text);
+        expect(p.text).not.toBe('');
+      }
+      // nur Zahlungen ohne eigenen Beleg, nie an einer Gegenbuchung
+      expect(b.beleg).toBeNull();
+      expect(b.storno_von).toBeNull();
+    }
+  });
   it('bleibt plausibel Kleinunternehmer: Vorjahr unter 25.000 €, Hochrechnung knapp darunter', () => {
     const vorjahr = kuUmsatz(d, Y - 1);
     expect(vorjahr).toBeGreaterThan(1_200_000);
@@ -170,5 +199,22 @@ describe('demoDaten', () => {
     }
     // Betriebshaftpflicht vierteljährlich am 15.1./4./7./10. ⇒ nach dem 17.10. erst wieder am 15.01.
     expect(d.wiederkehrend[2]).toMatchObject({ rhythmus: 'vierteljaehrlich', naechstes_datum: '2027-01-15' });
+  });
+
+  it('liefert Posten-Vorlagen, die zur Datenbank passen (wie postenPruefen und demo.rs)', () => {
+    const schluessel = d.posten.map((p) => `${p.typ}:${p.text.toLocaleLowerCase('de-DE')}`);
+    expect(new Set(schluessel).size).toBe(d.posten.length);
+    expect(d.posten.some((p) => p.typ === 'einnahme') && d.posten.some((p) => p.typ === 'ausgabe')).toBe(true);
+    const einnahmeKat: number = DEMO_KATEGORIE.dienstleistung;
+    for (const p of d.posten) {
+      expect(p.text).toBe(p.text.trim());
+      expect(p.text.length).toBeGreaterThan(0);
+      if (p.typ === 'einnahme') expect(p.lieferant).toBeNull();
+      if (p.betrag_cent !== null) expect(ganzeCent(p.betrag_cent) && p.betrag_cent > 0).toBe(true);
+      if (p.kategorie_id !== null) expect(p.kategorie_id === einnahmeKat).toBe(p.typ === 'einnahme');
+    }
+    // die festen Kosten heißen wie die Buchungen
+    const texte = new Set(d.buchungen.map((b) => b.beschreibung));
+    expect(d.posten.filter((p) => p.betrag_cent !== null && p.typ === 'ausgabe').every((p) => texte.has(p.text))).toBe(true);
   });
 });

@@ -95,6 +95,11 @@ export interface DemoBuchung {
   beleg: number | null;
   /** Index in `buchungen`: diese Zeile ist die Storno-Gegenbuchung dazu */
   storno_von: number | null;
+  /** nur Ausgaben: „Papierbeleg abgeheftet“ (Tabelle papierbelege) */
+  papier: boolean;
+  /** Aufteilung in Positionen (Tabelle buchungspositionen): nur Zahlungen ohne eigenen Beleg, keine Gegenbuchungen;
+   *  leer oder mindestens zwei, Summe = betrag_cent */
+  positionen: { text: string; betrag_cent: number }[];
 }
 
 /** Wie PlanpostenEingabe in src-tauri/src/liquiditaet.rs. */
@@ -119,6 +124,16 @@ export interface DemoWiederkehrend {
   aktiv: boolean;
 }
 
+/** Posten-Vorlage für Beschreibungen (Tabelle posten, wie DemoPosten in src-tauri/src/demo.rs). */
+export interface DemoPosten {
+  typ: 'einnahme' | 'ausgabe';
+  text: string;
+  kategorie_id: number | null;
+  /** Geschäft (nur Ausgaben) */
+  lieferant: string | null;
+  betrag_cent: number | null;
+}
+
 export interface DemoDaten {
   heute: string;
   firma: Firma;
@@ -130,6 +145,8 @@ export interface DemoDaten {
   planposten: DemoPlanposten[];
   /** Liquidität: die festen Kosten von oben als wiederkehrende Posten (die Demo-Buchungen sind bewusst nicht verknüpft) */
   wiederkehrend: DemoWiederkehrend[];
+  /** Posten-Vorlagen: so heißen die wiederkehrenden Ein- und Ausgaben der Demo (Reihenfolge je Art) */
+  posten: DemoPosten[];
 }
 
 /** Kategorien aus 0002_standarddaten.sql (feste IDs). */
@@ -273,6 +290,38 @@ const SONSTIGES: readonly (readonly [string, string, number, number])[] = [
   ['Bohrer- & Bit-Set', 'werkzeug', 29, 59],
   ['Anzeige Gemeindeblatt', 'werbung', 35, 80],
 ];
+/* Positionen einer Buchung ohne eigenen Beleg (Entscheidung vom 11.12.2026): Baumarkt-Bons und der Pflegevertrag werden
+ * aufgeteilt – fest nach Anteilen, ohne Zufallszahlen (die übrigen Daten bleiben so genau wie bisher). */
+const AUFTEILUNG: Readonly<Record<string, readonly (readonly [string, number])[]>> = {
+  'Schrauben, Dübel, Kleinteile': [
+    ['Schrauben', 4],
+    ['Dübel', 3],
+    ['Kleinteile', 3],
+  ],
+  'Müllsäcke & Arbeitshandschuhe': [
+    ['Müllsäcke', 2],
+    ['Arbeitshandschuhe', 3],
+  ],
+  'Silikon & Montagekleber': [
+    ['Silikon', 1],
+    ['Montagekleber', 1],
+  ],
+};
+const PFLEGEVERTRAG: readonly (readonly [string, number])[] = [
+  ['Rasen mähen (2×)', 7],
+  ['Beetpflege', 5],
+];
+
+/** Betrag nach Anteilen in ganze Cent; die letzte Position bekommt den Rest (Summe stimmt immer). */
+function nachAnteilen(betrag: number, teile: readonly (readonly [string, number])[]): { text: string; betrag_cent: number }[] {
+  const gesamt = teile.reduce((s, [, w]) => s + w, 0);
+  let rest = betrag;
+  return teile.map(([text, w], i) => {
+    const c = i === teile.length - 1 ? rest : Math.floor((betrag * w) / gesamt);
+    rest -= c;
+    return { text, betrag_cent: c };
+  });
+}
 type PosZeile = readonly [string, number, string, number];
 const JOBS: readonly { betreff: string; pos: readonly PosZeile[] }[] = [
   { betreff: 'Grünanlagenpflege', pos: [['Grünanlagenpflege Außenbereich', 12, 'Std.', 3800], ['Grünschnitt-Entsorgung', 1, 'pausch.', 6500]] },
@@ -347,6 +396,8 @@ interface B {
   text: string;
   r: R | null;
   stornoVon: B | null;
+  /** Ausgabe: Kassenbon auf Papier abgeheftet, ohne eingetragene Nummer */
+  papier: boolean;
   seq: number;
 }
 
@@ -417,8 +468,10 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
   const buchungen: B[] = [];
   const belege: R[] = [];
   const termine: T[] = [];
-  const buche = (b: Omit<B, 'seq' | 'k' | 'r' | 'stornoVon' | 'lieferant' | 'belegnr'> & Partial<Pick<B, 'k' | 'r' | 'stornoVon' | 'lieferant' | 'belegnr'>>): B => {
-    const x: B = { k: null, r: null, stornoVon: null, lieferant: null, belegnr: null, ...b, seq: ++seq };
+  const buche = (
+    b: Omit<B, 'seq' | 'k' | 'r' | 'stornoVon' | 'lieferant' | 'belegnr' | 'papier'> & Partial<Pick<B, 'k' | 'r' | 'stornoVon' | 'lieferant' | 'belegnr' | 'papier'>>,
+  ): B => {
+    const x: B = { k: null, r: null, stornoVon: null, lieferant: null, belegnr: null, papier: false, ...b, seq: ++seq };
     buchungen.push(x);
     return x;
   };
@@ -531,15 +584,22 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
         if (!imZeitraum(d)) continue;
         const g: Geschaeft = z.rnd() < 0.6 ? 'aral' : 'shell';
         const liter = z.zwischen(32, 58);
+        // Reihenfolge der Zufallszahlen wie bisher: Betrag, Zahlungsweg, Bonnummer
+        const betrag = cent(liter * z.zwischen(1.68, 1.84));
+        const zahlungsart: DemoZahlungsart = z.rnd() < 0.85 ? 'bank' : 'bar';
+        const bon = belegNr[g]();
+        // bar getankt: Kassenbon auf Papier abgeheftet, ohne eingetragene Nummer
+        const papier = zahlungsart === 'bar';
         buche({
           typ: 'ausgabe',
           datum: d,
-          betrag: cent(liter * z.zwischen(1.68, 1.84)),
+          betrag,
           kat: DEMO_KATEGORIE.sprit,
           lieferant: GESCHAEFT[g],
-          zahlungsart: z.rnd() < 0.85 ? 'bank' : 'bar',
+          zahlungsart,
           text: `Tanken Diesel (${liter.toFixed(1).replace('.', ',')} l)`,
-          belegnr: belegNr[g](),
+          belegnr: papier ? null : bon,
+          papier,
         });
       }
       if (m === 3) {
@@ -796,6 +856,10 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
       beschreibung: storno ? `Storno von ${buchungNummer.get(storno)!}: ${b.text}` : b.text,
       beleg: b.r ? belegIndex.get(b.r)! : null,
       storno_von: storno ? buchungIndex.get(storno)! : null,
+      // nicht an Gegenbuchungen und stornierten Einträgen (wie papierbelege.rs)
+      papier: b.typ === 'ausgabe' && b.papier && !storno && !stornoZiele.includes(b),
+      // nur Zahlungen ohne eigenen Beleg, nie an der Gegenbuchung (wie buchungspositionen.rs)
+      positionen: storno || b.r ? [] : b.typ === 'ausgabe' ? (AUFTEILUNG[b.text] ? nachAnteilen(b.betrag, AUFTEILUNG[b.text]) : []) : b.text.startsWith('Gartenpflege laut Pflegevertrag') ? nachAnteilen(b.betrag, PFLEGEVERTRAG) : [],
     };
   });
 
@@ -830,5 +894,17 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
     };
   });
 
-  return { heute, firma: { ...DEMO_FIRMA }, kunden: kundenAus, belege: belegeAus, termine: termineAus, buchungen: buchungenAus, planposten, wiederkehrend };
+  // Posten-Vorlagen: dieselben Texte wie in den Buchungen, feste Kosten mit Betrag
+  const posten: DemoPosten[] = [
+    { typ: 'ausgabe', text: 'Tanken Diesel', kategorie_id: DEMO_KATEGORIE.sprit, lieferant: GESCHAEFT.aral, betrag_cent: null },
+    ...WIEDERKEHREND.map((w): DemoPosten => ({ typ: 'ausgabe', text: w.text, kategorie_id: w.kat, lieferant: GESCHAEFT[w.g], betrag_cent: w.betrag })),
+    { typ: 'ausgabe', text: 'Blumenerde & Rindenmulch', kategorie_id: DEMO_KATEGORIE.produkte, lieferant: GESCHAEFT.gruenland, betrag_cent: null },
+    { typ: 'ausgabe', text: 'Grünschnitt-Entsorgung Wertstoffhof', kategorie_id: DEMO_KATEGORIE.sonstiges, lieferant: null, betrag_cent: null },
+    { typ: 'einnahme', text: 'Rasenmähen inkl. Grünschnitt', kategorie_id: DEMO_KATEGORIE.dienstleistung, lieferant: null, betrag_cent: null },
+    { typ: 'einnahme', text: 'Heckenschnitt', kategorie_id: DEMO_KATEGORIE.dienstleistung, lieferant: null, betrag_cent: null },
+    { typ: 'einnahme', text: 'Winterdienst (Einsatz)', kategorie_id: DEMO_KATEGORIE.dienstleistung, lieferant: null, betrag_cent: null },
+    { typ: 'einnahme', text: 'Grünschnitt-Entsorgung', kategorie_id: DEMO_KATEGORIE.dienstleistung, lieferant: null, betrag_cent: 6500 },
+  ];
+
+  return { heute, firma: { ...DEMO_FIRMA }, kunden: kundenAus, belege: belegeAus, termine: termineAus, buchungen: buchungenAus, planposten, wiederkehrend, posten };
 }

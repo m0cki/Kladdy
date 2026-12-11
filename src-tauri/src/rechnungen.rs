@@ -40,6 +40,7 @@ use crate::buchungen::{
     gegenbuchung_in, in_transaktion, ist_festgeschrieben, kategorie_pruefen, protokollieren,
     text_oder_nichts, verbindung, zeile_json,
 };
+use crate::buchungspositionen;
 use crate::datenbank::{self, db_fehler};
 use crate::kunden;
 use crate::nummern;
@@ -635,7 +636,7 @@ fn zahl(m: &Map<String, Value>, k: &str) -> Option<i64> {
 }
 
 /// Cent ⇒ „1.234,56 €“ für Meldungen.
-fn euro(cent: i64) -> String {
+pub(crate) fn euro(cent: i64) -> String {
     let betrag = cent.unsigned_abs();
     let ganz = (betrag / 100).to_string();
     let mut gruppiert = String::new();
@@ -1169,7 +1170,8 @@ async fn zahlung_buchen(
 }
 
 /// Schon erfasste Zahlung mit dem Beleg verknüpfen: muss zur Belegart passen, frei sein (nicht storniert, noch ohne
-/// Beleg) und genau den Betrag haben.
+/// Beleg) und genau den Betrag haben. Eigene Positionen der Zahlung (Tabelle `buchungspositionen`) weichen den
+/// Belegpositionen; sie stehen im selben Protokolleintrag.
 async fn zahlung_verknuepfen(
     tx: &mut SqliteConnection,
     buchung_id: i64,
@@ -1217,6 +1219,14 @@ async fn zahlung_verknuepfen(
     }
     // Beleg ohne Nummer: keine Belegnummer an der Zahlung (NULL)
     let belegnummer = (!nummer.is_empty()).then_some(nummer);
+    let positionen = buchungspositionen::lesen(tx, buchung_id).await?;
+    if !positionen.is_empty() {
+        sqlx::query("DELETE FROM buchungspositionen WHERE buchung_id = ?")
+            .bind(buchung_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(db_fehler)?;
+    }
     sqlx::query(
         "UPDATE buchungen SET rechnung_id = ?, belegnummer = ?, geaendert_am = ? WHERE id = ?",
     )
@@ -1236,6 +1246,13 @@ async fn zahlung_verknuepfen(
     let mut neu = Map::new();
     neu.insert("rechnung_id".into(), rechnung_id.into());
     neu.insert("belegnummer".into(), belegnummer.into());
+    if !positionen.is_empty() {
+        alt.insert(
+            "positionen".into(),
+            buchungspositionen::als_json(&positionen),
+        );
+        neu.insert("positionen".into(), Value::Array(Vec::new()));
+    }
     protokollieren(
         tx,
         zeitpunkt,
@@ -1363,7 +1380,8 @@ pub async fn ausstellen(
 /// Einnahme. `buchung`: geänderte Angaben der Buchung (Betrag, Kunde …), vorher über den normalen Änderungsweg samt
 /// Protokoll gespeichert (None = unverändert). Kunde, Zahlungsweg und Kategorie des Belegs kommen aus der Buchung; die
 /// Positionen müssen ihren Betrag genau ergeben, das Belegdatum ist ihr Zahlungstag. Hing die Einnahme an einem
-/// Termin („ohne Beleg“ abgeschlossen), ist er danach mit Beleg erledigt.
+/// Termin („ohne Beleg“ abgeschlossen), ist er danach mit Beleg erledigt. Hatte die Einnahme eigene Positionen
+/// (Tabelle `buchungspositionen`), werden sie entfernt: danach gelten die Positionen des Belegs.
 pub async fn zu_buchung_ausstellen(
     conn: &mut SqliteConnection,
     buchung_id: i64,
@@ -1379,6 +1397,10 @@ pub async fn zu_buchung_ausstellen(
     }
     let (jahr_heute, _, _) = datum_lesen("Heutiges Datum", &a.heute)?;
     in_transaktion(conn, async |tx| {
+        // Positionen der Buchung (§5 buchungspositionen) weichen den Belegpositionen – mit Protokoll, vor einer
+        // Betragsänderung, damit die Summenregel nicht an alten Positionen scheitert
+        freie_einnahme(tx, buchung_id).await?;
+        buchungspositionen::entfernen_in(tx, buchung_id, zeitpunkt).await?;
         let neuer_kunde = match buchung {
             Some(b) => {
                 buchungen::aendern_ohne_dateien_in(tx, buchung_id, b, zeitpunkt)
@@ -2523,6 +2545,7 @@ pub async fn beleg_scan_anhaengen(
 mod tests {
     use super::*;
     use crate::buchungen::{self, BuchungEingabe};
+    use crate::buchungspositionen::BuchungsPosition;
     use crate::datenbank::testhilfe::{test_db, test_db_auto};
     use std::path::PathBuf;
 
@@ -3231,6 +3254,18 @@ mod tests {
                 heute: HEUTE.into(),
                 belege: vec![],
                 termin_id: None,
+                papier: None,
+                // eigene Positionen der Zahlung weichen beim Verknüpfen den Belegpositionen
+                positionen: Some(vec![
+                    BuchungsPosition {
+                        text: "Rasen".into(),
+                        betrag_cent: 4_000,
+                    },
+                    BuchungsPosition {
+                        text: "Hecke".into(),
+                        betrag_cent: 2_500,
+                    },
+                ]),
             };
             let b = buchungen::anlegen(&mut c, ohne, &einnahme, JETZT)
                 .await
@@ -3256,6 +3291,86 @@ mod tests {
             assert_eq!(verweis, Some(r.id.to_string()));
             let nummer = spalte(&mut c, "buchungen", "belegnummer", b.id).await;
             assert_eq!(nummer.as_deref(), Some("QU-2026-001"));
+            assert_eq!(
+                anzahl(&mut c, "SELECT count(*) FROM buchungspositionen").await,
+                0
+            );
+            let (alt, neu): (String, String) = sqlx::query_as(
+                "SELECT alt_json, neu_json FROM protokoll WHERE tabelle = 'buchungen' AND aktion = 'geaendert'
+                 ORDER BY id DESC LIMIT 1",
+            )
+            .fetch_one(&mut c)
+            .await
+            .unwrap();
+            let alt: Value = serde_json::from_str(&alt).unwrap();
+            let neu: Value = serde_json::from_str(&neu).unwrap();
+            assert_eq!(alt["positionen"].as_array().unwrap().len(), 2);
+            assert_eq!(neu["positionen"], Value::Array(vec![]));
+            assert_eq!(neu["rechnung_id"], r.id);
+        });
+    }
+
+    /// Beleg nachträglich zu einer aufgeteilten Einnahme mit geändertem Betrag: die alten Positionen der Buchung
+    /// werden zuerst entfernt (eigener Protokolleintrag), sonst schlüge die Summenregel beim Ändern fehl.
+    #[test]
+    fn beleg_nachtraeglich_ersetzt_buchungspositionen() {
+        lauf(async {
+            let mut c = test_db_auto().await;
+            let ohne = Path::new("/kladdy-test-ohne-belegablage");
+            let aufgeteilt = BuchungEingabe {
+                positionen: Some(vec![
+                    BuchungsPosition {
+                        text: "Rasen mähen".into(),
+                        betrag_cent: 5_000,
+                    },
+                    BuchungsPosition {
+                        text: "Hecke".into(),
+                        betrag_cent: 1_500,
+                    },
+                ]),
+                ..einnahme_ohne_beleg()
+            };
+            let b = buchungen::anlegen(&mut c, ohne, &aufgeteilt, JETZT)
+                .await
+                .unwrap();
+            let geaendert = BuchungEingabe {
+                betrag_cent: 6_000,
+                ..einnahme_ohne_beleg()
+            };
+            let d = EntwurfEingabe {
+                positionen: vec![
+                    position("Rasen mähen", 1.0, 5_000),
+                    position("Hecke", 1.0, 1_000),
+                ],
+                ..quittung_zur_einnahme()
+            };
+            let r = zu_buchung_ausstellen(
+                &mut c,
+                b.id,
+                Some(&geaendert),
+                &d,
+                &frontend("quittung"),
+                SPAETER,
+            )
+            .await
+            .unwrap();
+            assert_eq!(r.buchung_id, Some(b.id));
+            assert_eq!(
+                anzahl(&mut c, "SELECT count(*) FROM buchungspositionen").await,
+                0
+            );
+            assert_eq!(
+                anzahl(&mut c, "SELECT betrag_cent FROM buchungen").await,
+                6_000
+            );
+            let eintraege: Vec<String> = sqlx::query_scalar(
+                "SELECT neu_json FROM protokoll WHERE tabelle = 'buchungen' AND aktion = 'geaendert' ORDER BY id",
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(eintraege.len(), 3, "Positionen, Betrag, Verknüpfung");
+            assert_eq!(eintraege[0], r#"{"positionen":[]}"#);
         });
     }
 
@@ -3277,6 +3392,8 @@ mod tests {
             heute: HEUTE.into(),
             belege: vec![],
             termin_id: None,
+            papier: None,
+            positionen: None,
         }
     }
 

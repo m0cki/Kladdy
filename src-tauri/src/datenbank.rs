@@ -135,6 +135,11 @@ pub const MIGRATIONEN: &[MigrationsDatei] = &[
         beschreibung: "kunden_loeschen_storno",
         sql: include_str!("../migrations/0015_kunden_loeschen_storno.sql"),
     },
+    MigrationsDatei {
+        version: 16,
+        beschreibung: "papier_posten_positionen",
+        sql: include_str!("../migrations/0016_papier_posten_positionen.sql"),
+    },
 ];
 
 /// Verbindungs-URL zu einer Datei im App-Verzeichnis, wie sie das Plugin und `Database.load` erwarten.
@@ -1219,6 +1224,220 @@ mod tests {
         let _ = std::fs::remove_dir_all(&ordner);
     }
 
+    /// 0016 legt nur neue Tabellen an (papierbelege, posten, buchungspositionen samt Indizes und GoBD-Triggern):
+    /// alle Zeilen, Spalten, Trigger und Indizes von vorher unverändert, die neuen Tabellen leer. Ein Vermerk lässt sich
+    /// auch an einer festgeschriebenen Buchung setzen und entfernen, die Buchung selbst bleibt gesperrt (Trigger aus
+    /// 0004). Posten: Art, Text (je Art eindeutig), Geschäft nur bei Ausgaben, Betrag ganze Cent ab 0.
+    /// Buchungspositionen: Text nicht leer, Betrag ganze Cent > 0, Position je Buchung eindeutig, gesperrt wie die
+    /// Buchung (festgeschriebener Zeitraum oder `festgeschrieben`).
+    #[test]
+    fn migration_0016_legt_nur_neue_tabellen_an() {
+        let ordner = testordner("migration-0016");
+        let db = ordner.join("kladdy.db");
+        tauri::async_runtime::block_on(async {
+            migrieren(&db, 15).await;
+            let mut c = verbinden(&db).await;
+            fuellen(&mut c, 15).await;
+            belege_fuer_0013(&mut c).await;
+            let spalten = spalten_lesen(&mut c).await;
+            let daten = abbild(&mut c, &spalten).await;
+            let vorher = schema_lesen(&mut c).await;
+            c.close().await.unwrap();
+
+            migrieren(&db, 16).await;
+            let mut c = verbinden(&db).await;
+            assert_eq!(abbild(&mut c, &spalten).await, daten);
+            let mut nachher_spalten = spalten_lesen(&mut c).await;
+            nachher_spalten.retain(|t, _| spalten.contains_key(t));
+            assert_eq!(nachher_spalten, spalten, "keine Spalte an alten Tabellen");
+            let nachher = schema_lesen(&mut c).await;
+            for (name, sql) in &vorher {
+                assert_eq!(nachher.get(name), Some(sql), "{name:?} unverändert");
+            }
+            let neu: Vec<(&String, &str)> = nachher
+                .iter()
+                .filter(|(k, _)| !vorher.contains_key(*k))
+                .map(|(k, v)| (k, v.0.as_str()))
+                .collect();
+            assert!(
+                neu.iter().all(|(name, art)| *art == "table"
+                    || *art == "index"
+                    || (*art == "trigger" && name.starts_with("buchungspositionen_"))),
+                "nur neue Tabellen (samt Indizes und Triggern der Positionen): {neu:?}"
+            );
+            assert!(neu.contains(&(&"papierbelege".to_string(), "table")));
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM papierbelege")
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap(),
+                0
+            );
+            // Vermerk an Buchung 2 (5.3.2026), nachdem bis 31.3.2026 festgeschrieben ist: setzen und entfernen geht
+            geht(
+                &mut c,
+                "INSERT INTO festschreibungen (bis_datum, am) VALUES ('2026-03-31', 'b')",
+            )
+            .await
+            .unwrap();
+            geht(
+                &mut c,
+                "INSERT INTO papierbelege (buchung_id, vermerkt_am) VALUES (2, 'c')",
+            )
+            .await
+            .unwrap();
+            geht(&mut c, "DELETE FROM papierbelege WHERE buchung_id = 2")
+                .await
+                .unwrap();
+            assert!(
+                geht(
+                    &mut c,
+                    "UPDATE buchungen SET belegnummer = 'x' WHERE id = 2"
+                )
+                .await
+                .is_err()
+            );
+            // nur an vorhandenen Buchungen (Fremdschlüssel)
+            assert!(
+                geht(
+                    &mut c,
+                    "INSERT INTO papierbelege (buchung_id, vermerkt_am) VALUES (999, 'c')"
+                )
+                .await
+                .is_err()
+            );
+
+            // Posten: neue, leere Tabelle; Eingabehilfe ohne Verweis aus buchungen
+            assert!(neu.contains(&(&"posten".to_string(), "table")));
+            assert!(neu.contains(&(&"posten_text".to_string(), "index")));
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM posten")
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap(),
+                0
+            );
+            let posten = |werte: &str| {
+                format!(
+                    "INSERT INTO posten (typ, text, kategorie_id, lieferant, betrag_cent, sortierung, erstellt_am, \
+                     geaendert_am) VALUES ({werte}, 1, 'a', 'a')"
+                )
+            };
+            geht(&mut c, &posten("'ausgabe', 'Diesel', 3, 'Aral', 6000"))
+                .await
+                .unwrap();
+            geht(&mut c, &posten("'einnahme', 'Diesel', NULL, NULL, NULL"))
+                .await
+                .unwrap();
+            for falsch in [
+                // gleicher Text derselben Art (Groß/klein egal)
+                "'ausgabe', 'DIESEL', NULL, NULL, NULL",
+                "'privat', 'Miete', NULL, NULL, NULL",
+                "'ausgabe', '   ', NULL, NULL, NULL",
+                // Geschäft nur bei Ausgaben, Betrag ganze Cent ab 0, Kategorie vorhanden
+                "'einnahme', 'Rasen', NULL, 'Aral', NULL",
+                "'ausgabe', 'Öl', NULL, NULL, -1",
+                "'ausgabe', 'Öl', NULL, NULL, 12.5",
+                "'ausgabe', 'Öl', 999, NULL, NULL",
+            ] {
+                assert!(
+                    geht(&mut c, &posten(falsch)).await.is_err(),
+                    "müsste scheitern: {falsch}"
+                );
+            }
+            // jederzeit änderbar und löschbar (auch bei Festschreibung)
+            geht(
+                &mut c,
+                "UPDATE posten SET betrag_cent = NULL, geaendert_am = 'b' WHERE text = 'Diesel'",
+            )
+            .await
+            .unwrap();
+            geht(&mut c, "DELETE FROM posten").await.unwrap();
+
+            // Buchungspositionen: neue, leere Tabelle mit eindeutigem Index und drei GoBD-Triggern
+            assert!(neu.contains(&(&"buchungspositionen".to_string(), "table")));
+            assert!(neu.contains(&(&"buchungspositionen_buchung".to_string(), "index")));
+            for t in ["neu", "aendern", "loeschen"] {
+                let name = format!("buchungspositionen_festgeschrieben_{t}");
+                assert!(neu.contains(&(&name, "trigger")), "{name}");
+            }
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>("SELECT count(*) FROM buchungspositionen")
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap(),
+                0
+            );
+            let position = |werte: &str| {
+                format!(
+                    "INSERT INTO buchungspositionen (buchung_id, pos, text, betrag_cent) VALUES ({werte})"
+                )
+            };
+            // Buchung 4 (31.12.2026) liegt nach der Festschreibung bis 31.3.2026: frei
+            geht(&mut c, &position("4, 1, 'Schrauben', 1000"))
+                .await
+                .unwrap();
+            geht(&mut c, &position("4, 2, 'Dübel', 234")).await.unwrap();
+            geht(
+                &mut c,
+                "UPDATE buchungspositionen SET text = 'Dübel 6 mm' WHERE buchung_id = 4 AND pos = 2",
+            )
+            .await
+            .unwrap();
+            for falsch in [
+                // Position je Buchung eindeutig, Text nicht leer, Betrag ganze Cent > 0, Buchung vorhanden
+                "4, 1, 'Nochmal', 100",
+                "4, 3, '   ', 100",
+                "4, 3, 'Null', 0",
+                "4, 3, 'Minus', -1",
+                "4, 3, 'Bruch', 12.5",
+                "4, 0, 'Pos 0', 100",
+                "999, 1, 'Fehlt', 100",
+                // Buchung 2 (5.3.2026) liegt im festgeschriebenen Zeitraum
+                "2, 1, 'Gesperrt', 100",
+            ] {
+                assert!(
+                    geht(&mut c, &position(falsch)).await.is_err(),
+                    "müsste scheitern: {falsch}"
+                );
+            }
+            // als festgeschrieben markierte Buchung: weder neu noch ändern noch löschen
+            geht(
+                &mut c,
+                "UPDATE buchungen SET festgeschrieben = 1 WHERE id = 4",
+            )
+            .await
+            .unwrap();
+            for falsch in [
+                position("4, 3, 'Neu', 100"),
+                "UPDATE buchungspositionen SET betrag_cent = 999 WHERE buchung_id = 4".to_string(),
+                "DELETE FROM buchungspositionen WHERE buchung_id = 4".to_string(),
+            ] {
+                assert!(
+                    geht(&mut c, &falsch).await.is_err(),
+                    "müsste scheitern: {falsch}"
+                );
+            }
+            assert_eq!(
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT count(*) FROM buchungspositionen WHERE buchung_id = 4"
+                )
+                .fetch_one(&mut c)
+                .await
+                .unwrap(),
+                2
+            );
+            assert!(
+                crate::datenpruefung::integritaet(&mut c)
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            c.close().await.unwrap();
+        });
+        let _ = std::fs::remove_dir_all(&ordner);
+    }
+
     /// 0009: Protokoll und Festschreibungen sind nur anfügbar. Nur alt_json/neu_json dürfen sich
     /// ändern (Anonymisierung nach Fristablauf), alles andere und jedes Löschen bricht ab.
     #[test]
@@ -1775,6 +1994,10 @@ mod tests {
         (
             15,
             "1dd4d90f79f287f2d20cdf98c4f9835b8021448f73489b213ae14faae09d8846",
+        ),
+        (
+            16,
+            "9b6ba47e06c67a04775cfdd7245e8326c77d63703c4bc80fdc560f2aef711009",
         ),
     ];
 

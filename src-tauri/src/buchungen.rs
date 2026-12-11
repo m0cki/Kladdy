@@ -25,9 +25,11 @@ use tauri_plugin_sql::DbInstances;
 use std::path::Path;
 
 use crate::belege;
+use crate::buchungspositionen::{self, BuchungsPosition};
 use crate::datenbank::{self, db_fehler};
 use crate::kunden;
 use crate::nummern;
+use crate::papierbelege;
 use crate::termine;
 
 /// Eingabe aus der Erfassen-Schublade (src/lib/…). Feldnamen exakt so (snake_case).
@@ -63,6 +65,15 @@ pub struct BuchungEingabe {
     /// nur beim Anlegen einer Einnahme: Termin, den sie „ohne eigenen Beleg“ abschließt (termine.rs, §6.5)
     #[serde(default)]
     pub termin_id: Option<i64>,
+    /// nur bei Ausgaben: Häkchen „Papierbeleg abgeheftet“ (src/papierbelege.rs, Tabelle `papierbelege`).
+    /// None (fehlt) = beim Ändern unverändert, beim Anlegen ohne Vermerk.
+    #[serde(default)]
+    pub papier: Option<bool>,
+    /// nur bei freien Zahlungen ohne eigenen Beleg: Aufteilung in Positionen (src/buchungspositionen.rs, Tabelle
+    /// `buchungspositionen`). None (fehlt) = beim Ändern unverändert, beim Anlegen keine; leere Liste = keine bzw.
+    /// entfernen; sonst mindestens zwei, Summe genau `betrag_cent`.
+    #[serde(default)]
+    pub positionen: Option<Vec<BuchungsPosition>>,
 }
 
 /// Antwort an das Frontend.
@@ -102,6 +113,9 @@ struct Geprueft {
     jahr_heute: i64,
     belege: Vec<String>,
     termin_id: Option<i64>,
+    papier: Option<bool>,
+    /// geprüft (buchungspositionen::pruefen): leer = keine
+    positionen: Option<Vec<BuchungsPosition>>,
 }
 
 /// Getrimmter Text, leer ⇒ None.
@@ -191,6 +205,15 @@ fn pruefen(d: &BuchungEingabe) -> Result<Geprueft, String> {
     if d.termin_id.is_some() && !einnahme {
         return Err("Ein Termin gehört nur zu einer Einnahme.".into());
     }
+    if einnahme && d.papier == Some(true) {
+        return Err(
+            "„Papierbeleg abgeheftet“ gibt es nur bei Ausgaben – bei Einnahmen heißt es „Papierquittung“.".into(),
+        );
+    }
+    let positionen = match &d.positionen {
+        Some(l) => Some(buchungspositionen::pruefen(l, d.betrag_cent)?),
+        None => None,
+    };
     Ok(Geprueft {
         typ: d.typ.clone(),
         zahlungsdatum: d.zahlungsdatum.clone(),
@@ -207,6 +230,8 @@ fn pruefen(d: &BuchungEingabe) -> Result<Geprueft, String> {
         jahr_heute,
         belege: d.belege.clone(),
         termin_id: d.termin_id,
+        papier: d.papier,
+        positionen,
     })
 }
 
@@ -443,8 +468,21 @@ async fn anlegen_in(
     .await
     .map_err(db_fehler)?
     .last_insert_rowid();
-    let neu = zeile_json(tx, "buchungen", id).await?;
+    // Positionen in derselben Transaktion; sie stehen mit im Protokolleintrag der Buchung
+    let positionen = g.positionen.as_deref().unwrap_or_default();
+    buchungspositionen::ersetzen_in(tx, id, positionen).await?;
+    let mut neu = zeile_json(tx, "buchungen", id).await?;
+    if let Some(m) = neu.as_mut().filter(|_| !positionen.is_empty()) {
+        m.insert(
+            "positionen".into(),
+            buchungspositionen::als_json(positionen),
+        );
+    }
     protokollieren(tx, zeitpunkt, "buchungen", id, "neu", None, neu.as_ref()).await?;
+    // Ausgabe mit Papierbeleg im Ordner: Ablagevermerk in derselben Transaktion (eigene Tabelle, eigenes Protokoll)
+    if g.papier == Some(true) {
+        papierbelege::angleichen_in(tx, id, true, zeitpunkt).await?;
+    }
     // Einnahme ohne eigenen Beleg zum Termin: Termin erledigt „ohne Beleg“, sein Entwurf wird verworfen
     if let Some(t) = g.termin_id {
         termine::abschliessen_in(tx, t, true, zeitpunkt).await?;
@@ -545,6 +583,9 @@ pub(crate) async fn aendern_ohne_dateien_in(
     if !g.belege.is_empty() {
         return Err("Dateien gehören hier an den Beleg, nicht an die Buchung.".into());
     }
+    if g.positionen.is_some() {
+        return Err("Positionen gehören hier an den Beleg, nicht an die Buchung.".into());
+    }
     let mut keine = Vec::new();
     aendern_in(tx, Path::new(""), id, &g, zeitpunkt, &mut keine).await
 }
@@ -590,6 +631,17 @@ async fn aendern_in(
             diff_neu.insert(k.clone(), v.clone());
         }
     }
+    let spalten_geaendert = !diff_neu.is_empty();
+    // Positionen: None = unverändert lassen, sonst ersetzen (leer = entfernen); als "positionen" im selben Eintrag
+    let alte_positionen = buchungspositionen::lesen(tx, id).await?;
+    let neue_positionen = g.positionen.as_ref().filter(|l| **l != alte_positionen);
+    if let Some(l) = neue_positionen {
+        diff_alt.insert(
+            "positionen".into(),
+            buchungspositionen::als_json(&alte_positionen),
+        );
+        diff_neu.insert("positionen".into(), buchungspositionen::als_json(l));
+    }
     if !diff_neu.is_empty() {
         sqlx::query(
             "UPDATE buchungen SET typ = ?, zahlungsdatum = ?, belegdatum = ?, betrag_cent = ?,
@@ -613,6 +665,12 @@ async fn aendern_in(
         .execute(&mut *tx)
         .await
         .map_err(db_fehler)?;
+        match neue_positionen {
+            Some(l) => buchungspositionen::ersetzen_in(tx, id, l).await?,
+            // unveränderte Positionen müssen weiter zum (evtl. neuen) Betrag passen – nie still anpassen
+            None if spalten_geaendert => buchungspositionen::summe_pruefen(tx, id).await?,
+            None => {}
+        }
         protokollieren(
             tx,
             zeitpunkt,
@@ -626,6 +684,15 @@ async fn aendern_in(
         if diff_neu.contains_key("zahlungsdatum") {
             belege::aufbewahrung_verlaengern(tx, id, &g.zahlungsdatum, zeitpunkt).await?;
         }
+    }
+    // Ablagevermerk „Papierbeleg abgeheftet“ (kein Buchungsinhalt, eigenes Protokoll); Einnahmen tragen keinen
+    let papier = if g.typ == "ausgabe" {
+        g.papier
+    } else {
+        Some(false)
+    };
+    if let Some(p) = papier {
+        papierbelege::angleichen_in(tx, id, p, zeitpunkt).await?;
     }
     let belege = belege::belege_ablegen(
         tx,
@@ -1072,14 +1139,40 @@ async fn loeschen_in(
         )
         .await?;
     }
-    // Storno-Buchung zuerst (sie verweist auf das Original)
+    // Ablagevermerk „Papierbeleg abgeheftet“: mit Protokoll entfernen (Fremdschlüssel auf die Buchung)
+    for (zid, _) in &plan.zeilen {
+        papierbelege::angleichen_in(tx, *zid, false, zeitpunkt).await?;
+    }
+    // Storno-Buchung zuerst (sie verweist auf das Original); Positionen gehen mit, im Protokoll unter "positionen"
     for (zid, z) in plan.zeilen.iter().rev() {
+        let positionen = buchungspositionen::lesen(tx, *zid).await?;
+        let mut alt = z.clone();
+        if !positionen.is_empty() {
+            sqlx::query("DELETE FROM buchungspositionen WHERE buchung_id = ?")
+                .bind(zid)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_fehler)?;
+            alt.insert(
+                "positionen".into(),
+                buchungspositionen::als_json(&positionen),
+            );
+        }
         sqlx::query("DELETE FROM buchungen WHERE id = ?")
             .bind(zid)
             .execute(&mut *tx)
             .await
             .map_err(db_fehler)?;
-        protokollieren(tx, zeitpunkt, "buchungen", *zid, "geloescht", Some(z), None).await?;
+        protokollieren(
+            tx,
+            zeitpunkt,
+            "buchungen",
+            *zid,
+            "geloescht",
+            Some(&alt),
+            None,
+        )
+        .await?;
     }
     Ok(LoeschErgebnis {
         nummern: plan
@@ -1185,6 +1278,8 @@ mod tests {
             heute: "2026-10-15".into(),
             belege: vec![],
             termin_id: None,
+            papier: None,
+            positionen: None,
         }
     }
 
@@ -2409,6 +2504,391 @@ mod tests {
                     .unwrap()
                     .is_empty()
             );
+        });
+    }
+
+    /* ---------- Buchungspositionen (Entscheidung vom 11.12.2026) ---------- */
+
+    fn pos(text: &str, cent: i64) -> BuchungsPosition {
+        BuchungsPosition {
+            text: text.into(),
+            betrag_cent: cent,
+        }
+    }
+
+    fn baumarkt() -> BuchungEingabe {
+        BuchungEingabe {
+            lieferant: Some("Bauhaus".into()),
+            beschreibung: "Baumarkt".into(),
+            betrag_cent: 4_850,
+            positionen: Some(vec![
+                pos("Schrauben", 1_250),
+                pos(" Blumenerde ", 2_400),
+                pos("Arbeitshandschuhe", 1_200),
+            ]),
+            ..ausgabe()
+        }
+    }
+
+    async fn positionen(c: &mut SqliteConnection, id: i64) -> Vec<(i64, String, i64)> {
+        sqlx::query_as(
+            "SELECT pos, text, betrag_cent FROM buchungspositionen WHERE buchung_id = ? ORDER BY pos",
+        )
+        .bind(id)
+        .fetch_all(c)
+        .await
+        .unwrap()
+    }
+
+    #[test]
+    fn positionen_anlegen_aendern_entfernen() {
+        lauf(async {
+            let mut c = test_db().await;
+            let b = anlegen(&mut c, ohne(), &baumarkt(), JETZT).await.unwrap();
+            assert_eq!(
+                positionen(&mut c, b.id).await,
+                vec![
+                    (1, "Schrauben".into(), 1_250),
+                    (2, "Blumenerde".into(), 2_400),
+                    (3, "Arbeitshandschuhe".into(), 1_200)
+                ]
+            );
+            // Protokoll 'neu' trägt die Positionen mit
+            let p = protokoll(&mut c).await;
+            let neu = p
+                .iter()
+                .find(|z| z.0 == "buchungen" && z.2 == "neu")
+                .unwrap();
+            assert_eq!(
+                json(&neu.4)["positionen"],
+                serde_json::json!([
+                    {"text": "Schrauben", "betrag_cent": 1250},
+                    {"text": "Blumenerde", "betrag_cent": 2400},
+                    {"text": "Arbeitshandschuhe", "betrag_cent": 1200}
+                ])
+            );
+            // ohne Positionen: kein Schlüssel im Protokoll, keine Zeilen
+            let ohne_pos = anlegen(&mut c, ohne(), &ausgabe(), JETZT).await.unwrap();
+            assert!(positionen(&mut c, ohne_pos.id).await.is_empty());
+            let p = protokoll(&mut c).await;
+            assert!(json(&p.last().unwrap().4).get("positionen").is_none());
+
+            // None beim Ändern: Positionen bleiben, solange der Betrag gleich bleibt
+            let vorher = protokoll(&mut c).await.len();
+            aendern(
+                &mut c,
+                ohne(),
+                b.id,
+                &BuchungEingabe {
+                    positionen: None,
+                    ..baumarkt()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap();
+            assert_eq!(positionen(&mut c, b.id).await.len(), 3);
+            assert_eq!(protokoll(&mut c).await.len(), vorher, "nichts geändert");
+            // gleiche Liste: ebenfalls kein Eintrag
+            aendern(&mut c, ohne(), b.id, &baumarkt(), SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(protokoll(&mut c).await.len(), vorher);
+
+            // Betrag ändern ohne neue Positionen: nie still angepasst
+            let f = aendern(
+                &mut c,
+                ohne(),
+                b.id,
+                &BuchungEingabe {
+                    betrag_cent: 5_000,
+                    positionen: None,
+                    ..baumarkt()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap_err();
+            assert!(f.contains("Die Positionen ergeben 48,50"), "{f}");
+            let betrag: i64 =
+                anzahl(&mut c, "SELECT betrag_cent FROM buchungen WHERE id = 1").await;
+            assert_eq!(betrag, 4_850, "zurückgerollt");
+
+            // ersetzen samt Betrag: ein Protokolleintrag mit alt/neu "positionen"
+            aendern(
+                &mut c,
+                ohne(),
+                b.id,
+                &BuchungEingabe {
+                    betrag_cent: 5_000,
+                    positionen: Some(vec![pos("Schrauben", 1_400), pos("Blumenerde", 3_600)]),
+                    ..baumarkt()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap();
+            assert_eq!(
+                positionen(&mut c, b.id).await,
+                vec![
+                    (1, "Schrauben".into(), 1_400),
+                    (2, "Blumenerde".into(), 3_600)
+                ]
+            );
+            let p = protokoll(&mut c).await;
+            let z = p.last().unwrap();
+            assert_eq!(
+                (z.0.as_str(), z.1, z.2.as_str()),
+                ("buchungen", b.id, "geaendert")
+            );
+            assert_eq!(json(&z.3)["betrag_cent"], 4_850);
+            assert_eq!(json(&z.3)["positionen"].as_array().unwrap().len(), 3);
+            assert_eq!(
+                json(&z.4)["positionen"],
+                serde_json::json!([
+                    {"text": "Schrauben", "betrag_cent": 1400},
+                    {"text": "Blumenerde", "betrag_cent": 3600}
+                ])
+            );
+
+            // leere Liste: Positionen entfernen (nur dieser Schlüssel im Eintrag)
+            aendern(
+                &mut c,
+                ohne(),
+                b.id,
+                &BuchungEingabe {
+                    betrag_cent: 5_000,
+                    positionen: Some(vec![]),
+                    ..baumarkt()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap();
+            assert!(positionen(&mut c, b.id).await.is_empty());
+            let p = protokoll(&mut c).await;
+            let z = p.last().unwrap();
+            assert_eq!(json(&z.4), serde_json::json!({"positionen": []}));
+            assert_eq!(json(&z.3)["positionen"].as_array().unwrap().len(), 2);
+            // danach ist der Betrag wieder frei
+            aendern(
+                &mut c,
+                ohne(),
+                b.id,
+                &BuchungEingabe {
+                    betrag_cent: 5_100,
+                    positionen: None,
+                    ..baumarkt()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap();
+            // nachträglich aufteilen geht auch bei Einnahmen
+            let e = anlegen(&mut c, ohne(), &einnahme(), JETZT).await.unwrap();
+            aendern(
+                &mut c,
+                ohne(),
+                e.id,
+                &BuchungEingabe {
+                    positionen: Some(vec![pos("Rasen mähen", 8_000), pos("Hecke", 4_000)]),
+                    ..einnahme()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap();
+            assert_eq!(positionen(&mut c, e.id).await.len(), 2);
+        });
+    }
+
+    #[test]
+    fn positionen_ablehnungen() {
+        lauf(async {
+            let mut c = test_db().await;
+            for (liste, betrag, erwartet) in [
+                (vec![pos("Schrauben", 4_850)], 4_850, "mindestens zwei"),
+                (
+                    vec![pos("Schrauben", 4_850), pos("  ", 0)],
+                    4_850,
+                    "Position 2:",
+                ),
+                (vec![pos("", 4_850), pos("Dübel", 1)], 4_851, "Position 1:"),
+                (
+                    vec![pos("Schrauben", 4_900), pos("Dübel", -50)],
+                    4_850,
+                    "Position 2:",
+                ),
+                (
+                    vec![pos("Schrauben", 1_000), pos("Dübel", 1_000)],
+                    4_850,
+                    "Die Positionen ergeben 20,00",
+                ),
+            ] {
+                let f = anlegen(
+                    &mut c,
+                    ohne(),
+                    &BuchungEingabe {
+                        betrag_cent: betrag,
+                        positionen: Some(liste),
+                        ..ausgabe()
+                    },
+                    JETZT,
+                )
+                .await
+                .unwrap_err();
+                assert!(f.contains(erwartet), "{f}");
+            }
+            assert_eq!(anzahl(&mut c, "SELECT count(*) FROM buchungen").await, 0);
+            assert_eq!(anzahl(&mut c, "SELECT count(*) FROM protokoll").await, 0);
+            // unbekannte Felder einer Position lehnt schon serde ab
+            assert!(
+                serde_json::from_str::<BuchungsPosition>(
+                    r#"{"text":"a","betrag_cent":1,"menge":2}"#
+                )
+                .is_err()
+            );
+
+            // nicht an Buchungen mit eigenem Beleg, Abschreibungen oder Storno-Gegenbuchungen
+            let b = anlegen(&mut c, ohne(), &ausgabe(), JETZT).await.unwrap();
+            let zwei = [pos("Diesel", 6_000), pos("AdBlue", 543)];
+            sql(
+                &mut c,
+                "INSERT INTO rechnungen (id, art, nummer, status, erstellt_am, geaendert_am)
+                 VALUES (1, 'quittung', 'QU-2026-001', 'bezahlt', 'a', 'a')",
+            )
+            .await;
+            sql(&mut c, "UPDATE buchungen SET rechnung_id = 1 WHERE id = 1").await;
+            let f = buchungspositionen::ersetzen_in(&mut c, b.id, &zwei)
+                .await
+                .unwrap_err();
+            assert!(f.contains("eigenen Beleg"), "{f}");
+            let f = aendern(
+                &mut c,
+                ohne(),
+                b.id,
+                &BuchungEingabe {
+                    positionen: Some(zwei.to_vec()),
+                    ..ausgabe()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap_err();
+            assert!(f.contains("nur per Storno des Belegs änderbar"), "{f}");
+            sql(
+                &mut c,
+                "UPDATE buchungen SET art = 'afa', zahlungsart = NULL, rechnung_id = NULL WHERE id = 1",
+            )
+            .await;
+            let f = buchungspositionen::ersetzen_in(&mut c, b.id, &zwei)
+                .await
+                .unwrap_err();
+            assert!(f.contains("Abschreibung oder Pauschale"), "{f}");
+            let o = anlegen(&mut c, ohne(), &ausgabe(), JETZT).await.unwrap();
+            let s = stornieren(&mut c, o.id, "2026-10-15", SPAETER)
+                .await
+                .unwrap();
+            let f = buchungspositionen::ersetzen_in(&mut c, s.id, &zwei)
+                .await
+                .unwrap_err();
+            assert!(f.contains("Storno-Buchung"), "{f}");
+            // Beleg nachträglich zu einer Einnahme: Positionen gehören dort an den Beleg
+            let e = anlegen(&mut c, ohne(), &einnahme(), JETZT).await.unwrap();
+            let mut tx = c.begin().await.unwrap();
+            let f = aendern_ohne_dateien_in(
+                &mut tx,
+                e.id,
+                &BuchungEingabe {
+                    positionen: Some(vec![]),
+                    ..einnahme()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap_err();
+            assert!(f.contains("an den Beleg"), "{f}");
+            tx.rollback().await.unwrap();
+        });
+    }
+
+    #[test]
+    fn positionen_festschreibung_storno_loeschen() {
+        lauf(async {
+            let mut c = test_db().await;
+            // Storno: die Positionen bleiben am Original, die Gegenbuchung hat keine
+            let b = anlegen(&mut c, ohne(), &baumarkt(), JETZT).await.unwrap();
+            let s = stornieren(&mut c, b.id, "2026-10-15", SPAETER)
+                .await
+                .unwrap();
+            assert_eq!(positionen(&mut c, b.id).await.len(), 3);
+            assert!(positionen(&mut c, s.id).await.is_empty());
+
+            // Löschen (Original samt Storno): Positionen gehen mit, im Protokoll unter "positionen"
+            let l = loeschen(&mut c, b.id, SPAETER).await.unwrap();
+            assert_eq!(l.nummern.len(), 2);
+            assert_eq!(
+                anzahl(&mut c, "SELECT count(*) FROM buchungspositionen").await,
+                0
+            );
+            let p = protokoll(&mut c).await;
+            let geloescht = p
+                .iter()
+                .find(|z| z.1 == b.id && z.2 == "geloescht")
+                .unwrap();
+            assert_eq!(
+                json(&geloescht.3)["positionen"].as_array().unwrap().len(),
+                3
+            );
+            let storno = p
+                .iter()
+                .find(|z| z.1 == s.id && z.2 == "geloescht")
+                .unwrap();
+            assert!(json(&storno.3).get("positionen").is_none());
+
+            // Festschreibung: Positionen gesperrt wie die Buchung (Rust und Trigger)
+            let f = anlegen(&mut c, ohne(), &baumarkt(), JETZT).await.unwrap();
+            sql(
+                &mut c,
+                "INSERT INTO festschreibungen (bis_datum, am) VALUES ('2026-10-31', 'x')",
+            )
+            .await;
+            let fehler = aendern(
+                &mut c,
+                ohne(),
+                f.id,
+                &BuchungEingabe {
+                    positionen: Some(vec![]),
+                    ..baumarkt()
+                },
+                SPAETER,
+            )
+            .await
+            .unwrap_err();
+            assert!(fehler.contains("festgeschrieben"), "{fehler}");
+            let fehler = buchungspositionen::ersetzen_in(&mut c, f.id, &[])
+                .await
+                .unwrap_err();
+            assert!(
+                fehler.contains("Positionen können nicht gelöscht"),
+                "{fehler}"
+            );
+            let id = f.id;
+            for falsch in [
+                format!(
+                    "INSERT INTO buchungspositionen (buchung_id, pos, text, betrag_cent) VALUES ({id}, 9, 'x', 1)"
+                ),
+                format!("UPDATE buchungspositionen SET betrag_cent = 1 WHERE buchung_id = {id}"),
+                format!("DELETE FROM buchungspositionen WHERE buchung_id = {id}"),
+            ] {
+                assert!(
+                    sqlx::query(&falsch).execute(&mut c).await.is_err(),
+                    "müsste scheitern: {falsch}"
+                );
+            }
+            assert_eq!(positionen(&mut c, f.id).await.len(), 3);
+            assert!(loeschen(&mut c, f.id, SPAETER).await.is_err());
+            assert_eq!(positionen(&mut c, f.id).await.len(), 3);
         });
     }
 }

@@ -3,7 +3,9 @@
  * Kunden über ihre Nummer („Name · K-0012“) inkl. Nachfrage bei gleichem Namen, Geschäfte-Vorschläge und
  * Formular-Prüfung ⇒ `daten` für die Rust-Commands buchung_anlegen / buchung_aendern.
  * Geld nur in Cent (money.ts). Mit Vitest getestet (buchungen.test.ts). */
+import { beschreibungAus, positionenPruefen, positionenSchluessel, type BuchungsPosition } from './buchungspositionen';
 import { anteil, formatBetrag, parseBetrag } from './money';
+import type { PositionFormular } from './rechnungen';
 import { normalize, normalizeWithMap } from './suche';
 import { istDatum, zeitraumAusParams, zeitraumParams, type ZeitraumModus } from './zeitraum';
 
@@ -60,16 +62,33 @@ export interface BuchungZeile {
   storniert: number;
   /** 1 = festgeschrieben (Spalte oder Zeitraum bis festschreibungen.bis_datum) */
   festgeschrieben: number;
+  /** 1 = Vermerk „Papierbeleg abgeheftet“ (Tabelle papierbelege, nur Ausgaben) */
+  papier: number;
+  /** Aufteilung in Positionen (Tabelle buchungspositionen, nur Zahlungen ohne eigenen Beleg), in ihrer Reihenfolge;
+   *  fehlt = keine (lib/buchungspositionen.ts) */
+  positionen?: BuchungsPosition[];
 }
 
 /* ================= Regeln ================= */
 
-/** Fehlt der Beleg? Nur echte Zahlungen, nicht storniert, ohne Datei und ohne eigenen Beleg (QU/RE). */
-/** Fehlt der Beleg? Nein, wenn eine Datei dranhängt, ein eigener Beleg (QU/RE) verknüpft ist oder eine Belegnummer
- *  eingetragen ist (z. B. die Nummer einer Papierquittung oder eines Kassenbons – der Beleg liegt dann im Ordner). */
+/** Fehlt der Beleg? Nur echte Zahlungen, nicht storniert. Nein, wenn eine Datei dranhängt, ein eigener Beleg (QU/RE)
+ *  verknüpft ist, eine Belegnummer eingetragen ist (z. B. die Nummer eines Kassenbons) oder bei einer Ausgabe
+ *  „Papierbeleg abgeheftet“ vermerkt ist – der Beleg liegt dann im Ordner. Dieselbe Regel für Liste, Filter, Zähler,
+ *  Auswertung und Schublade (Entscheidung vom 11.12.2026). */
 export const fehltBeleg = (
-  b: Pick<BuchungZeile, 'art' | 'storniert' | 'belege_anzahl' | 'rechnung_id'> & { belegnummer?: string | null },
-): boolean => b.art === 'zahlung' && !b.storniert && !b.belege_anzahl && b.rechnung_id == null && !b.belegnummer?.trim();
+  b: Pick<BuchungZeile, 'art' | 'storniert' | 'belege_anzahl' | 'rechnung_id'> & {
+    belegnummer?: string | null;
+    papier?: number | boolean | null;
+  },
+): boolean => b.art === 'zahlung' && !b.storniert && !b.belege_anzahl && b.rechnung_id == null && !b.belegnummer?.trim() && !b.papier;
+
+/** Lässt sich „Papierbeleg abgeheftet“ vermerken? Nur echte Ausgaben, keine Storno-Gegenbuchung, nicht storniert
+ *  (Rust prüft dasselbe in papierbelege.rs). Auch bei festgeschriebenen Buchungen – der Vermerk ist keine Änderung
+ *  der Buchung. `null` = neue Buchung. */
+export const papierMoeglich = (
+  typ: BuchungTyp,
+  b: Pick<BuchungZeile, 'art' | 'storniert'> & { storno_von_id?: number | null } | null,
+): boolean => typ === 'ausgabe' && (b === null || (b.art === 'zahlung' && !b.storniert && b.storno_von_id == null));
 
 export type Sperre = 'storniert' | 'beleg' | 'festgeschrieben' | 'modul';
 
@@ -131,14 +150,17 @@ const betragSuchtext = (cent: number) => {
   return `${de} ${de.replace(/\./g, '')} ${de.replace(/\./g, '').replace(',', '.')}`;
 };
 
-/** Suchtext einer Zeile: Nummer, Beschreibung, Beleg-Nr., Kunde/Geschäft, Kategorie, Zahlungsweg, Betrag (deutsch & mit Punkt). */
+/** Suchtext einer Zeile: Nummer, Beschreibung, Texte der Positionen, Beleg-Nr., Kunde/Geschäft, Kategorie, Zahlungsweg,
+ *  Betrag (deutsch & mit Punkt). */
 export const heuhaufen = (b: BuchungZeile): string =>
   normalize(
     [
       b.nummer,
       b.beschreibung,
+      ...(b.positionen ?? []).map((p) => p.text),
       b.belegnummer ?? '',
       b.rechnung_nummer ?? '',
+      b.papier ? 'Papierbeleg' : '',
       gegenueber(b),
       b.kategorie_name,
       zahlungswegName(b.zahlungsart),
@@ -371,6 +393,10 @@ export interface Formular {
   /** Privatanteil in %, wie eingegeben */
   privat: string;
   zahlungsart: Zahlungsart;
+  /** nur Ausgaben: „Papierbeleg abgeheftet“ */
+  papier?: boolean;
+  /** „In Positionen aufteilen“ (lib/buchungspositionen.ts): statt des Betragsfelds; null/fehlt = ein Betrag */
+  positionen?: PositionFormular[] | null;
 }
 
 /** Was an buchung_anlegen / buchung_aendern geht (Vertrag mit src-tauri). */
@@ -388,10 +414,15 @@ export interface BuchungDaten {
   belegnummer: string | null;
   beschreibung: string;
   heute: string;
+  /** Vermerk „Papierbeleg abgeheftet“ (nur Ausgaben; Rust legt ihn in derselben Transaktion an bzw. entfernt ihn) */
+  papier: boolean;
   /** Quellpfade von Belegdateien: Rust kopiert und verknüpft sie in derselben Transaktion (nur wenn welche vorgemerkt sind) */
   belege?: string[];
   /** nur neue Einnahme „Ohne eigenen Beleg“ zu einem Termin: schließt ihn ab (src-tauri/src/termine.rs) */
   termin_id?: number;
+  /** Aufteilung in Positionen (src-tauri/src/buchungspositionen.rs): leer = keine bzw. vorhandene entfernen, sonst
+   *  mindestens zwei, Summe = betrag_cent. Fehlt = beim Ändern unverändert. Nicht beim Beleg zur Buchung. */
+  positionen?: BuchungsPosition[];
 }
 
 export type FormFeld = 'betrag' | 'kategorie' | 'zahlungsdatum' | 'beschreibung' | 'wer' | 'privat';
@@ -422,9 +453,14 @@ export type PruefErgebnis = { ok: true; daten: BuchungDaten } | { ok: false; feh
 /** Formular prüfen und in `daten` umwandeln. Fehler in Reihenfolge der Felder (das erste bekommt den Fokus). */
 export function pruefeFormular(f: Formular, ctx: PruefKontext): PruefErgebnis {
   const fehler: Partial<Record<FormFeld, string>> = {};
+  // aufgeteilt: die Positionen ergeben den Betrag (und, wenn keine eingetragen ist, die Beschreibung)
+  const pos = f.positionen ? positionenPruefen(f.positionen) : null;
   const roh = f.betrag.trim();
-  const cent = parseBetrag(roh);
-  if (!roh) fehler.betrag = 'Bitte einen Betrag eingeben.';
+  let cent = parseBetrag(roh);
+  if (pos) {
+    cent = pos.ok ? pos.summe : null;
+    if (!pos.ok) fehler.betrag = pos.fehler;
+  } else if (!roh) fehler.betrag = 'Bitte einen Betrag eingeben.';
   else if (cent === null || cent <= 0) fehler.betrag = 'Betrag nicht lesbar – z. B. 12,50 oder 1.234,56';
   else if (cent >= MAX_CENT) fehler.betrag = 'Dieser Betrag ist unrealistisch hoch.';
 
@@ -434,8 +470,8 @@ export function pruefeFormular(f: Formular, ctx: PruefKontext): PruefErgebnis {
   if (!istDatum(f.zahlungsdatum)) fehler.zahlungsdatum = 'Bitte das Zahlungsdatum wählen.';
   else if (ctx.festBis && f.zahlungsdatum <= ctx.festBis) fehler.zahlungsdatum = `Bis ${datumKurz(ctx.festBis)} ist festgeschrieben – bitte ein späteres Datum.`;
 
-  const beschreibung = f.beschreibung.trim();
-  if (!beschreibung) fehler.beschreibung = 'Wofür? Bitte kurz beschreiben – das gehört zur Aufzeichnung.';
+  const beschreibung = f.beschreibung.trim() || (pos?.ok ? beschreibungAus(pos.liste) : '');
+  if (!beschreibung && !(pos && !pos.ok)) fehler.beschreibung = 'Wofür? Bitte kurz beschreiben – das gehört zur Aufzeichnung.';
 
   let kundeId: number | null = null;
   let neuerKunde: string | null = null;
@@ -469,9 +505,17 @@ export function pruefeFormular(f: Formular, ctx: PruefKontext): PruefErgebnis {
       belegnummer: f.belegnummer.trim() || null,
       beschreibung,
       heute: ctx.heute,
+      papier: f.typ === 'ausgabe' && !!f.papier,
+      positionen: pos?.ok ? pos.liste : [],
     },
   };
 }
+
+/** Daten ohne Positionen – für den Beleg zur Buchung (dort stehen die Positionen auf dem Beleg, Rust lehnt sie ab). */
+export const ohnePositionen = (d: BuchungDaten): BuchungDaten => {
+  const { positionen: _weg, ...rest } = d;
+  return rest;
+};
 
 /** 'YYYY-MM-DD' ⇒ „15.10.2026“ */
 export const datumKurz = (iso: string): string => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
@@ -480,7 +524,20 @@ export const datumTagMonat = (iso: string): string => `${iso.slice(8, 10)}.${iso
 
 /** Formular-Vergleich für „ungespeichert“: gleiche Eingaben ⇒ gleicher Schlüssel. */
 export const formularSchluessel = (f: Formular): string =>
-  JSON.stringify([f.typ, f.betrag.trim(), f.kategorieId, f.zahlungsdatum, f.belegnummer.trim(), f.beschreibung.trim(), f.wer.trim(), f.kundeBewusstNeu, f.privat.trim() || '0', f.zahlungsart]);
+  JSON.stringify([
+    f.typ,
+    f.positionen ? null : f.betrag.trim(),
+    f.kategorieId,
+    f.zahlungsdatum,
+    f.belegnummer.trim(),
+    f.beschreibung.trim(),
+    f.wer.trim(),
+    f.kundeBewusstNeu,
+    f.privat.trim() || '0',
+    f.zahlungsart,
+    f.typ === 'ausgabe' && !!f.papier,
+    positionenSchluessel(f.positionen),
+  ]);
 
 /* ---------- Beleg nachträglich ausstellen ---------- */
 

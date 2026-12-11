@@ -606,6 +606,36 @@ CREATE TABLE belege (
   aufbewahren_bis TEXT NOT NULL, erstellt_am TEXT NOT NULL
 );
 
+-- Migration 0016: Vermerk „Papierbeleg abgeheftet“ an einer Ausgabe (Regeln s. u.)
+CREATE TABLE papierbelege (
+  buchung_id INTEGER PRIMARY KEY REFERENCES buchungen(id),
+  vermerkt_am TEXT NOT NULL
+);
+
+-- Migration 0016: Posten = hinterlegte Beschreibungen für wiederkehrende Ein- und Ausgaben (Eingabehilfe, Regeln s. u.)
+CREATE TABLE posten (
+  id INTEGER PRIMARY KEY,
+  typ TEXT NOT NULL CHECK (typ IN ('einnahme','ausgabe')),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  kategorie_id INTEGER REFERENCES kategorien(id),             -- optional, Kategorie derselben Art
+  lieferant TEXT CHECK (lieferant IS NULL OR typ = 'ausgabe'),  -- Geschäft, nur bei Ausgaben
+  betrag_cent INTEGER CHECK (betrag_cent IS NULL OR (typeof(betrag_cent) = 'integer' AND betrag_cent >= 0)),
+  sortierung INTEGER NOT NULL DEFAULT 0,                       -- Reihenfolge je Art
+  erstellt_am TEXT NOT NULL, geaendert_am TEXT NOT NULL
+);
+CREATE UNIQUE INDEX posten_text ON posten (typ, text COLLATE NOCASE);
+
+-- Migration 0016: Positionen einer Buchung ohne eigenen Beleg (Text + Zeilenbetrag brutto, Regeln s. u.)
+CREATE TABLE buchungspositionen (
+  id INTEGER PRIMARY KEY,
+  buchung_id INTEGER NOT NULL REFERENCES buchungen(id),
+  pos INTEGER NOT NULL CHECK (typeof(pos) = 'integer' AND pos >= 1),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  betrag_cent INTEGER NOT NULL CHECK (typeof(betrag_cent) = 'integer' AND betrag_cent > 0)
+);
+CREATE UNIQUE INDEX buchungspositionen_buchung ON buchungspositionen (buchung_id, pos);
+-- dazu Trigger buchungspositionen_festgeschrieben_neu/_aendern/_loeschen (gesperrt wie die Buchung)
+
 CREATE TABLE nummernkreise (
   id TEXT PRIMARY KEY,                         -- 'buchung' | 'rechnung' | 'quittung' | 'angebot' | 'eigenbeleg' | 'kunde'
   muster TEXT NOT NULL,                        -- z. B. 'RE-{JJJJ}-{NNN}', Kunde 'K-{NNNN}'
@@ -735,8 +765,57 @@ Regeln:
   Belegen bleiben verboten, Schnappschuss-Spalten unverändert geschützt. Nur `kunden.rs` (`loeschen`) nutzt das, in der
   Lösch-Transaktion und mit Protokoll. Tests in `datenbank.rs` (`trigger_erlaubt_kunde_nur_bei_storno_loesen`,
   `migration_0015_lockert_nur_kunde_id`: auf gefüllter 0014-Datenbank alle Daten und Spalten gleich, nur dieser Trigger
-  anders) und zwei neue Einträge in `MUSS_SCHEITERN` der Fixture-Leiter. Keine neue Fixture (0014 ist nicht ausgeliefert,
-  `kladdy-v0013` bleibt der jüngste ausgelieferte Stand).
+  anders) und zwei neue Einträge in `MUSS_SCHEITERN` der Fixture-Leiter. Ausgeliefert mit v1.5.0 (zusammen mit 0014);
+  die Fixture `kladdy-v0015` (Stand 15) deckt beide ab: Vorlagen mit `abschnitte_json` neben unveränderten Bausteinen,
+  Schnappschuss Version 2, gelöschter Kunde mit entknüpftem storniertem Beleg, Stornobeleg, Buchung und Gegenbuchung.
+- **Papierbeleg abgeheftet** (Entscheidung vom 11.12.2026, Migration 0016 `papier_posten_positionen`, Tabelle
+  `papierbelege`): Häkchen an einer **Ausgabe**, deren Beleg auf Papier im Ordner liegt. Eine Ausgabe gilt dann nicht als
+  „ohne Beleg“ – ebenso wenig mit eingetragener Belegnummer. **Eine** Regel für Liste, Filter, Zähler, Auswertung und
+  Schublade: `fehltBeleg` in `lib/buchungen.ts` (Vitest). Bewusst eine **eigene Tabelle statt einer Spalte**: Der Vermerk
+  ist kein Buchungsinhalt, sondern ein Ablagevermerk und bleibt **auch bei festgeschriebenen Buchungen** änderbar – die
+  GoBD-Trigger auf `buchungen` greifen weiter, die Buchung selbst bleibt unverändert. Kein `ON DELETE CASCADE`.
+  Schreiben nur in Rust (`papierbelege.rs`), jedes Setzen/Entfernen mit Protokoll (`tabelle` 'papierbelege',
+  `datensatz_id` = Buchungs-ID, 'neu' bzw. 'geloescht' mit der Zeile): neue Ausgabe in der Transaktion von
+  `buchung_anlegen`, Änderung in der von `buchung_aendern` (Feld `papier`, fehlt = unverändert; Typ ⇒ Einnahme entfernt
+  den Vermerk), an gesperrten Buchungen über den eigenen Command `papierbeleg_setzen`; `buchung_loeschen` entfernt den
+  Vermerk mit. Nur an echten Ausgaben, nicht an stornierten Einträgen und Gegenbuchungen (Entfernen geht immer).
+  **Einnahmen** behalten die „Papierquittung“ (`belegnummer` 'Papier', `PAPIER_BELEG` in `lib/ertrag.ts`), kein zweites
+  Häkchen; bestehende Daten werden nicht umgeschrieben. Digital erhaltene Rechnungen (PDF per E-Mail, E-Rechnung) gehören
+  als Datei an die Buchung – ein Ausdruck genügt dafür nicht (GoBD); die Schublade weist dezent darauf hin.
+  Test `migration_0016_legt_nur_neue_tabellen_an` (gefüllte 0015-Datenbank: alle Daten, Spalten und Schema-Objekte
+  gleich, nur neue Tabellen; Vermerk an festgeschriebener Buchung möglich, die Buchung bleibt gesperrt). 0016 ist noch
+  nicht ausgeliefert; die Leiter migriert `kladdy-v0015` (v1.5.0) darüber. Sicherungen (`VACUUM INTO`) und Datenprüfung (alle Tabellen) erfassen die
+  Tabelle ohne Änderung.
+- **Posten** (Entscheidung vom 11.12.2026, ebenfalls Migration 0016, Tabelle `posten`): hinterlegte Beschreibungen für
+  wiederkehrende Ein- und Ausgaben, damit gleiche Kosten und Leistungen immer gleich heißen (z. B. „Tanken Diesel“,
+  „Handyvertrag“, „Heckenschnitt“). Je Posten Art, Text, optional Kategorie (derselben Art), bei Ausgaben Geschäft und ein
+  Standardbetrag. **Reine Eingabehilfe:** Buchungen und Positionen verweisen nicht darauf (sie tragen ihren Text selbst),
+  daher dürfen Posten jederzeit geändert, gelöscht und umsortiert werden. Text je Art eindeutig ohne Groß/klein (im Code
+  getrimmt und mit zusammengefasstem Leerraum geprüft, `postenPruefen` in `lib/posten.ts`; der Index `posten_text` ist das
+  Netz). Schreiben wie bei den Kategorien aus dem Frontend (`lib/queries/posten.ts`): je Änderung ein SQL-Befehl, danach
+  das Protokoll (`tabelle` 'posten', 'neu' mit der Zeile, 'geaendert' nur mit den geänderten Feldern, 'geloescht' mit der
+  ganzen Zeile; Umsortieren ein einziges `UPDATE … CASE`). Test `migration_0016_legt_nur_neue_tabellen_an` prüft CHECKs und
+  Eindeutigkeit; Sicherungen und Datenprüfung erfassen die Tabelle ohne Änderung, Demo-Daten bringen Posten beider Arten mit.
+- **Buchungspositionen** (Entscheidung vom 11.12.2026, ebenfalls Migration 0016, Tabelle `buchungspositionen`): Eine
+  **Ausgabe** oder eine **Einnahme ohne eigenen Beleg** lässt sich in Positionen aufteilen (Baumarkt-Bon mit drei Posten,
+  Pflegevertrag aus zwei Leistungen). Je Position nur **Text und Zeilenbetrag** (brutto, wie auf dem Bon) – keine Menge,
+  keine Einheit; die Kategorie gilt für die ganze Buchung. Optional: gespeichert wird nur ab **zwei** Positionen (eine
+  einzige ist einfach Betrag und Beschreibung). **Invariante in Rust:** Summe der Positionen == `buchungen.betrag_cent`,
+  nie still angepasst (`buchungspositionen.rs`, Gegenstück `lib/buchungspositionen.ts`, Vitest). Abgelehnt: eine einzelne
+  Position, leerer Text, Betrag ≤ 0, abweichende Summe, Buchungen mit eigenem Beleg (`rechnung_id`: dort stehen die
+  Positionen auf dem Beleg), AfA/Pauschalen und Storno-Gegenbuchungen. Geschrieben nur in den Transaktionen von
+  `buchung_anlegen`/`buchung_aendern` (Feld `positionen`: fehlt = unverändert, leere Liste = entfernen, sonst ersetzen; ein
+  geänderter Betrag ohne neue Positionen scheitert an der Summenregel) und `buchung_loeschen` (löscht sie mit). Protokoll
+  im Eintrag der Buchung (`tabelle` 'buchungen', Schlüssel `"positionen"` in alt/neu: 'neu', 'geaendert' nur bei
+  Änderung, 'geloescht' mit der ganzen Zeile samt Positionen). **Storno:** die Positionen bleiben am Original, die
+  Gegenbuchung hat keine. Bekommt die Zahlung nachträglich einen eigenen Beleg (`beleg_zu_buchung`, Verknüpfen einer
+  vorhandenen Zahlung), weichen ihre Positionen denen des Belegs – mit Protokoll in derselben Transaktion. **GoBD-Trigger**
+  `buchungspositionen_festgeschrieben_neu/_aendern/_loeschen`: Anlegen, Ändern und Löschen scheitern, wenn die Buchung
+  im festgeschriebenen Zeitraum liegt oder `festgeschrieben` gesetzt ist (Fixture-Leiter: `GOBD_TRIGGER` und ein Eintrag
+  in `MUSS_SCHEITERN`). Kein `ON DELETE CASCADE`. Auswertung, EÜR und Export rechnen unverändert mit der Buchung.
+  Sicherungen und Datenprüfung erfassen die Tabelle ohne Änderung; die Demo-Daten teilen einige Baumarkt-Ausgaben und den
+  Pflegevertrag auf. Test `migration_0016_legt_nur_neue_tabellen_an` prüft CHECKs, Eindeutigkeit, Fremdschlüssel und
+  Trigger.
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
   Storno-Buchung (`storno_von_id`), die ursprüngliche Buchung bleibt erhalten.
@@ -799,7 +878,8 @@ Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration 
    `quote()`), `integrity_check` „ok“, `foreign_key_check` leer, kein Trigger und kein Index verschwunden, alle
    GoBD-Trigger da und wirksam (Löschen/Ändern von Protokoll, Belegen, Festschreibungen, festgeschriebenen Buchungen und
    ausgestellten Belegen scheitert), Schema gleich dem einer frisch migrierten Datenbank. Neue Migrationen sind damit
-   automatisch abgedeckt. **Gewollte Änderungen** an vorhandenen Daten stehen in `datenpruefung::AUSNAHMEN` (Version,
+   automatisch abgedeckt. Fixtures heute: `kladdy-v0012`, `kladdy-v0013` (v1.3.x), `kladdy-v0015` (v1.5.0; v1.4.x
+   brachte keine Migration). **Gewollte Änderungen** an vorhandenen Daten stehen in `datenpruefung::AUSNAHMEN` (Version,
    Tabelle, Art: neue Zeilen, Zeilen weg, geänderte Spalten, Tabelle oder Trigger weg) und nennen jeweils den Test, der
    genau das prüft (`ausnahmen_haben_eigene_tests` verlangt, dass es ihn gibt). Heute: 0008 neue Kategorien, 0011
    `vorlagen_design` und `vorlage_id` der Entwürfe.
@@ -887,11 +967,18 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
   Kategorie, Zahlungsweg Bar/Überweisung/PayPal, nur ohne Beleg). Aktive Filter als entfernbare Chips darunter. Hinweis-Link
   „3 ohne Beleg“ (filtert genau diese).
 - **Tabelle** (`table-layout: fixed`, Zeilenhöhe ~46 px, neueste zuerst): Datum · **Beleg-Nr.** (mono; QU/RE als Link auf den
-  Beleg, 📎 wenn Datei vorhanden, „fehlt“-Badge) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
+  Beleg, 📎 wenn Datei vorhanden, dezent „Papier“ bei „Papierbeleg abgeheftet“ (Entscheidung vom 11.12.2026, §5),
+  „fehlt“-Badge; Belegnummer oder „Papier“ zählen nicht als „ohne Beleg“) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
   Zahlungsweg (Icon + Name) · Betrag (Eingang `--pos` „+“, Ausgang „−“) · beim Hover ✎ Bearbeiten (mit Protokoll) / 🗑 Entfernen.
   Der Prototyp löscht dabei sofort (mit Rückgängig); in der App wird stattdessen **storniert** (Gegenbuchung, GoBD).
   Zusätzlich **„Löschen …“** (🗑, auch an stornierten Zeilen für Buchung + Storno) mit Bestätigungsdialog, Regeln wie §2.5/§6.4.
   Zahlungen zu einem ausgestellten Beleg zeigen ein Schloss: nur per Storno des Belegs änderbar (GoBD).
+- **Aufgeteilte Buchungen** (Entscheidung vom 11.12.2026, §5 `buchungspositionen`): Die Zeile zeigt den Gesamtbetrag; neben
+  der Beschreibung ein dezenter Umschalter mit Pfeil „3 Positionen“ (Knopf, `aria-expanded`, per Tastatur bedienbar).
+  Aufgeklappt stehen darunter eingerückte Unterzeilen mit Text und Betrag (gleiche Vorzeichen-Anzeige wie die Zeile, echtes
+  Minus „−“, gedämpft, ohne Aktionen beim Überfahren). Geladen werden die Positionen aller sichtbaren Buchungen mit **einer**
+  Abfrage (`ladeBuchungen`), nicht je Zeile; die Suche findet auch Positionstexte. Nicht bei Zahlungen mit eigenem Beleg
+  (deren Positionen stehen auf dem Beleg).
 - Unter der Tabelle nur die Anzahl („142 Einträge“). Summen und Diagramme stehen in der Auswertung.
 - Leerer Zustand: „Noch nichts im Zeitraum – oben rechts **+ Erfassen** oder ein Beleg-PDF aufs Fenster ziehen.“
 
@@ -905,9 +992,25 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
 4. Zahlungsdatum (Standard heute), Beleg-Nr., Beschreibung, **Wer**: bei Einnahmen **Kunde** (Vorschläge „Name · K-0012“, bei gleichem
    Namen Nachfrage, §6.8; ein neuer Name legt einen Kunden an), bei Ausgaben **Geschäft** (Freitext mit Vorschlägen aus bisherigen Ausgaben, z. B. „Aral Tankstelle“).
    „Mehr Optionen“: Privatanteil in %.
+   **Beschreibung mit Vorschlägen** (Entscheidung vom 11.12.2026, Vorschlagsfeld wie die Liste der Suche, ↑/↓, ↩, Esc schließt
+   nur die Liste): zuerst die passenden **Posten** der Art (§5, markiert, mit Kategorie, Geschäft, Betrag), danach frühere
+   Beschreibungen derselben Art (ohne Dopplungen, häufigste und jüngste zuerst, begrenzt); leeres Feld zeigt beim Fokus alle
+   Posten in ihrer Reihenfolge. Ein **Posten** setzt die Beschreibung genau auf seinen Text und füllt – nur wenn er sie hat –
+   Kategorie (solange nicht selbst gewählt, beim Bearbeiten nie), Geschäft (leeres Feld oder das eines vorher gewählten
+   Postens) und Betrag (nur ein leeres Feld, ein eingetragener Betrag wird nie überschrieben). Eine frühere Beschreibung
+   übernimmt nur den Text (wie Tippen: Stichworte schlagen ggf. die Kategorie vor). Am Ende „„…“ als Posten merken“, solange
+   es den Text noch nicht als Posten gibt: legt ihn mit der aktuellen Kategorie und (bei Ausgaben) dem Geschäft ohne Betrag
+   an (Toast, im Protokoll). Bei „Beleg erstellen“ schlagen die **Positionstexte** die Einnahme-Posten vor (danach die
+   bisherigen Positionstexte); ein Posten setzt den Text und, wenn er einen Betrag hat und der Einzelpreis leer ist, den
+   Einzelpreis – ebenso in der Beleg-Maske (Rechnung, Angebot, Quittung mit Positionen). Logik in `lib/posten.ts` (Vitest).
 5. **Bezahlt per:** drei Kacheln **Bar · Überweisung (auch Karte) · PayPal**.
 6. **Beleg** – abhängig vom Typ:
-   - **Ausgabe:** Dropzone mit Erkennung (s. u.) oder „Kein Beleg? ⇒ Eigenbeleg erstellen“.
+   - **Ausgabe:** Dropzone mit Erkennung (s. u.) oder „Kein Beleg? ⇒ Eigenbeleg erstellen“. Darunter das Häkchen
+     **„Papierbeleg abgeheftet“** (Entscheidung vom 11.12.2026, §5 Regeln) mit dem dezenten Hinweis, dass digital
+     erhaltene Rechnungen (PDF per E-Mail, E-Rechnung) als Datei anzuhängen sind – ein Ausdruck reicht nicht (GoBD).
+     Gesetzt oder mit eingetragener Beleg-Nr. entfällt die Warnung „Ohne Beleg fehlt der Nachweis …“ (dieselbe Regel
+     `fehltBeleg` wie die Liste). Bei festgeschriebenen Ausgaben bleibt das Häkchen bedienbar und speichert sofort
+     (`papierbeleg_setzen`, Toast „Papierbeleg vermerkt (im Protokoll)“); bei stornierten Einträgen fehlt es.
    - **Einnahme:** Abschnitt „Beleg zum Ertrag“ (Beschriftung wie im Prototyp) mit drei Wegen: **Beleg erstellen** (Standard) ·
      **Offene Rechnung zuordnen** · **Ohne eigenen Beleg**. Bei „Beleg erstellen“ wählt man nur die **Art: Quittung | Rechnung**
      (Vorauswahl aus Einstellungen → Belege, Standard Quittung; bei Rechnung zusätzlich „bereits bezahlt | noch offen“),
@@ -922,6 +1025,17 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      Autoreinigung einzeln), darunter groß der **Gesamtbetrag** (nur Anzeige, mit „umsatzsteuerfrei nach § 19 UStG“ bzw. den
      Steuerzeilen). Gebucht wird der Gesamtbetrag (Summe in ganzen Cent); ein zweites Betragsfeld gibt es nicht, das Feld
      „Beschreibung“ entfällt. Bei „Offene Rechnung zuordnen“, „Nur buchen“ und Ausgaben bleiben Betragsfeld und Beschreibung.
+     Bei „Nur buchen“ bzw. „Ohne eigenen Beleg“ und bei Ausgaben lässt sich der Betrag optional **aufteilen** (Entscheidung
+     vom 11.12.2026, §5 `buchungspositionen`): unter dem Betrag der dezente Link „In Positionen aufteilen“ ⇒ an Stelle des
+     Betragsfelds eine Positionen-Liste nur mit **Text und Betrag** je Zeile (hinzufügen/entfernen/umsortieren,
+     `PositionenEditor` mit `ohneMenge`), darunter groß der Gesamtbetrag (nur Anzeige; gebucht wird er). Wechsel ohne
+     Verlust (`lib/buchungspositionen.ts`): der Betrag wird die erste Position (Text = Beschreibung, solange eine dasteht),
+     dazu eine leere zweite Zeile; „Zu einem Betrag zusammenfassen“ schreibt die Summe zurück ins Betragsfeld. Die
+     **Beschreibung bleibt**; ist sie leer, entsteht sie beim Speichern aus den Positionen („Schrauben und 2 weitere“, wie
+     der Buchungstext eines Belegs). Positionstexte schlagen die Posten der passenden Art vor (ein Posten mit Betrag füllt
+     einen leeren Zeilenbetrag). Fehler stehen am Betrag, der Fokus springt in die erste leere Zeile. Beim Bearbeiten
+     erscheinen gespeicherte Positionen wieder, bei gesperrten Buchungen nur lesend. Wechsel zu „Beleg erstellen“ übernimmt
+     sie als Belegpositionen (Menge 1); die Belegerkennung liefert keine Positionen.
      **Wechsel ohne Verlust** (`lib/ertrag.ts` `zuPositionen`/`betragAusPositionen`): Betrag ⇒ Positionen: der Betrag wird
      Preis der einzigen Position (Menge 1; die Beschreibung ihr Text, solange sie keinen hat), mehrere Positionen kommen
      unverändert zurück; Positionen ⇒ Betragsfeld: dort steht ihre Summe, die Positionen bleiben im Zustand und sind beim
@@ -1210,10 +1324,17 @@ Unterreiter (wie im Prototyp): **EÜR · Wareneingangsbuch · Kleinunternehmer �
 
 Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quittung; gilt auch als Vorauswahl für vorbereitete
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
-PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Nummernkreise**
+PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, **Posten**, EÜR-Zuordnung) · **Nummernkreise**
 (Schalter für die automatische Vergabe, Muster mit Vorschau; Suche findet auch „Belegnummern“. Entscheidung vom 30.11.2026: kurzer Name wie in Lexware Office und sevDesk, „Belegnummern & Nummernkreise“ wurde in der Seitenleiste abgeschnitten) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. kein Tectonic mehr: der Satz mit Typst ist eingebaut, PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
 laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen: §3.2).
+
+**Posten** (Entscheidung vom 11.12.2026; Bereich **Steuern**, eigene Karte direkt nach den Kategorien – kein neuer Bereich,
+die Seitenleiste bleibt wie am 30.11.2026 festgelegt): Liste getrennt nach Ausgaben und Einnahmen mit Text, Kategorie,
+Geschäft (nur Ausgaben) und Betrag; „Posten für Ausgaben“ / „Posten für Einnahmen“ anlegen, bearbeiten (die Art steht nach
+dem Anlegen fest), löschen (Toast mit „Rückgängig“), mit ↑/↓ umsortieren – die Reihenfolge ist die der Vorschläge bei leerem
+Feld. Alles im Protokoll (§5). Über ⌘K auffindbar (Posten, Vorlage, Beschreibung, wiederkehrend, Textbaustein). Hinweis in der
+Karte: Ändern oder Löschen betrifft nur künftige Einträge.
 
 **Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
 automatisch gespeichert“ (Entscheidung vom 30.11.2026).
@@ -2429,7 +2550,8 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      (ohne Protokoll je Zeile, nichts festgeschrieben). Tectonic: `src-tauri/src/tectonic.rs` (`tectonic_finden` in der
      Reihenfolge aus §3.1, für `compile_latex` wiederverwendbar; `tectonic_suchen`, `tectonic_pfad_pruefen`,
      `tectonic_pruefen` mit `--version` und Zeitlimit), eigener Pfad in `einstellungen['tectonic_pfad']`
-- **Nächste Migration:** `0016` (`0015` = `kunden_loeschen_storno`: Trigger erlaubt `rechnungen.kunde_id` Wert ⇒ NULL nur an stornierten Belegen und Stornobelegen, §5, §2.10; `0014` = `vorlagen_abschnitte`; `0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
+- **Nächste Migration:** `0017` (`0016` = `papier_posten_positionen`: neue Tabellen `papierbelege`, `posten` und
+  `buchungspositionen` samt Index und GoBD-Triggern, §5, noch nicht ausgeliefert; `0015` = `kunden_loeschen_storno`: Trigger erlaubt `rechnungen.kunde_id` Wert ⇒ NULL nur an stornierten Belegen und Stornobelegen, §5, §2.10; `0014` = `vorlagen_abschnitte`; `0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
 - **Phase 1 abgeschlossen.** Weiter mit **Phase 2** in Teilen (je ein PR): 1. Diagramm-Komponenten (§9.6, §9.5) ·
   2. Auswertung mit großem Umschalter + Überblick (§6.9.1) · 3. Liquidität (§6.9.2) · 4. Suche/Befehlspalette ⌘K (§6.2)
 - **Phase 2 in Teilen:**

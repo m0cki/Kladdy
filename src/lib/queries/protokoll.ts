@@ -8,7 +8,8 @@
 import { ausfuehren, zeitstempel, type SqlWert } from '../db';
 
 /** 'geloescht' (Migration 0006): Kunde ohne Bezüge gelöscht (§2.10) bzw. Planposten/wiederkehrender Posten gelöscht
- *  (Planungsdaten, §6.9.2), nur über Rust (kunden.rs, liquiditaet.rs), alt = ganze Zeile. */
+ *  (Planungsdaten, §6.9.2), über Rust (kunden.rs, liquiditaet.rs); Posten-Vorlage gelöscht (Eingabehilfe, §6.10,
+ *  queries/posten.ts). alt = ganze Zeile. */
 export type ProtokollAktion = 'neu' | 'geaendert' | 'storniert' | 'geloescht_entwurf' | 'geloescht';
 
 /** Tabellen mit INTEGER-ID (protokoll.datensatz_id ist INTEGER NOT NULL). */
@@ -23,7 +24,11 @@ export type ProtokollTabelleId =
   | 'anlagen'
   | 'planposten'
   | 'wiederkehrend'
-  | 'vorlagen';
+  | 'vorlagen'
+  /** Vermerk „Papierbeleg abgeheftet“ (Migration 0016): datensatz_id = buchung_id, nur über Rust (papierbelege.rs) */
+  | 'papierbelege'
+  /** Posten-Vorlagen für Beschreibungen (Migration 0016, Eingabehilfe), aus queries/posten.ts */
+  | 'posten';
 
 /** Stammdaten mit Textschlüssel (Migration 0003): datensatz_id = 0, Schlüssel in protokoll.schluessel,
  *  z. B. 'firma' (einstellungen), '2026' (steuer_parameter und euer_zuordnung: Jahr), 'rechnung' (nummernkreise). */

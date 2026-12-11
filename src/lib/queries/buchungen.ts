@@ -1,17 +1,21 @@
 /* Ein- & Ausgänge: Lesen per SQL, Schreiben NUR über Rust-Commands (Transaktion, Nummernvergabe, Protokoll, GoBD-Prüfungen).
  * - ladeBuchungen: Zeilen eines Zeitraums nach Zahlungsdatum. Storno-Gegenbuchungen selbst werden nicht gezeigt,
- *   das Original trägt `storniert = 1`.
+ *   das Original trägt `storniert = 1`. Dazu die Positionen (Tabelle buchungspositionen) aller dieser Zeilen in EINER
+ *   weiteren Abfrage, zugeordnet über positionenZuordnen (lib/buchungspositionen.ts).
  * - ladeOhneBelegAnzahl: Zähler in der Seitenleiste (§6.1) – gleiche Regel wie fehltBeleg() in lib/buchungen.ts.
- * - buchungAnlegen / buchungAendern / buchungStornieren / buchungLoeschbar / buchungLoeschen: invoke; Fehler kommen als
- *   deutscher Text. */
+ * - buchungAnlegen / buchungAendern / buchungStornieren / buchungLoeschbar / buchungLoeschen / papierbelegSetzen:
+ *   invoke; Fehler kommen als deutscher Text. */
 import { invoke } from '@tauri-apps/api/core';
 import { abfrage, eine } from '../db';
 import type { BuchungDaten, BuchungZeile, KategorieWahl, KundeKurz } from '../buchungen';
+import { positionenZuordnen, type GeladenePosition } from '../buchungspositionen';
 
 /** Festgeschrieben: Spalte gesetzt oder Zahlungsdatum bis zum letzten festgeschriebenen Tag. */
 const FEST = `(b.festgeschrieben = 1 OR b.zahlungsdatum <= COALESCE((SELECT MAX(bis_datum) FROM festschreibungen), ''))`;
 const STORNIERT = `EXISTS (SELECT 1 FROM buchungen s WHERE s.storno_von_id = b.id)`;
 const BELEGE = `(SELECT COUNT(*) FROM belege be WHERE be.buchung_id = b.id)`;
+/** Vermerk „Papierbeleg abgeheftet“ (Tabelle papierbelege, Migration 0016) */
+const PAPIER = `EXISTS (SELECT 1 FROM papierbelege pb WHERE pb.buchung_id = b.id)`;
 
 const ZEILE_SQL = `
   SELECT b.id, b.nummer, b.typ, b.zahlungsdatum, b.belegdatum, b.betrag_cent, b.privatanteil_prozent, b.kategorie_id,
@@ -20,31 +24,51 @@ const ZEILE_SQL = `
          b.belegnummer, b.beschreibung, b.rechnung_id, r.nummer AS rechnung_nummer, b.storno_von_id,
          ${BELEGE} AS belege_anzahl,
          CASE WHEN ${STORNIERT} THEN 1 ELSE 0 END AS storniert,
-         CASE WHEN ${FEST} THEN 1 ELSE 0 END AS festgeschrieben
+         CASE WHEN ${FEST} THEN 1 ELSE 0 END AS festgeschrieben,
+         CASE WHEN ${PAPIER} THEN 1 ELSE 0 END AS papier
     FROM buchungen b
     JOIN kategorien k ON k.id = b.kategorie_id
     LEFT JOIN kunden ku ON ku.id = b.kunde_id
     LEFT JOIN rechnungen r ON r.id = b.rechnung_id`;
 
-/** Zeilen mit Zahlungsdatum von–bis, neueste zuerst. */
-export const ladeBuchungen = (von: string, bis: string): Promise<BuchungZeile[]> =>
-  abfrage<BuchungZeile>(
-    `${ZEILE_SQL}
-     WHERE b.storno_von_id IS NULL AND b.zahlungsdatum BETWEEN $1 AND $2
-     ORDER BY b.zahlungsdatum DESC, b.id DESC`,
-    [von, bis],
-  );
+const POSITIONEN_SQL = `
+  SELECT p.buchung_id, p.text, p.betrag_cent FROM buchungspositionen p JOIN buchungen b ON b.id = p.buchung_id`;
 
-/** Eine Zeile (zum Bearbeiten), null wenn es sie nicht (mehr) gibt. */
-export const ladeBuchung = (id: number): Promise<BuchungZeile | null> =>
-  eine<BuchungZeile>(`${ZEILE_SQL} WHERE b.id = $1`, [id]);
+/** Zeilen mit Zahlungsdatum von–bis, neueste zuerst, samt ihren Positionen (zwei Abfragen, nicht eine je Zeile). */
+export async function ladeBuchungen(von: string, bis: string): Promise<BuchungZeile[]> {
+  const [zeilen, positionen] = await Promise.all([
+    abfrage<BuchungZeile>(
+      `${ZEILE_SQL}
+       WHERE b.storno_von_id IS NULL AND b.zahlungsdatum BETWEEN $1 AND $2
+       ORDER BY b.zahlungsdatum DESC, b.id DESC`,
+      [von, bis],
+    ),
+    abfrage<GeladenePosition>(
+      `${POSITIONEN_SQL}
+       WHERE b.storno_von_id IS NULL AND b.rechnung_id IS NULL AND b.zahlungsdatum BETWEEN $1 AND $2
+       ORDER BY p.buchung_id, p.pos`,
+      [von, bis],
+    ),
+  ]);
+  return positionenZuordnen(zeilen, positionen);
+}
+
+/** Eine Zeile (zum Bearbeiten) samt Positionen, null wenn es sie nicht (mehr) gibt. */
+export async function ladeBuchung(id: number): Promise<BuchungZeile | null> {
+  const [zeile, positionen] = await Promise.all([
+    eine<BuchungZeile>(`${ZEILE_SQL} WHERE b.id = $1`, [id]),
+    abfrage<GeladenePosition>(`${POSITIONEN_SQL} WHERE p.buchung_id = $1 AND b.rechnung_id IS NULL ORDER BY p.pos`, [id]),
+  ]);
+  return zeile ? positionenZuordnen([zeile], positionen)[0] : null;
+}
 
 /** Anzahl der Zahlungen ohne Beleg (Zähler in der Seitenleiste). */
 export async function ladeOhneBelegAnzahl(): Promise<number> {
   const r = await eine<{ n: number }>(
     `SELECT COUNT(*) AS n FROM buchungen b
       WHERE b.storno_von_id IS NULL AND b.art = 'zahlung' AND b.rechnung_id IS NULL
-        AND NOT ${STORNIERT} AND ${BELEGE} = 0 AND TRIM(COALESCE(b.belegnummer, '')) = ''`,
+        AND NOT ${STORNIERT} AND ${BELEGE} = 0 AND TRIM(COALESCE(b.belegnummer, '')) = ''
+        AND NOT ${PAPIER}`,
   );
   return r?.n ?? 0;
 }
@@ -135,3 +159,7 @@ export const buchungLoeschbar = (id: number): Promise<Loeschbarkeit> => invoke<L
 
 /** Endgültig löschen (nur vor der Festschreibung, ohne ausgestellten Beleg; ein Storno-Paar gemeinsam) – Rust prüft erneut. */
 export const buchungLoeschen = (id: number): Promise<LoeschErgebnis> => invoke<LoeschErgebnis>('buchung_loeschen', { id });
+
+/** Vermerk „Papierbeleg abgeheftet“ einer Ausgabe setzen oder entfernen – auch bei festgeschriebenen Buchungen, die
+ *  Buchung selbst bleibt unverändert (src-tauri/src/papierbelege.rs, mit Protokoll). true = es hat sich etwas geändert. */
+export const papierbelegSetzen = (id: number, papier: boolean): Promise<boolean> => invoke<boolean>('papierbeleg_setzen', { id, papier });

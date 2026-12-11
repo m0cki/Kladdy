@@ -128,6 +128,13 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
     bereich: 'steuern',
     keywords: ['archivieren', 'archiviert', 'einblenden', 'ausblenden', 'optional', 'AfA', 'Abschreibung', 'Bewirtung', 'Geschenke', 'Homeoffice'],
   },
+  {
+    id: 'posten',
+    label: 'Posten (Vorlagen für Beschreibungen)',
+    bereich: 'steuern',
+    keywords: ['Posten', 'Vorlage', 'Beschreibung', 'wiederkehrend', 'Textbaustein', 'Standardbetrag', 'Positionen'],
+  },
+  { id: 'posten-neu', label: 'Posten hinzufügen', bereich: 'steuern', keywords: ['neuer Posten', 'anlegen', 'Vorlage', 'Textbaustein'] },
   { id: 'euer-zuordnung', label: 'EÜR-Zuordnung pro Jahr', bereich: 'steuern', keywords: ['EÜR', 'Anlage EÜR', 'Zeile', 'Zeilennummer', 'ELSTER'] },
   { id: 'euer-jahr', label: 'EÜR-Zuordnung: Jahr anlegen', bereich: 'steuern', keywords: ['neues Jahr', 'EÜR', 'kopieren'] },
   /* Nummernkreise (§5, §6.10) */

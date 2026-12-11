@@ -4,6 +4,7 @@
 mod atomar;
 mod belege;
 mod buchungen;
+mod buchungspositionen;
 mod datenbank;
 mod datenpruefung;
 // Demo-Daten nur in der Entwicklung (`npm run tauri dev`): im Release-Build gibt es weder Modul noch Commands.
@@ -15,6 +16,7 @@ mod liquiditaet;
 #[cfg(test)]
 mod migrationsschutz;
 mod nummern;
+mod papierbelege;
 mod pdf_cache;
 mod rechnungen;
 mod sicherungen;
@@ -159,6 +161,7 @@ pub fn run() {
             buchungen::buchung_stornieren,
             buchungen::buchung_loeschbar,
             buchungen::buchung_loeschen,
+            papierbelege::papierbeleg_setzen,
             belege::beleg_pruefen,
             belege::beleg_anhaengen,
             belege::beleg_oeffnen,

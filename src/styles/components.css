@@ -628,6 +628,11 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 7px; }
 .kat-akt { white-space: nowrap; }
 .kat-form { display: flex; flex-direction: column; gap: 14px; padding: 16px; border-radius: var(--radius); border: 1px solid var(--accent-line); background: var(--surface-2); }
 .kat-form .input:not(:focus) { background: var(--surface); }
+.kat-form .select:not(:focus) { background: var(--surface); }
+/* Posten (Einstellungen › Steuern, Posten.tsx): Text mit Kategorie darunter */
+.posten-text { display: flex; flex-direction: column; min-width: 0; }
+.posten-text b { font-weight: 600; }
+.posten-text small { color: var(--muted); font-size: .74rem; }
 .kat-form-titel { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: .9rem; font-weight: 650; }
 .kat-schalter { align-self: end; padding-bottom: 6px; }
 .kat-wahl { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -695,3 +700,17 @@ input[type="range"]:not(.hue) { box-shadow: inset 0 0 0 1px var(--border-strong)
 .sich-tabelle .fin-table th, .sich-tabelle .fin-table td { padding-left: 10px; padding-right: 10px; }
 .sich-tabelle .fin-table th:first-child, .sich-tabelle .fin-table td:first-child { padding-left: 0; }
 .sich-tabelle .fin-table th:last-child, .sich-tabelle .fin-table td:last-child { padding-right: 0; }
+
+/* Vorschlagsfeld (components/ui/Vorschlagsfeld.tsx): Eingabe mit Liste wie die Suche (.sd), direkt unter dem Feld.
+ * Posten sind mit Lesezeichen und Marke hervorgehoben, frühere Eingaben schlicht, „als Posten merken“ als Aktion. */
+.vf { position: relative; min-width: 0; }
+.vf > .input { width: 100%; }
+.sd.vf-liste { top: calc(100% + 4px); left: 0; right: 0; max-height: 320px; z-index: 30; opacity: 1; transform: none; pointer-events: auto; }
+.vf-liste .sd-item { gap: 10px; padding: 7px 10px; }
+.vf-liste .sd-name { font-weight: 500; }
+.vf-liste .vf-posten .sd-name { font-weight: 600; }
+.vf-liste .vf-posten > .ic { color: var(--accent-text); }
+.vf-liste .vf-merken { color: var(--text-2); }
+.vf-liste .vf-merken > .ic { color: var(--accent-text); }
+.vf-marke { font-size: .68rem; font-weight: 600; padding: 1px 7px; border-radius: 99px; color: var(--accent-text); background: var(--accent-soft); border: 1px solid var(--accent-line); white-space: nowrap; }
+.vf-liste .sd-foot { padding: 6px 10px 2px; }
