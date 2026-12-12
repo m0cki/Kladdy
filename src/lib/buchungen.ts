@@ -6,6 +6,7 @@
 import { beschreibungAus, positionenPruefen, positionenSchluessel, type BuchungsPosition } from './buchungspositionen';
 import { anteil, formatBetrag, parseBetrag } from './money';
 import type { PositionFormular } from './rechnungen';
+import { istStornoPaar } from './stornierte';
 import { normalize, normalizeWithMap } from './suche';
 import { istDatum, zeitraumAusParams, zeitraumParams, type ZeitraumModus } from './zeitraum';
 
@@ -138,12 +139,18 @@ export interface Filter {
   kategorien: readonly number[];
   zahlungsart: Zahlungsart | 'alle';
   ohneBeleg: boolean;
+  /** „Stornierte anzeigen“ (Entscheidung vom 12.12.2026): aus ⇒ stornierte Buchungen samt Gegenbuchung ausgeblendet */
+  stornierte: boolean;
 }
 
-export const LEERER_FILTER: Filter = { typ: 'alle', q: '', kategorien: [], zahlungsart: 'alle', ohneBeleg: false };
+export const LEERER_FILTER: Filter = { typ: 'alle', q: '', kategorien: [], zahlungsart: 'alle', ohneBeleg: false, stornierte: false };
+
+/** Filter im Popover auf den Ausgangszustand (Typ-Tab und Suche bleiben). */
+export const ohneErweitert = (f: Filter): Filter => ({ ...f, kategorien: [], zahlungsart: 'alle', ohneBeleg: false, stornierte: false });
 
 /** Anzahl der Filter im Popover (für das Bläschen am „Filter“-Knopf). */
-export const anzahlErweitert = (f: Filter): number => f.kategorien.length + (f.zahlungsart !== 'alle' ? 1 : 0) + (f.ohneBeleg ? 1 : 0);
+export const anzahlErweitert = (f: Filter): number =>
+  f.kategorien.length + (f.zahlungsart !== 'alle' ? 1 : 0) + (f.ohneBeleg ? 1 : 0) + (f.stornierte ? 1 : 0);
 
 const betragSuchtext = (cent: number) => {
   const de = formatBetrag(cent, { waehrung: false, vorzeichen: 'nie' });
@@ -168,7 +175,7 @@ export const heuhaufen = (b: BuchungZeile): string =>
     ].join(' '),
   );
 
-type Teil = 'typ' | 'kat' | 'za' | 'ob';
+type Teil = 'typ' | 'kat' | 'za' | 'ob' | 'st';
 
 /** Passt die Zeile zum Filter (ohne Suche)? `ohne` lässt einen Teil weg (für die Zähler im Popover und an den Tabs). */
 function passt(b: BuchungZeile, f: Filter, ohne?: Teil): boolean {
@@ -176,7 +183,8 @@ function passt(b: BuchungZeile, f: Filter, ohne?: Teil): boolean {
     (ohne === 'typ' || f.typ === 'alle' || b.typ === f.typ) &&
     (ohne === 'kat' || !f.kategorien.length || f.kategorien.includes(b.kategorie_id)) &&
     (ohne === 'za' || f.zahlungsart === 'alle' || b.zahlungsart === f.zahlungsart) &&
-    (ohne === 'ob' || !f.ohneBeleg || fehltBeleg(b))
+    (ohne === 'ob' || !f.ohneBeleg || fehltBeleg(b)) &&
+    (ohne === 'st' || f.stornierte || !istStornoPaar(b))
   );
 }
 
@@ -189,6 +197,8 @@ export interface ListenErgebnis {
   proKategorie: Map<number, number>;
   /** „N ohne Beleg“ (passend zu Suche und übrigen Filtern) */
   ohneBeleg: number;
+  /** wegen „Stornierte anzeigen“ = aus nicht gezeigte Zeilen, die sonst zu allen Filtern passen würden */
+  ausgeblendet: number;
 }
 
 /** Neueste zuerst; am selben Tag die zuletzt erfasste oben. */
@@ -201,7 +211,9 @@ export function filtere(alle: readonly BuchungZeile[], f: Filter): ListenErgebni
   const tabs: Record<TypFilter, number> = { alle: 0, einnahme: 0, ausgabe: 0 };
   const proKategorie = new Map<number, number>();
   let ohneBeleg = 0;
+  let ausgeblendet = 0;
   for (const b of basis) {
+    if (!f.stornierte && istStornoPaar(b) && passt(b, f, 'st')) ausgeblendet += 1;
     if (passt(b, f, 'typ')) {
       tabs[b.typ] += 1;
       tabs.alle += 1;
@@ -210,13 +222,16 @@ export function filtere(alle: readonly BuchungZeile[], f: Filter): ListenErgebni
     if (passt(b, f, 'ob') && fehltBeleg(b)) ohneBeleg += 1;
   }
   const zeilen = basis.filter((b) => passt(b, f)).sort(neuesteZuerst);
-  return { zeilen, tabs, proKategorie, ohneBeleg };
+  return { zeilen, tabs, proKategorie, ohneBeleg, ausgeblendet };
 }
+
+/** Stehen im Zeitraum nur stornierte Einträge? (leerer Zustand: „Filter › Stornierte anzeigen“) */
+export const nurStornierte = (alle: readonly BuchungZeile[]): boolean => alle.length > 0 && alle.every(istStornoPaar);
 
 /* ---------- Filter aus der Adresse (Sprung aus der Auswertung): ?typ=einnahme&ohne-beleg=1&modus=monat&anker=… ---------- */
 
 export interface ListenVorgabe {
-  /** neuer Filter: leer bis auf Typ und „nur ohne Beleg“ */
+  /** neuer Filter: leer bis auf Typ und „nur ohne Beleg“ („Stornierte anzeigen“ setzt die Seite aus dem Gerätewert) */
   filter: Filter;
   zeitraum: { modus: ZeitraumModus; anker: string } | null;
 }

@@ -964,8 +964,17 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
   (`flex: 1 1 0`), so steht der Zeitraum in der Mitte. Wird der Kopf zu schmal (Container-Query < 960 px), rutscht der
   Zeitraum in eine eigene Zeile unter den Titel; „+ Erfassen“ bleibt rechts oben.
 - **Klebrige Filterleiste in einer Zeile:** Tabs Alle/Einnahmen/Ausgaben (mit Zählern, dieselben Wörter wie die Summenzeile) · Suche · „Filter“-Knopf (Popover:
-  Kategorie, Zahlungsweg Bar/Überweisung/PayPal, nur ohne Beleg). Aktive Filter als entfernbare Chips darunter. Hinweis-Link
+  Kategorie, Zahlungsweg Bar/Überweisung/PayPal, nur ohne Beleg, **„Stornierte anzeigen“**). Aktive Filter als entfernbare Chips darunter. Hinweis-Link
   „3 ohne Beleg“ (filtert genau diese).
+- **„Stornierte anzeigen“** (Entscheidung vom 12.12.2026): Schalter im Filter-Popover, **Standard aus**, je Gerät gemerkt
+  (`localStorage` `kladdy.buchungen.stornierteAnzeigen`, '0'/'1'). Aus ⇒ stornierte Buchungen samt Storno-Gegenbuchung
+  ausgeblendet (`istStornoPaar` in `lib/stornierte.ts`, auch bei der Suche); an ⇒ wie bisher durchgestrichen in der Liste
+  und Chip „mit Stornierten“ bei den aktiven Filtern. Tab-Zähler, Anzahl, „N ohne Beleg“ und Summenzeile passen zur
+  sichtbaren Liste (die Summen zählen stornierte Paare ohnehin nicht). Sind Einträge ausgeblendet, steht unter der Tabelle
+  dezent „· 2 stornierte ausgeblendet“ als Link, der den Schalter einschaltet; stehen im Zeitraum nur Stornierte, sagt der
+  leere Zustand „Nur stornierte Einträge in Oktober 2026 – Filter › Stornierte anzeigen“ (mit Knopf).
+- **Filter-Knopf und Chips** sind eine gemeinsame Komponente (`components/ui/Filter.tsx`, Klassen `.flt-*`) für
+  Ein- & Ausgänge, Belege (§6.6) und Kunden (§6.8); die Logik steht je Seite in `lib/`.
 - **Tabelle** (`table-layout: fixed`, Zeilenhöhe ~46 px, neueste zuerst): Datum · **Beleg-Nr.** (mono; QU/RE als Link auf den
   Beleg, 📎 wenn Datei vorhanden, dezent „Papier“ bei „Papierbeleg abgeheftet“ (Entscheidung vom 11.12.2026, §5),
   „fehlt“-Badge; Belegnummer oder „Papier“ zählen nicht als „ohne Beleg“) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
@@ -979,7 +988,7 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
   Minus „−“, gedämpft, ohne Aktionen beim Überfahren). Geladen werden die Positionen aller sichtbaren Buchungen mit **einer**
   Abfrage (`ladeBuchungen`), nicht je Zeile; die Suche findet auch Positionstexte. Nicht bei Zahlungen mit eigenem Beleg
   (deren Positionen stehen auf dem Beleg).
-- Unter der Tabelle nur die Anzahl („142 Einträge“). Summen und Diagramme stehen in der Auswertung.
+- Unter der Tabelle nur die Anzahl („142 Einträge“, ggf. „· 2 stornierte ausgeblendet“) und die schlanke Summenzeile. Diagramme stehen in der Auswertung.
 - Leerer Zustand: „Noch nichts im Zeitraum – oben rechts **+ Erfassen** oder ein Beleg-PDF aufs Fenster ziehen.“
 
 ### 6.4 Erfassen-Schublade (von rechts, 520 px)
@@ -1142,12 +1151,21 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   dafür. „Offen“ = offene Rechnungen plus für geplante Termine vorbereitete Belege; „Bezahlt“ = bezahlte Rechnungen,
   Quittungen und gebuchte Eigenbelege; Entwürfe, Angebote und Stornos nur unter „Alle“. Spalten: Nr. · Art · Kunde · Betreff ·
   Datum · Fällig/Zahlung · Betrag · Status; Kunde als Text; unten nur die Anzahl.
-- **„Stornierte ausblenden“:** kleiner Schalter rechts in der Reiterleiste, **Standard an**, je Gerät gemerkt
-  (`localStorage` `kladdy.belege.stornierteAus`, '0'/'1'). Blendet stornierte Belege, Stornobelege und Scans mit
-  stornierter Buchung aus (Status 'storniert' bzw. Art `storno`, `istStorniertZeile` in `lib/rechnungen.ts`); die Zähler an
-  den Reitern zählen sie dann nicht mit. Im Fuß steht dezent „2 stornierte Belege ausgeblendet“ (nur Text, Zeitraum und
-  Reiter wie die Liste; der Fuß hat keine Summen, die sich verschieben könnten). Die Suche ignoriert den Schalter und
-  findet auch Stornierte (wie Reiter und Zeitraum). Einen eigenen Filter „Storniert“ gibt es nicht.
+- **Filter** (Entscheidung vom 12.12.2026, ersetzt den freistehenden Schalter „Stornierte ausblenden“): derselbe
+  „Filter“-Knopf mit Popover und entfernbaren Chips wie in Ein- & Ausgänge (§6.3), rechts in der Reiterleiste. Inhalt:
+  **Art** (Rechnung, Quittung, Angebot, Eigenbeleg, Belegdatei (Scan); Stornobeleg nur bei „Stornierte anzeigen“, je mit
+  Zähler) · **Zahlungsweg** Bar/Überweisung/PayPal (bezahlte Rechnungen, Quittungen, Eigenbelege und Scans über ihre
+  Buchung) · **„Nur überfällige Rechnungen“** · **„Stornierte anzeigen“**. Logik `filtere`/`passtBelegFilter` in
+  `lib/rechnungen.ts`; die Reiter-Zähler und der Hinweis „Außerdem offen aus früheren Zeiträumen“ zählen mit den Filtern
+  (wie die Liste). Reiter, Zeitraum und Filter überleben den Seitenwechsel. Einen Kunde-Filter gibt es nicht (die Suche
+  findet Kunden).
+- **„Stornierte anzeigen“:** Schalter im Filter, **Standard aus**, je Gerät gemerkt (`localStorage`
+  `kladdy.belege.stornierteAnzeigen`, '0'/'1'; ohne neuen Wert gilt der alte Schalter `kladdy.belege.stornierteAus`:
+  nur wer dort bewusst ausgeschaltet hatte ('0'), sieht die Stornierten weiter). Aus ⇒ stornierte Belege, Stornobelege
+  und Scans mit stornierter Buchung ausgeblendet (Status 'storniert' bzw. Art `storno`, `istStorniertZeile` in
+  `lib/rechnungen.ts`); die Zähler an den Reitern zählen sie dann nicht mit. Im Fuß steht dezent „· 2 stornierte
+  ausgeblendet“ als Link, der den Schalter einschaltet; stehen im Zeitraum nur Stornierte, sagt das der leere Zustand
+  (mit Knopf „Stornierte anzeigen“). Die Suche ignoriert den Schalter und findet auch Stornierte (wie Reiter und Zeitraum).
 - **Belegdateien in der Liste (Art „Scan“):** Belege ist der Ort zum Erstellen **und** zum Wiederfinden der abgelegten
   Dateien. Jede Zeile aus `belege`, die **nicht** zu einem Kladdy-Beleg gehört, erscheint als eigene Zeile: ausgeschlossen
   sind Dateien mit `rechnung_id` (das abgelegte PDF eines ausgestellten Belegs – Art `rechnung_pdf`, hängt zusätzlich an

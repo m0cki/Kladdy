@@ -714,3 +714,46 @@ input[type="range"]:not(.hue) { box-shadow: inset 0 0 0 1px var(--border-strong)
 .vf-liste .vf-merken > .ic { color: var(--accent-text); }
 .vf-marke { font-size: .68rem; font-weight: 600; padding: 1px 7px; border-radius: 99px; color: var(--accent-text); background: var(--accent-soft); border: 1px solid var(--accent-line); white-space: nowrap; }
 .vf-liste .sd-foot { padding: 6px 10px 2px; }
+
+/* ============ „Filter“-Knopf, Popover und aktive Filter (components/ui/Filter.tsx, Entscheidung vom 12.12.2026) ============
+   Eine Optik für Ein- & Ausgänge, Belege und Kunden (vorher nur Ein- & Ausgänge als .bu-filter/.bu-pop). */
+.flt { position: relative; flex: none; }
+.flt-btn { height: 34px; padding: 0 12px; border-radius: 10px; font-size: .82rem; }
+.flt-btn.on { border-color: var(--accent-line); background: var(--accent-soft); }
+.flt-badge { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; display: inline-grid; place-items: center; font-size: .72rem; font-weight: 750; background: var(--accent); color: var(--on-accent); font-variant-numeric: tabular-nums; }
+.flt-pop {
+  position: absolute; right: 0; top: calc(100% + 10px); z-index: 40; width: 320px; max-height: min(70vh, 640px); overflow-y: auto; padding: 6px 14px 12px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); animation: flt-pop .22s var(--ease) both;
+}
+@keyframes flt-pop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+.flt-sec { padding: 10px 0; border-bottom: 1px solid var(--border); }
+.flt-sec h4 { margin: 0 0 8px; font-size: .8rem; color: var(--text-2); font-weight: 650; }
+.flt-liste { display: flex; flex-direction: column; gap: 1px; }
+.flt-check { display: flex; align-items: center; gap: 9px; padding: 6px 8px; margin: 0 -8px; border-radius: 9px; cursor: pointer; font-size: .85rem; transition: background .15s, opacity .2s; }
+.flt-check:hover { background: var(--hover); }
+.flt-check input { width: 15px; height: 15px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.flt-check > .ic { width: 14px; height: 14px; color: var(--text-2); flex: none; }
+.flt-check span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flt-check small { color: var(--muted); font-size: .74rem; }
+.flt-check.zero { opacity: .45; }
+.flt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.flt-chips .chip { cursor: pointer; }
+.flt-chips .chip .ic { width: 13px; height: 13px; }
+.flt-chips .chip small { color: var(--muted); font-size: .7rem; }
+.flt-schalter { font-size: .85rem; cursor: pointer; }
+.flt-schalter small { display: block; font-size: .72rem; color: var(--muted); font-weight: 400; }
+.flt-schalter + .flt-schalter { margin-top: 10px; }
+.flt-foot { display: flex; align-items: center; justify-content: space-between; padding-top: 10px; }
+.flt-foot .link { font-size: .8rem; }
+.flt-foot .btn { padding: 7px 14px; }
+/* aktive Filter (zweite Zeile der Leiste, nur wenn nötig) */
+.flt-aktiv { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 2px 0; border-top: 1px solid var(--border); }
+.flt-aktiv-l { font-size: .72rem; color: var(--muted); font-weight: 600; margin-right: 2px; }
+.flt-aktiv .chip { cursor: pointer; padding: 3px 6px 3px 10px; }
+.flt-aktiv .chip .ic { width: 13px; height: 13px; }
+.flt-aktiv .chip > .ic:last-child { color: var(--muted); }
+.flt-aktiv .chip:hover > .ic:last-child { color: var(--text); }
+.flt-aktiv .link { font-size: .76rem; margin-left: 4px; }
+/* Hinweis im Tabellenfuß „· 2 stornierte ausgeblendet“ (Link schaltet „Stornierte anzeigen“ ein) */
+.link.flt-ausgeblendet { font-size: inherit; font-weight: 500; color: var(--muted); margin-left: 6px; }
+.link.flt-ausgeblendet:hover { color: var(--accent-text); }

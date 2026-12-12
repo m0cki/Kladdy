@@ -42,7 +42,7 @@ export const ladeBelegeZuBuchung = (buchungId: number): Promise<BelegZeile[]> =>
 export const ladeScans = (): Promise<ScanRoh[]> =>
   abfrage<ScanRoh>(
     `SELECT be.id, be.buchung_id, be.pfad, be.originalname, be.mime, be.erstellt_am,
-            b.nummer AS buchung_nummer, b.typ, b.betrag_cent, b.belegdatum, b.zahlungsdatum, b.belegnummer, b.beschreibung,
+            b.nummer AS buchung_nummer, b.typ, b.betrag_cent, b.belegdatum, b.zahlungsdatum, b.belegnummer, b.beschreibung, b.zahlungsart,
             COALESCE(ku.name, NULLIF(TRIM(b.lieferant), '')) AS gegenueber,
             CASE WHEN b.id IS NULL THEN 0
                  WHEN b.storno_von_id IS NOT NULL OR EXISTS (SELECT 1 FROM buchungen s WHERE s.storno_von_id = b.id) THEN 1

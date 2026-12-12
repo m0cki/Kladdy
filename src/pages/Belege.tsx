@@ -7,10 +7,10 @@
  * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js (renderListe); Logik in lib/rechnungen.ts. */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ArrowLeftRight, ArrowRight, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, FileText, Handshake, Info, Paperclip, Printer, ReceiptEuro, Search, Stamp, TriangleAlert, type LucideIcon } from 'lucide-react';
+import { ArrowLeftRight, ArrowRight, Blocks, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, ExternalLink, FileText, Funnel, Handshake, History, Info, Paperclip, Printer, ReceiptEuro, RotateCcw, ScanLine, Search, Stamp, TriangleAlert, type LucideIcon } from 'lucide-react';
 import { speichereQuelle } from '../lib/vorlagen/vorschau';
 import { pdfOeffnenFuer } from '../lib/belegaktionen';
-import { anzahlText } from '../lib/buchungen';
+import { ZAHLUNGSWEGE, anzahlText, zahlungswegName } from '../lib/buchungen';
 import { bearbeiten, erfassen } from '../lib/erfassen';
 import { istAusgestellt, naechsteFreieNummer, nummerText, OHNE_NR } from '../lib/numbering';
 import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
@@ -18,18 +18,22 @@ import { ladeScans } from '../lib/queries/belege';
 import { ladeBelege } from '../lib/queries/rechnungen';
 import {
   ART_NAME,
+  BELEG_FILTER_ARTEN,
+  LEERER_BELEG_FILTER,
   LISTEN_ZEITRAEUME,
   REITER,
   reiterAusAdresse,
   SORT_START,
+  anzahlBelegFilter,
   faelligText,
   filtere,
   istUeberfaellig,
   listenBetrag,
   listenZeitraum,
+  mitStornierten,
   statusSchluessel,
-  stornierteAusLaden,
-  stornierteAusMerken,
+  type BelegFilter,
+  type BelegFilterArt,
   type BelegZeile,
   type ListenArt,
   type ListenZeile,
@@ -39,10 +43,13 @@ import {
   type Sortierung,
 } from '../lib/rechnungen';
 import { SCAN_BADGE, scanArtTitel, scanBetrag, scanStatusTitel, scanZeile, type ScanZeile } from '../lib/scans';
+import { ausgeblendetText, stornierteAnzeigenLaden, stornierteAnzeigenMerken } from '../lib/stornierte';
 import { heute as heuteIso, verschiebe } from '../lib/zeitraum';
 import { datumText, type Belegart } from '../lib/vorlagen/dokument';
 import { useUi } from '../store/ui';
 import { EmptyState } from '../components/ui/EmptyState';
+import { AktiveFilter, FilterAbschnitt, FilterHaken, FilterKnopf, FilterSchalter, FilterWahl, type AktiverFilter } from '../components/ui/Filter';
+import { ZAHLUNGSWEG_ICON } from '../components/buchungen/Symbole';
 import { reveal } from '../components/ui/PageHead';
 import { Seg } from '../components/ui/Seg';
 import { DateiSymbol, belegAktion } from '../components/belege/BelegDateien';
@@ -57,15 +64,20 @@ export const ART_SYMBOL: Readonly<Record<ListenArt, LucideIcon>> = {
   storno: FileText,
 };
 
+/** Zeichen der Arten im Filter (Belegdatei: Scan) */
+const FILTER_SYMBOL: Readonly<Record<BelegFilterArt, LucideIcon>> = { ...ART_SYMBOL, scan: ScanLine };
+
 const zahl = (n: number) => new Intl.NumberFormat('de-DE').format(n);
 
-/* Reiter, Zeitraum und Sortierung überleben den Seitenwechsel (Modulvariablen wie im Prototyp); der Zeitraum beginnt
- * bei jedem Start mit dem aktuellen Jahr – die Nummernkreise zählen je Jahr (QU-2026-…), so steht die Liste lückenlos */
-let gemerkt: { reiter: Reiter; sortierung: Sortierung; modus: ListenZeitraumModus; anker: string } = {
+/* Reiter, Zeitraum, Sortierung und Filter überleben den Seitenwechsel (Modulvariablen wie im Prototyp); der Zeitraum
+ * beginnt bei jedem Start mit dem aktuellen Jahr – die Nummernkreise zählen je Jahr (QU-2026-…), so steht die Liste
+ * lückenlos. „Stornierte anzeigen“ gilt je Gerät (lib/stornierte.ts, Standard aus). */
+let gemerkt: { reiter: Reiter; sortierung: Sortierung; modus: ListenZeitraumModus; anker: string; filter: BelegFilter } = {
   reiter: 'alle',
   sortierung: { feld: 'datum', richtung: -1 },
   modus: 'jahr',
   anker: heuteIso(),
+  filter: { ...LEERER_BELEG_FILTER, stornierte: stornierteAnzeigenLaden(globalThis.localStorage, 'belege') },
 };
 
 type Daten = { zeilen: ListenZeile[]; naechste: Partial<Record<Belegart, string>> };
@@ -312,12 +324,12 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
   const [modus, setModus] = useState<ListenZeitraumModus>(gemerkt.modus);
   const [anker, setAnker] = useState(gemerkt.anker);
   const [q, setQ] = useState('');
-  // „Stornierte ausblenden“ (§6.6): je Gerät gemerkt, Standard an
-  const [stornierteAus, setStornierteAus] = useState(() => stornierteAusLaden(localStorage));
-  const stornierteUmschalten = (an: boolean) => {
-    setStornierteAus(an);
-    stornierteAusMerken(localStorage, an);
-  };
+  // Filter-Popover (§6.6); „Stornierte anzeigen“ je Gerät gemerkt, Standard aus
+  const [filter, setFilter] = useState<BelegFilter>(gemerkt.filter);
+  useEffect(() => {
+    stornierteAnzeigenMerken(globalThis.localStorage, 'belege', filter.stornierte);
+  }, [filter.stornierte]);
+  const stornierteZeigen = () => setFilter((x) => mitStornierten(x, true));
 
   // „Offen“ sortiert nach Fälligkeit (älteste überfällige zuerst), die anderen nach Nummer
   const waehleReiter = (r: Reiter) => {
@@ -337,13 +349,13 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
   }, [params]);
 
   useEffect(() => {
-    gemerkt = { reiter, sortierung, modus, anker };
-  }, [reiter, sortierung, modus, anker]);
+    gemerkt = { reiter, sortierung, modus, anker, filter };
+  }, [reiter, sortierung, modus, anker, filter]);
 
   const zr = listenZeitraum(modus, anker);
   const r = useMemo(
-    () => filtere(zeilen, { reiter, q, zeitraum: zr, sortierung, heute: h, stornierteAus }),
-    [zeilen, reiter, q, zr?.von, zr?.bis, sortierung, h, stornierteAus], // eslint-disable-line react-hooks/exhaustive-deps
+    () => filtere(zeilen, { reiter, q, zeitraum: zr, sortierung, heute: h, filter }),
+    [zeilen, reiter, q, zr?.von, zr?.bis, sortierung, h, filter], // eslint-disable-line react-hooks/exhaustive-deps
   );
   // überfällige Rechnungen, die filtere() bei der Standard-Sortierung vorne einreiht (Gruppenzeilen erklären das)
   const angeheftet =
@@ -369,8 +381,33 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
   const sortiere = (feld: SortFeld) =>
     setSortierung((s) => (s.feld === feld ? { feld, richtung: s.richtung === 1 ? -1 : 1 } : { feld, richtung: SORT_START[feld] }));
 
+  const nFilter = anzahlBelegFilter(filter) - (filter.stornierte ? 1 : 0);
   const leer = () => {
     if (q.trim()) return <EmptyState icon={Search} title="Nichts gefunden">{`Keine Belege zu „${q.trim()}“ – in keinem Zeitraum.`}</EmptyState>;
+    if (r.ausgeblendet > 0 && !nFilter)
+      return (
+        <EmptyState icon={History} title={zr ? `Nur stornierte Belege in ${zr.label}` : 'Nur stornierte Belege'}>
+          Sie sind ausgeblendet – Filter › Stornierte anzeigen.
+          <span className="row">
+            <button type="button" className="btn ghost" onClick={stornierteZeigen}>
+              <History />
+              Stornierte anzeigen
+            </button>
+          </span>
+        </EmptyState>
+      );
+    if (nFilter)
+      return (
+        <EmptyState icon={Funnel} title="Kein Beleg passt zu diesem Filter">
+          Filter lockern oder zurücksetzen.
+          <span className="row">
+            <button type="button" className="btn ghost" onClick={() => setFilter((x) => ({ ...LEERER_BELEG_FILTER, stornierte: x.stornierte }))}>
+              <RotateCcw />
+              Filter zurücksetzen
+            </button>
+          </span>
+        </EmptyState>
+      );
     if (reiter === 'offen')
       return (
         <EmptyState icon={Check} title="Nichts offen">
@@ -398,6 +435,56 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
       </EmptyState>
     );
   };
+
+  const aktiv: AktiverFilter[] = [];
+  for (const art of filter.arten) {
+    const Icon = FILTER_SYMBOL[art];
+    aktiv.push({
+      key: `a-${art}`,
+      inhalt: (
+        <>
+          <Icon />
+          {BELEG_FILTER_ARTEN.find((a) => a.value === art)?.label ?? art}
+        </>
+      ),
+      weg: () => setFilter((x) => ({ ...x, arten: x.arten.filter((a) => a !== art) })),
+    });
+  }
+  if (filter.zahlungsart !== 'alle') {
+    const Icon = ZAHLUNGSWEG_ICON[filter.zahlungsart];
+    aktiv.push({
+      key: 'za',
+      inhalt: (
+        <>
+          <Icon />
+          {zahlungswegName(filter.zahlungsart)}
+        </>
+      ),
+      weg: () => setFilter((x) => ({ ...x, zahlungsart: 'alle' })),
+    });
+  }
+  if (filter.ueberfaellig)
+    aktiv.push({
+      key: 'ue',
+      inhalt: (
+        <>
+          <TriangleAlert />
+          überfällig
+        </>
+      ),
+      weg: () => setFilter((x) => ({ ...x, ueberfaellig: false })),
+    });
+  if (filter.stornierte)
+    aktiv.push({
+      key: 'st',
+      inhalt: (
+        <>
+          <History />
+          mit Stornierten
+        </>
+      ),
+      weg: () => setFilter((x) => mitStornierten(x, false)),
+    });
 
   const nOffen = r.zeilen.length;
   const fussText = q.trim()
@@ -471,17 +558,66 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
               </span>
             ) : null}
           </div>
-          <label
-            className={`toggle-row bl-storno-aus ${r.ohneZeitraum ? 'off' : ''}`}
-            title={r.ohneZeitraum ? 'Die Suche findet auch stornierte Belege' : 'Stornierte Belege und Stornobelege nicht zeigen'}
-          >
-            <span>Stornierte ausblenden</span>
-            <span className="switch">
-              <input type="checkbox" checked={stornierteAus} onChange={(e) => stornierteUmschalten(e.target.checked)} />
-              <span />
-            </span>
-          </label>
+          <FilterKnopf anzahl={anzahlBelegFilter(filter)} onZuruecksetzen={() => setFilter(LEERER_BELEG_FILTER)}>
+            <FilterAbschnitt titel="Art">
+              <FilterHaken
+                optionen={BELEG_FILTER_ARTEN.filter((a) => a.value !== 'storno' || filter.stornierte).map((a) => {
+                  const Icon = FILTER_SYMBOL[a.value];
+                  return { value: a.value, label: a.label, vor: <Icon />, anzahl: r.proArt[a.value] };
+                })}
+                gewaehlt={filter.arten}
+                onUmschalten={(art) =>
+                  setFilter((x) => ({ ...x, arten: x.arten.includes(art) ? x.arten.filter((a) => a !== art) : [...x.arten, art] }))
+                }
+              />
+            </FilterAbschnitt>
+            <FilterAbschnitt titel="Zahlungsweg">
+              <FilterWahl
+                wert={filter.zahlungsart}
+                onChange={(zahlungsart) => setFilter((x) => ({ ...x, zahlungsart }))}
+                optionen={[
+                  { value: 'alle' as const, label: 'Alle' },
+                  ...ZAHLUNGSWEGE.map((zw) => {
+                    const Icon = ZAHLUNGSWEG_ICON[zw.id];
+                    return {
+                      value: zw.id,
+                      titel: 'Bezahlte Rechnungen, Quittungen, Eigenbelege und Belegdateien gebuchter Zahlungen',
+                      label: (
+                        <>
+                          <Icon />
+                          {zw.name}
+                        </>
+                      ),
+                    };
+                  }),
+                ]}
+              />
+            </FilterAbschnitt>
+            <FilterAbschnitt>
+              <FilterSchalter
+                label="Nur überfällige Rechnungen"
+                klein={anzahlText(r.nUeberfaellig, 'Rechnung', 'Rechnungen')}
+                an={filter.ueberfaellig}
+                onChange={(an) => setFilter((x) => ({ ...x, ueberfaellig: an }))}
+              />
+              <FilterSchalter
+                label="Stornierte anzeigen"
+                klein={
+                  r.ohneZeitraum
+                    ? 'Die Suche findet Stornierte immer'
+                    : filter.stornierte
+                      ? 'Stornierte Belege, Stornobelege und Scans stornierter Buchungen'
+                      : r.ausgeblendet
+                        ? ausgeblendetText(r.ausgeblendet, 'stornierter Beleg')
+                        : 'Stornierte Belege und Stornobelege ausgeblendet'
+                }
+                an={filter.stornierte}
+                onChange={(an) => setFilter((x) => mitStornierten(x, an))}
+              />
+            </FilterAbschnitt>
+          </FilterKnopf>
         </div>
+        <AktiveFilter className="bl-aktiv" filter={aktiv} onAlleEntfernen={() => setFilter(LEERER_BELEG_FILTER)} />
         {!r.ohneZeitraum && r.offenFrueher > 0 ? (
           <div className="bl-hinweiszeile">
             <button
@@ -554,8 +690,14 @@ function Liste({ zeilen, naechste }: { zeilen: ListenZeile[]; naechste: Partial<
           </table>
         </div>
         <div className="bl-tfoot">
-          <span>{fussText}</span>
-          {r.ausgeblendet > 0 ? <span className="bl-ausgeblendet">{anzahlText(r.ausgeblendet, 'stornierter Beleg', 'stornierte Belege')} ausgeblendet</span> : null}
+          <span>
+            {fussText}
+            {r.ausgeblendet > 0 ? (
+              <button type="button" className="link flt-ausgeblendet" title="Filter › Stornierte anzeigen einschalten" onClick={stornierteZeigen}>
+                · {ausgeblendetText(r.ausgeblendet, 'stornierter Beleg')}
+              </button>
+            ) : null}
+          </span>
         </div>
       </section>
       {/* der Erfassen-Weg bleibt der eine: Einnahmen ohne eigenen Beleg über „+ Erfassen“ */}

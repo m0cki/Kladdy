@@ -19,6 +19,8 @@ import {
   kundeAufloesen,
   kundenLabel,
   listenSummen,
+  nurStornierte,
+  ohneErweitert,
   markiere,
   nameOhneNummer,
   ohnePositionen,
@@ -138,11 +140,32 @@ describe('filtere', () => {
     zeile({ id: 4, beschreibung: 'Storniert', storniert: 1, zahlungsdatum: '2026-10-01' }),
   ];
 
-  it('ohne Filter: alles, neueste zuerst, am selben Tag höhere ID zuerst', () => {
+  it('ohne Filter: alles außer Stornierten, neueste zuerst, am selben Tag höhere ID zuerst', () => {
     const r = filtere(alle, LEERER_FILTER);
-    expect(r.zeilen.map((b) => b.id)).toEqual([3, 2, 1, 4]);
-    expect(r.tabs).toEqual({ alle: 4, einnahme: 1, ausgabe: 3 });
+    expect(r.zeilen.map((b) => b.id)).toEqual([3, 2, 1]);
+    expect(r.tabs).toEqual({ alle: 3, einnahme: 1, ausgabe: 2 });
     expect(r.ohneBeleg).toBe(2);
+    expect(r.ausgeblendet).toBe(1);
+  });
+  it('Stornierte anzeigen: Paar sichtbar, Zähler passend, Summen unverändert', () => {
+    const mit = [...alle, zeile({ id: 5, beschreibung: 'Storno zu 4', storno_von_id: 4, zahlungsdatum: '2026-10-02' })];
+    const aus = filtere(mit, LEERER_FILTER);
+    expect(aus.zeilen.map((b) => b.id)).toEqual([3, 2, 1]);
+    expect(aus.ausgeblendet).toBe(2);
+    const an = filtere(mit, { ...LEERER_FILTER, stornierte: true });
+    expect(an.zeilen.map((b) => b.id)).toEqual([3, 2, 1, 5, 4]);
+    expect(an.tabs).toEqual({ alle: 5, einnahme: 1, ausgabe: 4 });
+    expect(an.ausgeblendet).toBe(0);
+    expect(an.proKategorie.get(3)).toBe(3);
+    expect(listenSummen(an.zeilen)).toEqual(listenSummen(aus.zeilen));
+    // ausgeblendet zählt nur, was zu den übrigen Filtern passt
+    expect(filtere(mit, { ...LEERER_FILTER, typ: 'einnahme' }).ausgeblendet).toBe(0);
+    expect(filtere(mit, { ...LEERER_FILTER, q: 'storno zu' }).ausgeblendet).toBe(1);
+  });
+  it('nurStornierte: leerer Zustand „Nur stornierte Einträge im Zeitraum“', () => {
+    expect(nurStornierte([])).toBe(false);
+    expect(nurStornierte(alle)).toBe(false);
+    expect(nurStornierte(alle.filter((b) => b.storniert))).toBe(true);
   });
   it('Papierbeleg abgeheftet: nicht im Filter/Zähler „ohne Beleg“, per Suche findbar', () => {
     const mit = [...alle, zeile({ id: 5, beschreibung: 'Parkschein', papier: 1, zahlungsdatum: '2026-09-30' })];
@@ -153,7 +176,7 @@ describe('filtere', () => {
   it('Typ-Tab filtert, Zähler an den Tabs bleiben', () => {
     const r = filtere(alle, { ...LEERER_FILTER, typ: 'einnahme' });
     expect(r.zeilen.map((b) => b.id)).toEqual([1]);
-    expect(r.tabs.alle).toBe(4);
+    expect(r.tabs.alle).toBe(3);
   });
   it('Suche über Gegenüber, Kundennummer, Kategorie, Betrag (deutsch und mit Punkt), Akzente egal', () => {
     expect(filtere(alle, { ...LEERER_FILTER, q: 'aral' }).zeilen.map((b) => b.id)).toEqual([2]);
@@ -173,11 +196,17 @@ describe('filtere', () => {
   });
   it('Zähler je Kategorie ignorieren den Kategorie-Filter', () => {
     const r = filtere(alle, { ...LEERER_FILTER, kategorien: [2] });
-    expect(r.proKategorie.get(3)).toBe(2);
+    expect(r.proKategorie.get(3)).toBe(1);
     expect(r.proKategorie.get(2)).toBe(1);
   });
   it('anzahlErweitert / anzahlText', () => {
     expect(anzahlErweitert({ ...LEERER_FILTER, kategorien: [1, 2], ohneBeleg: true, zahlungsart: 'bar' })).toBe(4);
+    expect(anzahlErweitert({ ...LEERER_FILTER, stornierte: true })).toBe(1);
+    expect(ohneErweitert({ typ: 'ausgabe', q: 'x', kategorien: [1], zahlungsart: 'bar', ohneBeleg: true, stornierte: true })).toEqual({
+      ...LEERER_FILTER,
+      typ: 'ausgabe',
+      q: 'x',
+    });
     expect(anzahlText(1)).toBe('1 Eintrag');
     expect(anzahlText(1420)).toBe('1.420 Einträge');
   });

@@ -1,6 +1,6 @@
 /* Ein- & Ausgänge (Startseite, §6.3): ruhige Liste aller geschäftlichen Zahlungen eines Zeitraums – keine Salden, keine Summen.
- * Kopf in drei Teilen (Titel · Zeitraum mittig · „+ Erfassen“), klebrige Filterleiste (Tabs, Suche, Filter-Popover, Chips,
- * „N ohne Beleg“), Tabelle neueste zuerst, darunter nur die Anzahl. Ändern über die Erfassen-Schublade, Entfernen = Storno
+ * Kopf (Titel · Suche · „+ Erfassen“), klebrige Filterleiste (Tabs, Zeitraum, Filter-Popover aus components/ui/Filter.tsx
+ * mit „Stornierte anzeigen“, Chips, „N ohne Beleg“), Tabelle neueste zuerst, darunter Anzahl und Summenzeile. Ändern über die Erfassen-Schublade, Entfernen = Storno
  * (oder vor der Festschreibung und ohne ausgestellten Beleg: Löschen).
  * Filter und Zeitraum lassen sich per Adresse vorgeben (Sprung aus der Auswertung, lib/buchungen.ts → listenVorgabe).
  * Büroklammer öffnet den Beleg (mehrere: Menü), „Beleg anhängen …“ im Zeilenmenü (nicht bei Gegenbuchungen).
@@ -19,6 +19,7 @@ import {
   FileText,
   FileUp,
   Funnel,
+  History,
   Lock,
   Pencil,
   Plus,
@@ -27,7 +28,6 @@ import {
   Search,
   Trash2,
   TriangleAlert,
-  X,
 } from 'lucide-react';
 import {
   LEERER_FILTER,
@@ -45,6 +45,8 @@ import {
   listenVorgabe,
   markiere,
   belegNachholbar,
+  nurStornierte,
+  ohneErweitert,
   sperre,
   zahlungswegName,
   type BuchungZeile,
@@ -58,12 +60,14 @@ import { bearbeiten, erfassen } from '../lib/erfassen';
 import { ladeBuchungen, ladeKategorienWahl } from '../lib/queries/buchungen';
 import { vielleichtLoeschbar } from '../lib/loeschen';
 import { storniereMitNachfrage } from '../lib/storno';
+import { ausgeblendetText, stornierteAnzeigenLaden, stornierteAnzeigenMerken } from '../lib/stornierte';
 import { teile } from '../lib/suche';
 import { formatBetrag } from '../lib/money';
 import { nummerText } from '../lib/numbering';
 import { zeitraum } from '../lib/zeitraum';
 import { useUi } from '../store/ui';
 import { EmptyState } from '../components/ui/EmptyState';
+import { AktiveFilter, FilterAbschnitt, FilterHaken, FilterKnopf, FilterSchalter, FilterWahl, type AktiverFilter } from '../components/ui/Filter';
 import { reveal } from '../components/ui/PageHead';
 import { Seg } from '../components/ui/Seg';
 import { ZeitraumWahl } from '../components/ui/ZeitraumWahl';
@@ -103,7 +107,7 @@ export default function EinAusgaenge() {
     const v = listenVorgabe(params);
     if (!v) return;
     if (v.zeitraum) setZeitraum(v.zeitraum);
-    gemerkterFilter = v.filter;
+    gemerkterFilter = { ...v.filter, stornierte: gemerkterFilter.stornierte };
     setListenKey((k) => k + 1); // Liste neu aufbauen ⇒ übernimmt den Filter
     setParams({}, { replace: true });
   }, [params, setParams, setZeitraum]);
@@ -160,8 +164,8 @@ const TABS: { value: TypFilter; label: string }[] = [
   { value: 'ausgabe', label: 'Ausgaben' },
 ];
 
-// Filter überleben den Seitenwechsel (wie im Prototyp: Modulvariable)
-let gemerkterFilter: Filter = LEERER_FILTER;
+// Filter überleben den Seitenwechsel (wie im Prototyp: Modulvariable); „Stornierte anzeigen“ gilt je Gerät
+let gemerkterFilter: Filter = { ...LEERER_FILTER, stornierte: stornierteAnzeigenLaden(globalThis.localStorage, 'buchungen') };
 
 function Liste({
   zeilen,
@@ -180,12 +184,14 @@ function Liste({
   useLayoutEffect(() => setSucheSlot(document.getElementById('bu-suche-slot')), []);
   const [f, setF] = useState<Filter>(gemerkterFilter);
   const [q, setQ] = useState(f.q); // Eingabe sofort, Filter kurz entprellt
-  const [pop, setPop] = useState(false);
   const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     gemerkterFilter = f;
   }, [f]);
+  useEffect(() => {
+    stornierteAnzeigenMerken(globalThis.localStorage, 'buchungen', f.stornierte);
+  }, [f.stornierte]);
   useEffect(() => {
     if (q === f.q) return;
     const t = setTimeout(() => setF((x) => ({ ...x, q })), 90);
@@ -207,26 +213,6 @@ function Liste({
     return () => ro.disconnect();
   }, []);
 
-  // Popover: Klick daneben oder Esc schließt
-  useEffect(() => {
-    if (!pop) return;
-    const klick = (e: MouseEvent) => {
-      if (!(e.target as Element).closest?.('.bu-filter')) setPop(false);
-    };
-    const taste = (e: globalThis.KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        setPop(false);
-      }
-    };
-    document.addEventListener('mousedown', klick);
-    window.addEventListener('keydown', taste, true);
-    return () => {
-      document.removeEventListener('mousedown', klick);
-      window.removeEventListener('keydown', taste, true);
-    };
-  }, [pop]);
-
   const setTyp = (typ: TypFilter) =>
     setF((x) => ({ ...x, typ, kategorien: typ === 'alle' ? x.kategorien : x.kategorien.filter((id) => katById.get(id)?.typ === typ) }));
   const toggleKat = (id: number) =>
@@ -239,42 +225,67 @@ function Liste({
     setQ('');
     setF(LEERER_FILTER);
   };
+  const stornierteZeigen = () => setF((x) => ({ ...x, stornierte: true }));
 
-  const chips = [];
+  const aktiv: AktiverFilter[] = [];
   if (f.q.trim())
-    chips.push(
-      <button key="q" type="button" className="chip on" onClick={sucheLeeren}>
-        <Search />„{f.q.trim()}“<X />
-      </button>,
-    );
+    aktiv.push({
+      key: 'q',
+      inhalt: (
+        <>
+          <Search />„{f.q.trim()}“
+        </>
+      ),
+      weg: sucheLeeren,
+    });
   for (const id of f.kategorien) {
     const k = katById.get(id);
-    chips.push(
-      <button key={`k${id}`} type="button" className="chip on" onClick={() => toggleKat(id)}>
-        <i className="dot bu-dot" style={farbe(k?.farbe ?? null)} />
-        {k?.name ?? 'Kategorie'}
-        <X />
-      </button>,
-    );
+    aktiv.push({
+      key: `k${id}`,
+      inhalt: (
+        <>
+          <i className="dot bu-dot" style={farbe(k?.farbe ?? null)} />
+          {k?.name ?? 'Kategorie'}
+        </>
+      ),
+      weg: () => toggleKat(id),
+    });
   }
   if (f.zahlungsart !== 'alle') {
     const Icon = ZAHLUNGSWEG_ICON[f.zahlungsart];
-    chips.push(
-      <button key="za" type="button" className="chip on" onClick={() => setF((x) => ({ ...x, zahlungsart: 'alle' }))}>
-        <Icon />
-        {zahlungswegName(f.zahlungsart)}
-        <X />
-      </button>,
-    );
+    aktiv.push({
+      key: 'za',
+      inhalt: (
+        <>
+          <Icon />
+          {zahlungswegName(f.zahlungsart)}
+        </>
+      ),
+      weg: () => setF((x) => ({ ...x, zahlungsart: 'alle' })),
+    });
   }
   if (f.ohneBeleg)
-    chips.push(
-      <button key="ob" type="button" className="chip on" onClick={() => setF((x) => ({ ...x, ohneBeleg: false }))}>
-        <TriangleAlert />
-        ohne Beleg
-        <X />
-      </button>,
-    );
+    aktiv.push({
+      key: 'ob',
+      inhalt: (
+        <>
+          <TriangleAlert />
+          ohne Beleg
+        </>
+      ),
+      weg: () => setF((x) => ({ ...x, ohneBeleg: false })),
+    });
+  if (f.stornierte)
+    aktiv.push({
+      key: 'st',
+      inhalt: (
+        <>
+          <History />
+          mit Stornierten
+        </>
+      ),
+      weg: () => setF((x) => ({ ...x, stornierte: false })),
+    });
 
   return (
     <>
@@ -326,93 +337,63 @@ function Liste({
               <span>{f.ohneBeleg ? 'Nur ohne Beleg · aufheben' : `${zahl(r.ohneBeleg)} ohne Beleg`}</span>
             </button>
           ) : null}
-          <div className="bu-filter">
-            <button
-              type="button"
-              className={`btn subtle bu-filter-btn ${nErweitert ? 'on' : ''}`}
-              aria-expanded={pop}
-              aria-haspopup="dialog"
-              onClick={() => setPop((p) => !p)}
-            >
-              <Funnel />
-              Filter
-              {nErweitert ? <span className="bu-badge">{nErweitert}</span> : null}
-            </button>
-            {pop ? (
-              <div className="bu-pop" role="dialog" aria-label="Weitere Filter">
-                <div className="bu-pop-sec">
-                  <h4>Kategorie</h4>
-                  <div className="bu-pop-kats">
-                    {popKats.map((k) => {
-                      const n = r.proKategorie.get(k.id) ?? 0;
-                      const an = f.kategorien.includes(k.id);
-                      return (
-                        <label key={k.id} className={`bu-check ${!n && !an ? 'zero' : ''}`}>
-                          <input type="checkbox" checked={an} onChange={() => toggleKat(k.id)} />
-                          <i className="dot bu-dot" style={farbe(k.farbe)} />
-                          <span>{k.name}</span>
-                          <small className="num">{zahl(n)}</small>
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div className="bu-pop-sec">
-                  <h4>Zahlungsweg</h4>
-                  <div className="chips bu-pop-za">
-                    <button type="button" className={`chip ${f.zahlungsart === 'alle' ? 'on' : ''}`} onClick={() => setF((x) => ({ ...x, zahlungsart: 'alle' }))}>
-                      Alle
-                    </button>
-                    {ZAHLUNGSWEGE.map((zw) => {
-                      const Icon = ZAHLUNGSWEG_ICON[zw.id];
-                      return (
-                        <button key={zw.id} type="button" className={`chip ${f.zahlungsart === zw.id ? 'on' : ''}`} onClick={() => setF((x) => ({ ...x, zahlungsart: zw.id }))}>
+          <FilterKnopf anzahl={nErweitert} onZuruecksetzen={() => setF(ohneErweitert)}>
+            <FilterAbschnitt titel="Kategorie">
+              <FilterHaken
+                optionen={popKats.map((k) => ({
+                  value: k.id,
+                  label: k.name,
+                  vor: <i className="dot bu-dot" style={farbe(k.farbe)} />,
+                  anzahl: r.proKategorie.get(k.id) ?? 0,
+                }))}
+                gewaehlt={f.kategorien}
+                onUmschalten={toggleKat}
+              />
+            </FilterAbschnitt>
+            <FilterAbschnitt titel="Zahlungsweg">
+              <FilterWahl
+                wert={f.zahlungsart}
+                onChange={(zahlungsart) => setF((x) => ({ ...x, zahlungsart }))}
+                optionen={[
+                  { value: 'alle' as const, label: 'Alle' },
+                  ...ZAHLUNGSWEGE.map((zw) => {
+                    const Icon = ZAHLUNGSWEG_ICON[zw.id];
+                    return {
+                      value: zw.id,
+                      label: (
+                        <>
                           <Icon />
                           {zw.name}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div className="bu-pop-sec">
-                  <label className="toggle-row bu-pop-ob">
-                    <span>
-                      Nur ohne Beleg (weder Datei noch Belegnummer)
-                      <small>{anzahlText(r.ohneBeleg)}</small>
-                    </span>
-                    <span className="switch">
-                      <input type="checkbox" checked={f.ohneBeleg} onChange={(e) => setF((x) => ({ ...x, ohneBeleg: e.target.checked }))} />
-                      <span />
-                    </span>
-                  </label>
-                </div>
-                <div className="bu-pop-foot">
-                  <button type="button" className="link" onClick={() => setF((x) => ({ ...x, kategorien: [], zahlungsart: 'alle', ohneBeleg: false }))}>
-                    <RotateCcw />
-                    Zurücksetzen
-                  </button>
-                  <button type="button" className="btn subtle" onClick={() => setPop(false)}>
-                    Fertig
-                  </button>
-                </div>
-              </div>
-            ) : null}
-          </div>
+                        </>
+                      ),
+                    };
+                  }),
+                ]}
+              />
+            </FilterAbschnitt>
+            <FilterAbschnitt>
+              <FilterSchalter
+                label="Nur ohne Beleg (weder Datei noch Belegnummer)"
+                klein={anzahlText(r.ohneBeleg)}
+                an={f.ohneBeleg}
+                onChange={(an) => setF((x) => ({ ...x, ohneBeleg: an }))}
+              />
+              <FilterSchalter
+                label="Stornierte anzeigen"
+                klein={f.stornierte ? 'Stornierte Einträge stehen durchgestrichen in der Liste' : r.ausgeblendet ? ausgeblendetText(r.ausgeblendet) : 'Stornierte und ihre Gegenbuchungen ausgeblendet'}
+                an={f.stornierte}
+                onChange={(an) => setF((x) => ({ ...x, stornierte: an }))}
+              />
+            </FilterAbschnitt>
+          </FilterKnopf>
         </div>
-        {chips.length ? (
-          <div className="bu-active">
-            <span className="bu-active-l">Gefiltert:</span>
-            {chips}
-            {chips.length > 1 ? (
-              <button type="button" className="link" onClick={() => {
-                setQ('');
-                setF((x) => ({ ...x, q: '', kategorien: [], zahlungsart: 'alle', ohneBeleg: false }));
-              }}>
-                alle entfernen
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+        <AktiveFilter
+          filter={aktiv}
+          onAlleEntfernen={() => {
+            setQ('');
+            setF((x) => ({ ...ohneErweitert(x), q: '' }));
+          }}
+        />
       </div>
 
       <div className="card bu-card reveal" style={reveal(2)}>
@@ -443,6 +424,16 @@ function Liste({
                         </span>{' '}
                         (⌘N) oder ein Beleg-PDF aufs Fenster ziehen.
                       </EmptyState>
+                    ) : !f.stornierte && nurStornierte(zeilen) ? (
+                      <EmptyState icon={History} title={`Nur stornierte Einträge in ${zeitraumLabel}`}>
+                        Sie sind ausgeblendet – Filter › Stornierte anzeigen.
+                        <span className="row">
+                          <button type="button" className="btn ghost" onClick={stornierteZeigen}>
+                            <History />
+                            Stornierte anzeigen
+                          </button>
+                        </span>
+                      </EmptyState>
                     ) : (
                       <EmptyState icon={Funnel} title="Kein Eintrag passt zu diesem Filter">
                         Filter lockern oder zurücksetzen.
@@ -464,6 +455,11 @@ function Liste({
           <p className="bu-foot">
             <span>
               {anzahlText(r.zeilen.length)}
+              {r.ausgeblendet ? (
+                <button type="button" className="link flt-ausgeblendet" title="Filter › Stornierte anzeigen einschalten" onClick={stornierteZeigen}>
+                  · {ausgeblendetText(r.ausgeblendet)}
+                </button>
+              ) : null}
               {r.zeilen.some((b) => sperre(b)) ? (
                 <span className="bu-foot-legende">
                   <Lock /> an ausgestellten Beleg gebunden – ändern per Storno

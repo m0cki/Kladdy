@@ -10,7 +10,6 @@ import { formatBetrag, parseBetrag } from './money';
 import type { UstModus } from './queries/einstellungen';
 import type { ScanZeile } from './scans';
 import { istAusgestellt, nummerText, ohneNummer } from './numbering';
-import type { KeyValueStore } from './settings';
 import { normalize } from './suche';
 import {
   EIGENBELEG_GRUENDE,
@@ -238,36 +237,74 @@ export function vergleiche(a: ListenZeile, b: ListenZeile, s: Sortierung): numbe
 /** Storniert: stornierter Beleg, Stornobeleg (beide Status 'storniert') oder Scan mit stornierter Buchung. */
 export const istStorniertZeile = (z: ListenZeile): boolean => z.status === 'storniert' || z.art === 'storno';
 
-/** „Stornierte ausblenden“ (§6.6) je Gerät merken; Standard an. */
-export const STORNIERTE_AUS_KEY = 'kladdy.belege.stornierteAus';
+/* ---------- Filter-Popover (Entscheidung vom 12.12.2026, wie Ein- & Ausgänge) ---------- */
 
-export function stornierteAusLaden(store: KeyValueStore | undefined): boolean {
-  try {
-    return store?.getItem(STORNIERTE_AUS_KEY) !== '0';
-  } catch {
-    return true;
-  }
+/** Art im Filter: die Belegarten der Liste und die abgelegten Belegdateien. */
+export type BelegFilterArt = ListenArt | 'scan';
+
+export const BELEG_FILTER_ARTEN: readonly { value: BelegFilterArt; label: string }[] = [
+  { value: 'rechnung', label: 'Rechnung' },
+  { value: 'quittung', label: 'Quittung' },
+  { value: 'angebot', label: 'Angebot' },
+  { value: 'eigenbeleg', label: 'Eigenbeleg' },
+  { value: 'scan', label: 'Belegdatei (Scan)' },
+  // nur wählbar, wenn „Stornierte anzeigen“ an ist (sonst gibt es keine Stornobelege in der Liste)
+  { value: 'storno', label: 'Stornobeleg' },
+];
+
+export interface BelegFilter {
+  /** leer = alle Arten */
+  arten: readonly BelegFilterArt[];
+  /** Zahlungsweg der Zahlung (bezahlte Rechnung, Quittung, Eigenbeleg; Scan über seine Buchung) */
+  zahlungsart: Zahlungsart | 'alle';
+  /** nur überfällige Rechnungen */
+  ueberfaellig: boolean;
+  /** „Stornierte anzeigen“: aus ⇒ stornierte Belege, Stornobelege und Scans stornierter Buchungen ausgeblendet */
+  stornierte: boolean;
 }
 
-export function stornierteAusMerken(store: KeyValueStore | undefined, an: boolean): void {
-  try {
-    store?.setItem(STORNIERTE_AUS_KEY, an ? '1' : '0');
-  } catch {
-    /* Speicher gesperrt: gilt dann nur bis zum Neustart */
-  }
+export const LEERER_BELEG_FILTER: BelegFilter = { arten: [], zahlungsart: 'alle', ueberfaellig: false, stornierte: false };
+
+/** Anzahl der Filter im Popover (Bläschen am „Filter“-Knopf). */
+export const anzahlBelegFilter = (f: BelegFilter): number =>
+  f.arten.length + (f.zahlungsart !== 'alle' ? 1 : 0) + (f.ueberfaellig ? 1 : 0) + (f.stornierte ? 1 : 0);
+
+/** „Stornierte anzeigen“ umschalten; aus ⇒ auch die Art „Stornobeleg“ abwählen (sie gäbe dann eine leere Liste). */
+export const mitStornierten = (f: BelegFilter, an: boolean): BelegFilter => ({
+  ...f,
+  stornierte: an,
+  arten: an ? f.arten : f.arten.filter((a) => a !== 'storno'),
+});
+
+type BelegTeil = 'art' | 'za' | 'ue' | 'st';
+
+/** Passt die Zeile zu den Filtern des Popovers? `ohne` lässt einen Teil weg (Zähler im Popover). `suche`: die Suche
+ *  findet auch Stornierte (wie Reiter und Zeitraum ignoriert sie den Schalter, §6.6). */
+export function passtBelegFilter(z: ListenZeile, f: BelegFilter, heute: string, o: { ohne?: BelegTeil; suche?: boolean } = {}): boolean {
+  const { ohne, suche } = o;
+  return (
+    (ohne === 'art' || !f.arten.length || f.arten.includes(z.art)) &&
+    (ohne === 'za' || f.zahlungsart === 'alle' || z.zahlungsart === f.zahlungsart) &&
+    (ohne === 'ue' || !f.ueberfaellig || istUeberfaellig(z, heute)) &&
+    (ohne === 'st' || suche || f.stornierte || !istStorniertZeile(z))
+  );
 }
 
 export interface ListenErgebnis {
   zeilen: ListenZeile[];
-  /** Zähler an den Reitern: alle im selben Zeitraum (Ausgestellt = Offen + Bezahlt + Angebote/Stornos) */
+  /** Zähler an den Reitern: alle im selben Zeitraum, mit den Filtern des Popovers (wie die Liste) */
   reiter: Record<Reiter, number>;
   ueberfaellig: number;
   /** Suche: über alle Zeiträume und alle Reiter */
   ohneZeitraum: boolean;
-  /** offene Rechnungen mit Belegdatum vor dem Zeitraum (Hinweis „aus früheren Monaten“) */
+  /** offene Rechnungen mit Belegdatum vor dem Zeitraum (Hinweis „aus früheren Monaten“), passend zu den Filtern */
   offenFrueher: number;
-  /** wegen „Stornierte ausblenden“ nicht gezeigte Zeilen dieses Reiters und Zeitraums (Hinweis im Tabellenfuß) */
+  /** wegen „Stornierte anzeigen“ = aus nicht gezeigte Zeilen dieses Reiters und Zeitraums (Link im Tabellenfuß) */
   ausgeblendet: number;
+  /** Zähler im Popover: je Art (Reiter, Zeitraum und übrige Filter berücksichtigt) */
+  proArt: Record<BelegFilterArt, number>;
+  /** Zähler im Popover: überfällige Rechnungen in Reiter und Zeitraum */
+  nUeberfaellig: number;
 }
 
 export function filtere(
@@ -278,17 +315,18 @@ export function filtere(
     zeitraum: Pick<Zeitraum, 'von' | 'bis'> | null;
     sortierung: Sortierung;
     heute: string;
-    /** Stornierte und Stornobelege ausblenden (nicht bei der Suche, die findet alles) */
-    stornierteAus?: boolean;
+    /** Filter-Popover; fehlt = keine Filter, Stornierte sichtbar */
+    filter?: BelegFilter;
   },
 ): ListenErgebnis {
+  const f = o.filter ?? { ...LEERER_BELEG_FILTER, stornierte: true };
   const woerter = normalize(o.q.trim()).split(/\s+/).filter(Boolean);
   const suche = woerter.length > 0;
   const imZeitraum = (z: ListenZeile) => !o.zeitraum || (!!z.datum && z.datum >= o.zeitraum.von && z.datum <= o.zeitraum.bis);
   const zeitraumZeilen = alle.filter(imZeitraum);
-  const aus = !suche && !!o.stornierteAus;
-  const imZr = aus ? zeitraumZeilen.filter((z) => !istStorniertZeile(z)) : zeitraumZeilen;
-  const ausgeblendet = aus ? zeitraumZeilen.filter((z) => istStorniertZeile(z) && passtReiter(z, o.reiter)).length : 0;
+  const passt = (z: ListenZeile, ohne?: BelegTeil) => passtBelegFilter(z, f, o.heute, { ohne, suche });
+  const imZr = zeitraumZeilen.filter((z) => passt(z));
+  const ausgeblendet = suche || f.stornierte ? 0 : zeitraumZeilen.filter((z) => istStorniertZeile(z) && passtReiter(z, o.reiter) && passt(z, 'st')).length;
   const reiter: Record<Reiter, number> = {
     alle: imZr.filter((z) => passtReiter(z, 'alle')).length,
     offen: imZr.filter((z) => passtReiter(z, 'offen')).length,
@@ -296,23 +334,29 @@ export function filtere(
     angebote: imZr.filter((z) => passtReiter(z, 'angebote')).length,
     entwuerfe: imZr.filter((z) => passtReiter(z, 'entwuerfe')).length,
   };
-  const offenFrueher = o.zeitraum ? alle.filter((z) => passtReiter(z, 'offen') && !!z.datum && z.datum < (o.zeitraum?.von ?? '')).length : 0;
+  const offenFrueher = o.zeitraum ? alle.filter((z) => passtReiter(z, 'offen') && passt(z) && !!z.datum && z.datum < (o.zeitraum?.von ?? '')).length : 0;
   const ohneZeitraum = suche;
-  const basis = ohneZeitraum ? alle : imZr;
-  const zeilen = basis
-    .filter((z) => suche || passtReiter(z, o.reiter))
-    .filter((z) => {
-      if (!woerter.length) return true;
-      const h = heuhaufen(z);
-      return woerter.every((w) => h.includes(w));
-    })
-    .sort((a, b) => vergleiche(a, b, o.sortierung));
+  const basis = ohneZeitraum ? alle : zeitraumZeilen;
+  const treffer = (z: ListenZeile) => {
+    if (!woerter.length) return true;
+    const h = heuhaufen(z);
+    return woerter.every((w) => h.includes(w));
+  };
+  // Zähler im Popover: dieselbe Grundmenge wie die Liste (Reiter bzw. Suche), ohne den jeweiligen Filterteil
+  const grund = basis.filter((z) => (suche || passtReiter(z, o.reiter)) && treffer(z));
+  const proArt: Record<BelegFilterArt, number> = { rechnung: 0, quittung: 0, angebot: 0, eigenbeleg: 0, storno: 0, scan: 0 };
+  let nUeberfaellig = 0;
+  for (const z of grund) {
+    if (passt(z, 'art')) proArt[z.art] += 1;
+    if (passt(z, 'ue') && istUeberfaellig(z, o.heute)) nUeberfaellig += 1;
+  }
+  const zeilen = grund.filter((z) => passt(z)).sort((a, b) => vergleiche(a, b, o.sortierung));
   // Überfälliges zuerst, damit der Hinweis „überfällig“ zu einer sichtbaren Zeile führt (nur bei der Standard-Sortierung)
   if (!suche && (o.sortierung.feld === 'nr' || (o.sortierung.feld === 'datum' && o.sortierung.richtung < 0)) && (o.reiter === 'alle' || o.reiter === 'offen')) {
     const ueber = (z: ListenZeile) => istUeberfaellig(z, o.heute);
     zeilen.sort((a, b) => Number(ueber(b)) - Number(ueber(a)));
   }
-  return { zeilen, reiter, ueberfaellig: anzahlUeberfaellig(alle, o.heute), ohneZeitraum, offenFrueher, ausgeblendet };
+  return { zeilen, reiter, ueberfaellig: anzahlUeberfaellig(alle, o.heute), ohneZeitraum, offenFrueher, ausgeblendet, proArt, nUeberfaellig };
 }
 
 /** Spalte „Fällig / Zahlung“ (Prototyp faelligHTML). `klasse`: 'neg' | 'warn' | 'muted' | ''. */
