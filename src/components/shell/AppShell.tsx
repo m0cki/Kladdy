@@ -1,6 +1,7 @@
 /* App-Rahmen: Aurora, Seitenleiste, Kopfzeile, Inhalt, Schubladen, Toasts, beim Start Update-Prüfung
  * und Meldung, wenn die Sicherung vor einem Datenbank-Update fehlgeschlagen ist, eine Sicherung wiederhergestellt
- * wurde oder die automatische Sicherung beim Start nicht geklappt hat (lib/sicherungen.ts). Passt die Datenbank nicht
+ * wurde oder die automatische Sicherung beim Start nicht geklappt hat (lib/sicherungen.ts); danach im Hintergrund die
+ * Sicherung ins Ziel außerhalb des Macs (lib/zielsicherung.ts). Passt die Datenbank nicht
  * zu dieser Version oder fehlen nach dem Update Daten, liegt die Sperrseite über allem (DatenbankSperre).
  * Nach einem Update mit wichtigen Neuerungen einmal der Hinweis „Neu in Kladdy“ (NeuigkeitenDialog, nie über der Sperrseite).
  * Nach dem Umstieg auf den neuen Vorlagen-Baukasten der Hinweis, die übernommenen Vorlagen anzusehen (bis „Verstanden“).
@@ -19,6 +20,7 @@ import { inTauri, onMenu, type MenuId } from '../../lib/menu';
 import { bereichPfad, isEinstellungen } from '../../lib/einstellungen-index';
 import { startBericht, wenigerDatenText, wiederhergestelltText } from '../../lib/sicherungen';
 import { autoCheckOnStart } from '../../lib/updates';
+import { beimStart as zielsicherungBeimStart } from '../../lib/zielsicherung';
 import { neuigkeitenBeimStart } from '../../lib/neuigkeiten';
 import { ladeUmstiegHinweis, umstiegHinweisGesehen } from '../../lib/queries/vorlagen';
 import { UMSTIEG_TEXT, UMSTIEG_TOAST } from '../../lib/vorlagen/editor';
@@ -124,7 +126,9 @@ export function AppShell() {
         const ui = useUi.getState();
         const ansehen = { label: 'Sicherungen ansehen', run: () => navRef.current(bereichPfad('daten', 'sicherungen')) };
         if (b.wiederhergestellt) {
-          ui.showToast({ key: 'wiederhergestellt', text: wiederhergestelltText(b.wiederhergestellt), icon: 'check', sticky: true });
+          // nach dem Wiederherstellen (auch aus dem Sicherungsziel) nachsehen, ob alle Belegdateien da sind
+          const pruefen = { label: 'Belegdateien prüfen', run: () => navRef.current(bereichPfad('daten', 'belegdateien')) };
+          ui.showToast({ key: 'wiederhergestellt', text: wiederhergestelltText(b.wiederhergestellt), icon: 'check', sticky: true, actions: [pruefen] });
         }
         if (b.weniger_daten) {
           ui.showToast({ key: 'sicherung-weniger-daten', text: wenigerDatenText(b.weniger_daten), icon: 'warn', sticky: true, actions: [ansehen] });
@@ -137,6 +141,32 @@ export function AppShell() {
   // (lib/datenpruefung.ts). Fehler zeigen die Seiten selbst bzw. die Sperrseite (DatenbankSperre).
   useEffect(() => {
     if (datenbankVerfuegbar()) void datenbank().catch(() => undefined);
+  }, []);
+  // Sicherung ins Ziel außerhalb des Macs (lib/zielsicherung.ts): nach dem Öffnen der Datenbank (die lokale Sicherung
+  // beim Start ist dann fertig) im Hintergrund, einmal am Tag; alle 30 Minuten wird nachgesehen, ob sie noch fehlt
+  // (USB-Stick später eingesteckt). Nach 7 Tagen ohne Erfolg ein ruhiger Hinweis mit Weg in die Einstellungen.
+  useEffect(() => {
+    if (!datenbankVerfuegbar()) return;
+    let abmelden: (() => void) | null = null;
+    let aus = false;
+    void datenbank().then(
+      () => {
+        if (aus) return;
+        abmelden = zielsicherungBeimStart((text) =>
+          useUi.getState().showToast({
+            key: 'zielsicherung-warnung',
+            text,
+            icon: 'info',
+            actions: [{ label: 'Datensicherung', run: () => navRef.current(bereichPfad('datensicherung', 'zielsicherung')) }],
+          }),
+        );
+      },
+      () => undefined,
+    );
+    return () => {
+      aus = true;
+      abmelden?.();
+    };
   }, []);
   // Nur Entwicklerversion: Ist die Demo-Datenbank offen? (Hinweis in der Kopfzeile)
   useEffect(() => {

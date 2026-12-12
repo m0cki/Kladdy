@@ -304,7 +304,8 @@ soll es aber leicht machen (keine Rechtsberatung):
   festgeschriebenen Zeitraum, hält es den Kunden weiter (dort ändert sich nichts mehr) und zählt zur Frist.
 - **Sicherheit (Art. 32):** FileVault an (Festplattenverschlüsselung), Bildschirmsperre, Sicherung außerhalb des Macs
   (§6.10 Datensicherung). Sicherungen in iCloud Drive am besten mit „Erweiterter Datenschutz für iCloud“ (Ende-zu-Ende)
-  oder verschlüsselt (Phase 7).
+  oder verschlüsselt (Phase 7); Einstellungen › Datensicherung weist darauf hin (Entscheidung vom 12.12.2026). Das
+  Sicherungsziel enthält Kundendaten und Belege und gehört deshalb in die Übersicht nach Art. 30.
 - **Verzeichnis der Verarbeitungstätigkeiten (Art. 30):** Wer regelmäßig Kundendaten verarbeitet, sollte eine kurze
   Übersicht führen (eine Seite: Kundenverwaltung/Rechnungen – Zweck, Datenarten, Fristen, Schutzmaßnahmen). Muster gibt es
   bei den Datenschutz-Aufsichtsbehörden; die App kann es später vorausgefüllt erzeugen (Backlog).
@@ -858,7 +859,48 @@ Kopien „nicht nutzbar“). **Wiederherstellen:** Pfad geprüft (nur `sicherung
 Symlinks), Kopie geprüft (`quick_check`, bekannte Migrationen mit passender Prüfsumme), Merkdatei `<db>.wiederherstellen`,
 Neustart. Beim nächsten Start vor allem anderen: aktuellen Stand nach `vor-wiederherstellung/` sichern (klappt das nicht
 ⇒ Abbruch, nichts überschrieben), `-wal`/`-shm` entfernen, Kopie über eine temporäre Datei atomar einsetzen; danach laufen
-die Migrationen wie gewohnt (mit eigener Sicherung). Abgelegte Belegdateien und das Logo sind nicht in der Kopie.
+die Migrationen wie gewohnt (mit eigener Sicherung). Abgelegte Belegdateien und das Logo sind nicht in der Kopie; sie
+sichert die Sicherung ins Ziel (unten).
+
+**Sicherung ins Ziel außerhalb des Macs (umgesetzt 12.12.2026, Entscheidung vom 12.12.2026, Issue #60,
+`src-tauri/src/zielsicherung.rs`, `src/lib/zielsicherung.ts`):** Ziel = ein Ordner, den der Nutzer wählt (iCloud Drive,
+USB-Stick, externe Platte), gespeichert in `einstellungen['sicherungsziel']` als `{ "ordner", "seit" }` (mit Protokoll,
+`null` = kein Ziel; keine Migration). Der Stand (letzter Erfolg mit Zahlen, letzter Fehler) liegt in
+`<appDataDir>/sicherungsziel-status[-dev].json`, nie in der Datenbank. Aufbau im Ziel:
+- `kladdy-sicherung.json` (Marker: `app` = `de.kladdy.desktop`, `format` 1). Ohne Marker oder mit fremder App-Kennung
+  fasst Kladdy einen Ordner nicht an; ein neueres Format wird abgelehnt. Wählt der Nutzer einen fremden, nicht leeren
+  Ordner, legt Kladdy darin `Kladdy-Sicherung/` an; einen leeren oder fehlenden Ordner namens `Kladdy-Sicherung` (Vorschlag
+  „iCloud Drive verwenden“: `~/Library/Mobile Documents/com~apple~CloudDocs/Kladdy-Sicherung`) nimmt es direkt. Ein Ziel
+  im Datenordner von Kladdy (oder umgekehrt) wird abgelehnt.
+- Release-Builds schreiben direkt ins Ziel, die Entwicklerversion nur in `entwicklung/` darunter; im Demo-Modus wird
+  nicht ins Ziel gesichert.
+- `datenbank/<anlass>/<stamm>-<anlass>-JJJJMMTT-hhmmss.db` (`automatisch`, `manuell`, `vor-update`): `VACUUM INTO` in eine
+  Zwischendatei `.<name>.<pid>-<n>.kladdy-teil` im Ziel, geprüft wie die Sicherung vor Migrationen (nur lesend,
+  `integrity_check`, Zeilen je Tabelle = Quelle; ändert sich die Datenbank währenddessen, neuer Versuch), dann
+  umbenannt, nie überschrieben. Rotation mit denselben Funktionen wie lokal (`automatisch/` samt Schutz „deutlich weniger
+  Daten“, `vor-update/` die 5 neuesten); `manuell/` nie.
+- `belege/<JJJJ>/<sha256>.<endung>` (derselbe relative Pfad wie `belege.pfad`) und `logos/logo-<sha256>.png` (alle Logos
+  der Logo-Ablage und die in der Kopie genannten): jede Datei genau einmal. Nur Fehlendes wird kopiert (Zwischendatei,
+  SHA-256 der Quelle beim Lesen und der Kopie im Ziel, dann umbenennen). Eine vorhandene Datei wird nie überschrieben;
+  hat sie eine andere Größe, wird das gemeldet. Den vollen Inhaltsvergleich macht „Ziel prüfen“ (jede Datei lesen) und
+  das Wiederherstellen – ein Lauf liest vorhandene Dateien im Ziel bewusst nicht, sonst lädt iCloud jedes Mal alle
+  ausgelagerten Dateien. In `belege/` und `logos/` wird nie etwas gelöscht. Pfade aus der Datenbank müssen genau dem
+  Schema entsprechen (kein `..`, Prüfsumme im Namen = Zeile); symbolische Links im Ziel werden nicht benutzt.
+- Wann: einmal am Tag nach dem Start (nach der lokalen Sicherung, im Hintergrund, alle 30 Minuten erneut versucht,
+  solange es heute noch nicht geklappt hat), vor jedem Update zusätzlich zur lokalen Kopie (Fehler halten das Update
+  nicht auf) und über „Jetzt sichern“. Ein Lauf zur Zeit (Sperre). Ein Abbruch hinterlässt nur Zwischendateien; der
+  nächste Lauf entfernt solche, die älter als eine Stunde sind, und macht weiter. Gelöscht wird im Ziel sonst nur über
+  die Rotation (Test `nur_bekannte_stellen_loeschen_ordner`).
+- Ziel fehlt, voll oder iCloud aus: nichts geht kaputt, die lokale Datenbank und die Ablagen werden nur gelesen. Der
+  Fehler wird gemerkt und unter Einstellungen › Datensicherung gezeigt („kein Platz mehr“ eigens benannt).
+- iCloud-Dateien „nur in der Cloud“ (`SF_DATALESS`): Lesen lässt macOS sie laden; Kladdy wartet höchstens 3 Minuten je
+  Datei und meldet dann „liegt nur in iCloud und wurde nicht rechtzeitig geladen“. Kein `brctl`.
+- **Wiederherstellen aus dem Ziel** (auch auf einem leeren Mac): Ordner wählen, Marker prüfen, Kopien auflisten wie lokal.
+  Die gewählte Kopie wird über eine Zwischendatei nach `sicherungen/aus-ziel/` geholt und geprüft (`quick_check`,
+  bekannte Migrationen = Downgrade-Schutz), dann jede Belegdatei und jedes Logo, auf das sie verweist und das lokal
+  fehlt, aus dem Ziel geholt und per SHA-256 geprüft (nie überschrieben; fehlende, im Ziel abweichende oder lokal
+  abweichende Dateien werden aufgelistet). Danach wie lokal: vormerken, Neustart, vorher Sicherung nach
+  `vor-wiederherstellung/`; der Hinweis nach dem Start bietet „Belegdateien prüfen“ an.
 **Schutz der Migrationen (cargo test):** SHA-256 jeder ausgelieferten Migration ist festgehalten (ausgelieferte
 Migrationen nie ändern, für jede neue einen Hash ergänzen); ein Upgrade-Test füllt für jeden Zwischenstand alle
 vorhandenen Tabellen, migriert auf den neuesten Stand und prüft, dass keine Zeile fehlt und Stichwerte gleich bleiben.
@@ -920,8 +962,9 @@ Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration 
    reines SQL; `remove_dir_all` gibt es im Produktionscode nur für die Demo-Daten (der LaTeX-Arbeitsordner ist mit Tectonic entfallen), Test
    `nur_bekannte_stellen_loeschen_ordner`). Einstellungen › Daten › „Belegdateien prüfen“ (`belegdateien_pruefen`, nur
    lesend): jede Zeile in `belege` (Datei da? SHA-256 gleich?), das aktuelle Firmenlogo und die Logos in den
-   Schnappschüssen ausgestellter Belege; Funde werden aufgelistet, nichts repariert. Eine Sicherung der Dateien selbst
-   (Belegablage, Logos) gehört nicht dazu, die Kopien enthalten nur die Datenbank (Hinweis in Einstellungen › Daten).
+   Schnappschüssen ausgestellter Belege; Funde werden aufgelistet, nichts repariert. Die lokalen Kopien enthalten nur
+   die Datenbank; Belegablage und Logos sichert die Sicherung ins Ziel (oben, Entscheidung vom 12.12.2026). Sie liest
+   die lokalen Dateien nur und löscht im Ziel nur Zwischendateien und rotierte Datenbankkopien.
 8. **Release-Sperre:** `.github/workflows/release.yml` führt vor Tag und Build `cargo test` auf genau dem Commit aus
    (auch wenn die CI den Rust-Teil übersprungen hat). Rot ⇒ kein Release.
 
@@ -1401,18 +1444,27 @@ die nächste Nummer lässt sich setzen, auch **senken** („Übernehmen“, Hinw
 – keine Nummer wird doppelt vergeben.“); das Jahr läuft nie zurück, jede Änderung steht im Protokoll. Der Chip zeigt die
 Nummer, die als nächste vergeben bzw. vorgeschlagen wird (vergebene übersprungen).
 
-**Datensicherung** (im Prototyp umgesetzt, Ziel dort simuliert): Umschalter **„Sicherung speichern auf: Diesem Mac · USB-Stick ·
-iCloud Drive“** (in der App: Ordner wählen), darunter ein Statuskasten, dann „Jetzt sichern“ und „Wiederherstellen …“.
-- Die App sichert **täglich automatisch** und **vor jedem Update** (`VACUUM INTO`; Belegdateien und Logo **jede Datei nur einmal** im Ziel, abgelegt nach Prüfsumme, jede Datenbankkopie verweist darauf, kein ZIP: Scans sind schon komprimiert. Entscheidung vom 30.11.2026, Issue #60. Empfohlenes Ziel: iCloud Drive).
-- **Warnung, solange die Sicherung auf demselben Datenträger wie die Datenbank liegt** („Geht der Mac kaputt oder wird er
-  gestohlen, ist beides weg“). Erkennen in Rust: `std::fs::metadata(..).dev()` von Backup-Ordner und `appDataDir` vergleichen
-  (`std::os::unix::fs::MetadataExt`); iCloud Drive (`~/Library/Mobile Documents/com~apple~CloudDocs/…`) gilt als extern.
-- **USB-Stick:** Sicherung läuft automatisch, sobald der Stick eingesteckt ist (Ordner erreichbar). **Erinnerung**, wenn die
-  letzte Sicherung am externen Ziel älter als **30 Tage** ist.
-- Solange eine Warnung besteht: kleiner **gelber Punkt am ⚙** (Tooltip „Datensicherung prüfen“) und höchstens einmal pro Woche
-  ein Toast mit „Jetzt sichern“. Keine Banner auf den Seiten.
-- „Wiederherstellen …“: Datei wählen ⇒ Vorschau (Datum, Anzahl Buchungen/Belege) ⇒ Rückfrage ⇒ vorher Sicherung des aktuellen
-  Stands ⇒ ersetzen ⇒ Neustart. Fremde oder neuere Sicherungen werden mit klarer Meldung abgelehnt.
+**Datensicherung** (umgesetzt 12.12.2026, Entscheidung vom 12.12.2026, Issue #60; Technik in §5 „Sicherung ins Ziel“): Die
+Sicherungen auf diesem Mac stehen unter „Daten“, hier geht es um das Ziel **außerhalb** des Macs. Statt des Umschalters aus dem
+Prototyp („Diesem Mac · USB-Stick · iCloud Drive“) gibt es ein Ziel oder keins.
+- Karte **„Sicherungsziel“**: Ordnerpfad, „Ordner wählen …“ (nativer Ordnerdialog), **„iCloud Drive verwenden“** (nur, wenn es
+  iCloud Drive auf diesem Mac gibt; schlägt `iCloud Drive/Kladdy-Sicherung` vor), „Im Finder zeigen“, „Entfernen“ (Rückfrage;
+  was im Ziel liegt, bleibt). Nach dem Wählen beginnt gleich die erste Sicherung.
+- **Warnung, solange das Ziel auf demselben Datenträger wie die Datenbank liegt** und kein iCloud-Ordner ist („Fällt der Mac
+  aus, sind beide weg“; Rust vergleicht `metadata().dev()` von Ziel und App-Ordner; iCloud Drive gilt als extern). Ist das
+  Ziel gerade nicht da (USB-Stick), ein ruhiger Hinweis; gesichert wird, sobald es wieder erreichbar ist.
+- **„Sicherung ins Ziel“**: „Letzte Sicherung ins Ziel: heute 09:12 · 312 Belegdateien · 48,0 MB“ bzw. der letzte Fehler,
+  Probleme mit einzelnen Dateien als Liste; „Jetzt sichern“ und „Ziel prüfen“ (jede Datei im Ziel lesen und mit ihrer
+  Prüfsumme vergleichen). Während eines Laufs (auch des automatischen) Fortschrittsbalken mit „Belegdateien und Logos: 120
+  von 312“.
+- Automatisch **einmal am Tag** nach dem Start und **vor jedem Update**. **Hinweis beim Start**, wenn seit **7 Tagen** keine
+  Sicherung ins Ziel gelungen ist (gezählt ab dem letzten Erfolg, sonst ab der Wahl des Ziels; ruhiger Toast mit Weg zu
+  Einstellungen › Datensicherung). Kein Punkt am ⚙, keine Banner (Entscheidung vom 12.12.2026, statt 30 Tagen und Punkt).
+- Karte **„Wiederherstellen“**: „Aus Sicherungsziel wiederherstellen …“ ⇒ Ordner wählen (den Ordner `Kladdy-Sicherung` oder
+  den darüber) ⇒ Liste der Kopien wie unter „Daten“ (Zeitpunkt, Anlass, Größe, Buchungen/Belege/Kunden; fremde oder neuere
+  „nicht nutzbar“) ⇒ Rückfrage ⇒ Kopie und fehlende Belegdateien holen und prüfen, Bericht mit Problemliste ⇒ „Jetzt neu
+  starten“. Beim Start wie lokal: erst der jetzige Stand nach `vor-wiederherstellung/`, dann die Kopie; der Hinweis danach
+  bietet „Belegdateien prüfen“ an. Ordner ohne `kladdy-sicherung.json` werden mit klarer Meldung abgelehnt.
 
 **Updates** (auch im macOS-Menü „Kladdy → Über Kladdy“): eine Karte „Updates“ mit Versionsanzeige oben (nur „Kladdy 1.2.4“, darunter ein Hinweis-Chip:
 „Version X kann installiert werden“ · „Auf dem neuesten Stand“ (nur nach Prüfung in dieser Sitzung) · „Seit dem Start nicht
@@ -3047,8 +3099,9 @@ Zeitraumwechsel aktualisiert alle Kennzahlen.
 > Setze Phase 5 um: Reiter „Steuer & Export“ nach §6.9.4 (EÜR-Tabelle mit Monatsspalten, PDF über eine Typst-Vorlage „EÜR-Bericht“,
 > CSV; ELSTER-Ausfüllhilfe mit Kopier-Knöpfen nach §2.9; Wareneingangsbuch; Kleinunternehmer-, Gewerbesteuer- und IHK-Check mit
 > nächster Frist aus §2.7; ZIP-Export; Anlagen & AfA mit automatischen AfA-Buchungen; Jahresabschluss-Assistent);
-> Festschreiben mit SQLite-Triggern; Storno-Buchungen; Backup nach §6.10 (VACUUM INTO + Belege als ZIP, täglich automatisch,
-> Ziel wählen, Warnung bei gleichem Datenträger, Erinnerung nach 30 Tagen, Punkt am ⚙, Wiederherstellen mit Vorschau);
+> Festschreiben mit SQLite-Triggern; Storno-Buchungen; Backup nach §6.10 (umgesetzt 12.12.2026: Sicherung ins Ziel mit
+> Belegdateien je einmal statt ZIP, täglich automatisch, Ziel wählen, Warnung bei gleichem Datenträger, Hinweis nach 7 Tagen,
+> Wiederherstellen aus dem Ziel);
 > Aufbewahrungsfristen je Beleg; Kunden „Löschen ab JJJJ“ und Anonymisieren nach §6.8/§2.10.
 
 **Abnahme:** EÜR-Summe = Überschuss im Überblick · CSV öffnet sich in Numbers/Excel mit Umlauten und Dezimalkomma ·

@@ -57,7 +57,7 @@ export const BEREICHE: readonly Bereich[] = [
   { id: 'steuern', label: 'Steuern', icon: Landmark, gruppe: 'buchhaltung' },
   { id: 'nummernkreise', label: 'Nummernkreise', icon: Hash, gruppe: 'buchhaltung' },
   { id: 'darstellung', label: 'Darstellung', icon: Palette, gruppe: 'app' },
-  { id: 'datensicherung', label: 'Datensicherung', icon: HardDriveDownload, gruppe: 'app', phase: 5, inhalt: 'Sicherungsziel außerhalb des Macs (USB-Stick, iCloud Drive). Die Sicherungen auf diesem Mac stehen unter „Daten“.' },
+  { id: 'datensicherung', label: 'Datensicherung', icon: HardDriveDownload, gruppe: 'app' },
   { id: 'daten', label: 'Daten', icon: Database, gruppe: 'app' },
   { id: 'updates', label: 'Updates', icon: RefreshCw, gruppe: 'app' },
 ];
@@ -172,6 +172,23 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
   { id: 'neue-einnahme', label: 'Neue Einnahme: Beleg ausstellen oder nur buchen', bereich: 'belege', keywords: ['Papierquittung', 'Quittungsblock', 'Blanko', 'nur buchen', 'ohne Beleg'] },
   { id: 'zahlungsziel', label: 'Zahlungsziel neuer Rechnungen', bereich: 'belege', keywords: ['Fälligkeit', 'fällig', 'Tage', 'Rechnung'] },
   { id: 'angebot-gueltig', label: 'Gültigkeit neuer Angebote', bereich: 'belege', keywords: ['Angebot', 'gültig bis', 'Tage'] },
-  /* Noch nicht gebaut – springen in den Bereich */
-  { id: 'datensicherung', label: 'Datensicherung', bereich: 'datensicherung', keywords: ['Backup', 'Sicherung', 'Wiederherstellen', 'USB-Stick', 'iCloud'] },
+  /* Datensicherung: Sicherungsziel außerhalb des Macs (§5, §6.10, Issue #60) */
+  {
+    id: 'sicherungsziel',
+    label: 'Sicherungsziel',
+    bereich: 'datensicherung',
+    keywords: ['Backup', 'Sicherung', 'Datensicherung', 'USB-Stick', 'externe Platte', 'iCloud', 'iCloud Drive', 'Ordner', 'Ziel'],
+  },
+  {
+    id: 'zielsicherung',
+    label: 'Sicherung ins Ziel',
+    bereich: 'datensicherung',
+    keywords: ['Backup', 'Jetzt sichern', 'Ziel prüfen', 'Belegdateien', 'Letzte Sicherung', 'Fortschritt'],
+  },
+  {
+    id: 'ziel-wiederherstellen',
+    label: 'Aus Sicherungsziel wiederherstellen',
+    bereich: 'datensicherung',
+    keywords: ['Wiederherstellen', 'neuer Mac', 'Umzug', 'Backup', 'iCloud', 'USB-Stick'],
+  },
 ];

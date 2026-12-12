@@ -622,7 +622,8 @@ fn pruefregeln_erkennen_gefaehrliche_befehle() {
 }
 
 /// Keine Datei der Belegablage oder der Logos wird beim Start, bei Migrationen oder Updates gelöscht oder verschoben:
-/// Ordner rekursiv löschen dürfen nur die Demo-Daten (nur Debug).
+/// Ordner rekursiv löschen dürfen nur die Demo-Daten (nur Debug). Im Sicherungsziel nur Zwischendateien und rotierte
+/// Datenbankkopien (Issue #60).
 #[test]
 fn nur_bekannte_stellen_loeschen_ordner() {
     let erlaubt = ["demo.rs", "migrationsschutz.rs"];
@@ -639,4 +640,35 @@ fn nur_bekannte_stellen_loeschen_ordner() {
             "{name}: remove_dir_all im Produktionscode. Belegablage und Logos dürfen nie gelöscht werden (ANLEITUNG §5)."
         );
     }
+    // Sicherungsziel (zielsicherung.rs): gelöscht werden dort nur Zwischendateien (`zwischen_entfernen`, nur Namen
+    // `.….kladdy-teil`) und rotierte Datenbankkopien (Rotation aus sicherungen.rs, nur über `datenbank/`).
+    let text = std::fs::read_to_string(manifest().join("src/zielsicherung.rs")).unwrap();
+    let code = text.split("#[cfg(test)]").next().unwrap_or_default();
+    let start = code
+        .find("fn zwischen_entfernen(")
+        .expect("zwischen_entfernen fehlt");
+    let ende = start + code[start..].find("\n}\n").unwrap();
+    let helfer = &code[start..ende];
+    assert!(helfer.contains("ist_zwischen") && helfer.matches("remove_file").count() == 1);
+    let rest = format!("{}{}", &code[..start], &code[ende..]);
+    for verboten in ["remove_file", "remove_dir", "unlink", "trash"] {
+        assert!(
+            !rest.contains(verboten),
+            "zielsicherung.rs: {verboten} außerhalb von zwischen_entfernen. Im Ziel dürfen nur Zwischendateien und \
+             rotierte Datenbankkopien weg (ANLEITUNG §5)."
+        );
+    }
+    let rotationen: Vec<&str> = rest.split("rotieren(").skip(1).collect();
+    assert_eq!(
+        rotationen.len(),
+        2,
+        "zielsicherung.rs: unerwartete Rotation"
+    );
+    assert!(
+        rotationen.iter().all(|r| r.starts_with("&db_ordner,")),
+        "zielsicherung.rs: Rotation nur in datenbank/ des Ziels"
+    );
+    let db_ordner = rest.matches("let db_ordner = ").collect::<Vec<_>>().len();
+    assert_eq!(db_ordner, 1);
+    assert!(rest.contains("let db_ordner = wurzel.join(DATENBANK);"));
 }

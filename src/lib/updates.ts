@@ -17,6 +17,7 @@ import { version as PAKET_VERSION } from '../../package.json';
 import type { KeyValueStore } from './settings';
 import { fehlerText } from './fehler';
 import { sicherungAnlegen } from './sicherungen';
+import { zielsicherungAusfuehren } from './zielsicherung';
 import { useUi } from '../store/ui';
 
 export const UPDATES_KEY = 'kladdy.updates.v1';
@@ -275,6 +276,10 @@ export async function installUpdate(): Promise<void> {
     });
     return;
   }
+  // Zusätzlich ins Sicherungsziel außerhalb des Macs (lib/zielsicherung.ts). Fehlt das Ziel oder geht es nicht,
+  // hält das das Update nicht auf – die lokale Kopie ist da, der Fehler steht unter Einstellungen › Datensicherung.
+  zeige('Sicherung ins Sicherungsziel …', null);
+  await zielsicherungAusfuehren('vor-update').catch((err: unknown) => console.error('Sicherung ins Ziel vor dem Update fehlgeschlagen', err));
 
   try {
     let gesamt: number | undefined;

@@ -22,6 +22,7 @@ mod rechnungen;
 mod sicherungen;
 mod termine;
 mod typst_beleg;
+mod zielsicherung;
 
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::{AppHandle, Emitter, Runtime};
@@ -155,6 +156,14 @@ pub fn run() {
             sicherungen::sicherungen_ordner_zeigen,
             sicherungen::sicherung_wiederherstellen_vormerken,
             sicherungen::sicherungen_start_bericht,
+            zielsicherung::sicherungsziel_status,
+            zielsicherung::sicherungsziel_icloud,
+            zielsicherung::sicherungsziel_einrichten,
+            zielsicherung::sicherungsziel_zeigen,
+            zielsicherung::zielsicherung_ausfuehren,
+            zielsicherung::zielsicherung_pruefen,
+            zielsicherung::zielsicherung_kopien,
+            zielsicherung::zielsicherung_wiederherstellen,
             ist_entwicklerversion,
             buchungen::buchung_anlegen,
             buchungen::buchung_aendern,
