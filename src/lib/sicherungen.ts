@@ -4,14 +4,15 @@
  *   die Datenbank deutlich weniger Daten hat als eine Kopie der letzten 30 Tage),
  *   vor jedem Update-Install (`vor-update/`, aus lib/updates.ts; danach bleiben die 5 neuesten, ältere mit deutlich
  *   mehr Daten als die neue Kopie trotzdem), von Hand (`manuell/`, „Jetzt sichern“), vor offenen
- *   Migrationen (`vor-migration/`) und vor dem Wiederherstellen (`vor-wiederherstellung/`).
+ *   Migrationen (`vor-migration/`) und vor dem Wiederherstellen (`vor-wiederherstellung/`); aus dem Sicherungsziel
+ *   geholte Kopien liegen in `aus-ziel/` (lib/zielsicherung.ts).
  * - Wiederherstellen: `wiederherstellenVormerken(name)` und danach Neustart; beim Start wird erst der aktuelle Stand
  *   gesichert, dann die Kopie eingesetzt. Was beim Start passiert ist, liefert einmalig `startBericht()` (AppShell).
  * Reine Anzeige-Helfer (Art, Größe, Zeitpunkt, Anzahl) sind mit Vitest getestet (sicherungen.test.ts). */
 import { invoke, isTauri } from '@tauri-apps/api/core';
 
 /** Unterordner von `sicherungen/` = Anlass der Kopie. */
-export type SicherungsArt = 'automatisch' | 'manuell' | 'vor-update' | 'vor-migration' | 'vor-wiederherstellung';
+export type SicherungsArt = 'automatisch' | 'manuell' | 'vor-update' | 'vor-migration' | 'vor-wiederherstellung' | 'aus-ziel';
 
 export interface Sicherung {
   /** Kennung fürs Wiederherstellen: `<art>/<datei>` */
@@ -62,6 +63,7 @@ export const ART_TEXT: Record<SicherungsArt, string> = {
   'vor-update': 'Vor Update',
   'vor-migration': 'Vor Datenbank-Umstellung',
   'vor-wiederherstellung': 'Vor Wiederherstellen',
+  'aus-ziel': 'Aus Sicherungsziel',
 };
 
 const ZAHL = new Intl.NumberFormat('de-DE');

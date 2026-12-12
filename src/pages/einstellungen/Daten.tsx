@@ -223,8 +223,9 @@ function SicherungenKarte({ liste, neuLaden }: { liste: Sicherung[]; neuLaden: (
           Kladdy sichert die Datenbank bei jedem Start (vom heutigen Tag alle, höchstens 10, für 10 Tage je Tag eine,
           für ein Jahr je Monat eine und für 10 Jahre je Jahr eine), vor jedem Update (davon die letzten 5) und vor jeder
           Umstellung der Datenbank. Die Kopien liegen auf diesem Mac neben der Datenbank; abgelegte Belegdateien und das
-          Logo sind nicht enthalten. Kopiere den Ordner ab und zu auf einen USB-Stick oder eine externe Platte. Von Hand angelegte
-          Sicherungen und solche von vor einer Umstellung der Datenbank werden nie automatisch gelöscht.
+          Logo sind nicht enthalten. Für eine Sicherung außerhalb des Macs samt Belegdateien unter „Datensicherung“ ein
+          Sicherungsziel wählen (iCloud Drive, USB-Stick, externe Platte). Von Hand angelegte Sicherungen und solche von vor
+          einer Umstellung der Datenbank werden nie automatisch gelöscht.
         </p>
       </SetRow>
       <Belegdateien />
