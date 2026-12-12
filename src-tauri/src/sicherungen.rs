@@ -17,7 +17,9 @@
 //!   `VOR_UPDATE_BEHALTEN` neuesten (`vor_update_rotieren`); eine ältere Kopie mit deutlich mehr Daten als die neue
 //!   (wie `deutlich_weniger`) oder eine unlesbare bleibt trotzdem. Ein Fehler dabei lässt die Sicherung gelten.
 //!   `manuell/` wird nie automatisch gelöscht.
-//! - `vor-migration/` legt datenbank.rs an, `vor-wiederherstellung/` das Wiederherstellen (Stand davor).
+//! - `vor-migration/` legt datenbank.rs an, `vor-wiederherstellung/` das Wiederherstellen (Stand davor),
+//!   `aus-ziel/` das Wiederherstellen aus dem Sicherungsziel (src/zielsicherung.rs: geprüfte Kopie aus dem Ziel, von
+//!   dort wie jede andere Sicherung vorgemerkt). Beide werden nie gelöscht.
 //! - Wiederherstellen in zwei Schritten: `sicherung_wiederherstellen_vormerken` prüft die Sicherung und schreibt eine
 //!   Markierung neben die Datenbank, das Frontend startet neu. Beim Start (Plugin `db-sicherung`, vor allem anderen)
 //!   wird erst der aktuelle Stand nach `vor-wiederherstellung/` gesichert (scheitert das, wird nichts überschrieben),
@@ -68,15 +70,18 @@ pub enum Art {
     VorUpdate,
     VorMigration,
     VorWiederherstellung,
+    /// aus dem Sicherungsziel geholt, um sie wiederherzustellen (src/zielsicherung.rs)
+    AusZiel,
 }
 
 impl Art {
-    pub const ALLE: [Art; 5] = [
+    pub const ALLE: [Art; 6] = [
         Art::Automatisch,
         Art::Manuell,
         Art::VorUpdate,
         Art::VorMigration,
         Art::VorWiederherstellung,
+        Art::AusZiel,
     ];
 
     pub fn ordner(self) -> &'static str {
@@ -86,6 +91,7 @@ impl Art {
             Art::VorUpdate => "vor-update",
             Art::VorMigration => "vor-migration",
             Art::VorWiederherstellung => "vor-wiederherstellung",
+            Art::AusZiel => "aus-ziel",
         }
     }
 
@@ -191,11 +197,12 @@ pub fn stempel_aus_name(datei: &str, stamm: &str, art: Art) -> Option<Stempel> {
 /// Freier Dateiname in `ordner`: `<stamm>-<art>-<stempel>.db`, gibt es den schon, mit `-2`, `-3` …
 /// (`VACUUM INTO` verweigert ohnehin eine vorhandene Datei; überschrieben wird also nie.)
 fn freier_name(ordner: &Path, stamm: &str, art: Art, sekunden: u64) -> PathBuf {
-    let basis = format!(
-        "{stamm}-{}-{}",
-        art.ordner(),
-        datenbank::utc_stempel(sekunden)
-    );
+    freier_name_zu(ordner, stamm, art, &datenbank::utc_stempel(sekunden))
+}
+
+/// Wie `freier_name`, mit fertigem Stempel `JJJJMMTT-hhmmss` (Kopien aus dem Sicherungsziel behalten ihren Zeitpunkt).
+pub(crate) fn freier_name_zu(ordner: &Path, stamm: &str, art: Art, stempel: &str) -> PathBuf {
+    let basis = format!("{stamm}-{}-{stempel}", art.ordner());
     let mut pfad = ordner.join(format!("{basis}.db"));
     let mut n = 2;
     while fs::symlink_metadata(&pfad).is_ok() {
@@ -208,7 +215,10 @@ fn freier_name(ordner: &Path, stamm: &str, art: Art, sekunden: u64) -> PathBuf {
 /* ---------- Kopie anlegen ---------- */
 
 /// `VACUUM INTO` über eine Verbindung oder den Pool: konsistenter Stand, auch mit offenem Journal/WAL.
-async fn vacuum_into<'c, E: SqliteExecutor<'c>>(exec: E, ziel: &Path) -> Result<(), String> {
+pub(crate) async fn vacuum_into<'c, E: SqliteExecutor<'c>>(
+    exec: E,
+    ziel: &Path,
+) -> Result<(), String> {
     let text = ziel
         .to_str()
         .ok_or_else(|| format!("Pfad nicht als UTF-8 darstellbar: {}", ziel.display()))?;
@@ -408,7 +418,7 @@ pub async fn vor_update_rotieren(sicherungen: &Path, stamm: &str, neue: &Path) -
 /* ---------- Vergleich mit den letzten Tagen ---------- */
 
 /// Zeilen in buchungen, rechnungen, kunden und belege zusammen (fehlende Tabellen zählen 0).
-fn summe(zeilen: &[Option<i64>; 4]) -> i64 {
+pub(crate) fn summe(zeilen: &[Option<i64>; 4]) -> i64 {
     zeilen.iter().flatten().sum()
 }
 
@@ -444,7 +454,7 @@ pub fn deutlich_weniger(
 }
 
 /// Zeilenzahlen der automatischen Kopien der letzten `VERGLEICH_TAGE` Tage. Unlesbare Kopien werden übergangen.
-async fn letzte_inhalte(
+pub(crate) async fn letzte_inhalte(
     sicherungen: &Path,
     stamm: &str,
     jetzt: u64,
@@ -573,7 +583,7 @@ pub(crate) async fn lesend_oeffnen(datei: &Path) -> Result<SqliteConnection, Str
         .map_err(|e| format!("Sicherung öffnen ({}): {e}", datei.display()))
 }
 
-async fn tabelle_da(c: &mut SqliteConnection, name: &str) -> Result<bool, sqlx::Error> {
+pub(crate) async fn tabelle_da(c: &mut SqliteConnection, name: &str) -> Result<bool, sqlx::Error> {
     let n: i64 =
         sqlx::query_scalar("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?")
             .bind(name)
@@ -597,7 +607,7 @@ async fn zeilen_lesen(c: &mut SqliteConnection) -> Result<[Option<i64>; 4], sqlx
 }
 
 /// Nur die Zeilenzahlen einer Kopie (ohne Prüfung der Migrationen).
-async fn zeilen_zaehlen(datei: &Path) -> Result<[Option<i64>; 4], String> {
+pub(crate) async fn zeilen_zaehlen(datei: &Path) -> Result<[Option<i64>; 4], String> {
     let mut c = lesend_oeffnen(datei).await?;
     let ergebnis = zeilen_lesen(&mut c)
         .await
@@ -903,14 +913,14 @@ impl Bericht {
 
 /* ---------- Tauri-Commands ---------- */
 
-fn app_ordner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn app_ordner(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     app.path()
         .app_config_dir()
         .map_err(|e| format!("App-Verzeichnis nicht gefunden: {e}"))
 }
 
 /// Im Demo-Modus (nur Entwicklerversion) gibt es keine Sicherungen: geöffnet ist dann nicht die echte Datei.
-fn nicht_im_demo() -> Result<(), String> {
+pub(crate) fn nicht_im_demo() -> Result<(), String> {
     #[cfg(debug_assertions)]
     if crate::demo::aktiv() {
         return Err(
