@@ -5,18 +5,10 @@
 /* hidden-Attribut gewinnt gegen display:flex/grid der Bausteine */
 .bu-page [hidden], .bu-drawer [hidden] { display: none !important; }
 
-/* ============ Kopf: Titel · Zeitraum (mittig) · Erfassen ============ */
-/* beide Seiten gleich breit (Basis 0) → der Zeitraum steht in der Mitte; wird der Kopf zu schmal (Fenster klein,
-   Seitenleiste offen), rutscht der Zeitraum in eine eigene Zeile unter den Titel – Erfassen bleibt rechts oben */
-.bu-head { container-type: inline-size; }
-.bu-head-titel, .bu-head-neu { flex: 1 1 0; }
-.bu-head-titel { min-width: max-content; }
-.bu-head-zeit { flex: none; }
-.bu-head-neu { display: flex; justify-content: flex-end; align-self: flex-end; }
-@container (max-width: 960px) {
-  .bu-head-zeit { order: 3; flex-basis: 100%; }
-  .bu-head-titel { min-width: 0; }
-}
+/* ============ Kopf: Titel · Suche · Erfassen ============ */
+/* Titelblock wie jeder Seitenkopf (base.css: schrumpft, Untertitel bricht um, Entscheidung vom 12.12.2026); Suche und
+   Erfassen stehen rechts beisammen und rutschen erst bei sehr schmalem Kopf gemeinsam in eine eigene Zeile. */
+.bu-head-neu { flex: none; display: flex; justify-content: flex-end; align-self: flex-end; }
 
 /* ============ Filterleiste (eine Zeile) ============ */
 .bu-bar { flex-direction: column; align-items: stretch; gap: 8px; padding: 8px 10px; }
@@ -390,10 +382,9 @@
 .bu-nur-opt small { color: var(--text-2); font-size: .78rem; line-height: 1.4; }
 .bu-nur-in { margin-left: 27px; width: calc(100% - 27px); }
 /* Suche im Seitenkopf, links vom Erfassen-Knopf (wie Belege) */
-.bu-head-suche { flex: none; align-self: center; display: flex; }
+.bu-head-suche { flex: none; align-self: center; display: flex; margin-left: auto; }
 .bu-head-suche .bu-search { width: 230px; max-width: none; flex: none; }
 .bu-head-suche .bu-search .input { height: 42px; }
-.bu-head-neu { flex: 0 0 auto; }
 .bu-bar-top .zr, .bu-bar-top .period { flex: none; }
 #bf-betrag::placeholder { color: var(--muted); opacity: .55; }
 

@@ -959,10 +959,10 @@ Rechts nur Hell/Dunkel · ⚙. **Kein Erfassen-Knopf in der Kopfzeile** – der 
 
 ### 6.3 Ein- & Ausgänge (Startseite)
 Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Salden, keine Summen-Kacheln.
-- **Kopf in drei Teilen:** links Titel „Ein- & Ausgänge“ mit Untertitel „es zählt das Zahlungsdatum“ · **mittig der Zeitraum**
-  (Monat · Quartal · Jahr ‹ ›) · rechts der Primärknopf **„+ Erfassen“** (⌘N). Titel- und Knopfspalte wachsen gleich
-  (`flex: 1 1 0`), so steht der Zeitraum in der Mitte. Wird der Kopf zu schmal (Container-Query < 960 px), rutscht der
-  Zeitraum in eine eigene Zeile unter den Titel; „+ Erfassen“ bleibt rechts oben.
+- **Kopf:** links Titel „Ein- & Ausgänge“ mit Untertitel „Alle geschäftlichen Zahlungen · es zählt das Zahlungsdatum“ ·
+  rechts die Suche und der Primärknopf **„+ Erfassen“** (⌘N); der Zeitraum (Monat · Quartal · Jahr ‹ ›) steht in der
+  Filterleiste bei den Reitern. Umbruch wie jeder Seitenkopf (§9.3, Entscheidung vom 12.12.2026): der Untertitel bricht
+  um, Suche und „+ Erfassen“ bleiben rechts; die frühere Container-Query (< 960 px) für den mittigen Zeitraum entfällt.
 - **Klebrige Filterleiste in einer Zeile:** Tabs Alle/Einnahmen/Ausgaben (mit Zählern, dieselben Wörter wie die Summenzeile) · Suche · „Filter“-Knopf (Popover:
   Kategorie, Zahlungsweg Bar/Überweisung/PayPal, nur ohne Beleg, **„Stornierte anzeigen“**). Aktive Filter als entfernbare Chips darunter. Hinweis-Link
   „3 ohne Beleg“ (filtert genau diese).
@@ -2275,6 +2275,11 @@ Rosé `#ec4899` 330/12 · Gold `#eab308` 45/10 · Graphit `#94a3b8` 220/6 · Ter
 - **Topbar:** sticky, 68 px, Glas, 3 Spalten `minmax(130px,1fr) minmax(0,680px) minmax(130px,1fr)`, damit die Suche exakt mittig steht.
 - **Inhalt:** `padding: 26px clamp(16px,3vw,40px) 120px; max-width: 1480px; margin: 0 auto`.
 - **Raster:** KPI-Reihe `repeat(4, minmax(0,1fr))` (≤ 1280 px: 2) · `grid-main` `2fr / minmax(300px,1fr)` · `grid-2` 1fr/1fr · Kachelraster `repeat(auto-fill, minmax(250px, 1fr))`.
+- **Seitenkopf** (`.page-head`, Entscheidung vom 12.12.2026): Der Knopfblock (`.page-actions`, bzw. Suche + „+ Erfassen“
+  in Ein- & Ausgänge) bleibt rechts neben dem Titel; der Titelblock schrumpft (`flex: 1 1 300px; min-width: 0`), ein
+  langer Untertitel bricht in eine neue Zeile um. Erst wenn dem Titel neben den Knöpfen weniger als 300 px blieben,
+  rutschen die Knöpfe rechtsbündig in eine eigene Zeile darunter – die Schwelle richtet sich so nach der Knopfbreite
+  jeder Seite (statt einer festen Container-Query). Gilt zentral in `base.css` für alle Seitenköpfe.
 - **Hauptaktion einer Seite** rechts im Seitenkopf als `.btn-primary.head-add` (38 px hoch, so hoch wie Zeitraum-Umschalter und
   Suche): „+ Erfassen“ (Ein- & Ausgänge), „+ Termin eintragen“ (Termine), „+ Kunde anlegen“ (Kunden). Weitere Knöpfe im Kopf
   bleiben `ghost`/`subtle`, damit pro Seite nur einer leuchtet.
