@@ -20,7 +20,7 @@ export interface PdfText {
 const MAX_SEITEN = 3;
 const ZEITLIMIT_MS = 15_000;
 
-type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
+export type PdfJs = typeof import('pdfjs-dist/legacy/build/pdf.mjs');
 
 /** Offene Ladeaufgaben – werden am Ende immer freigegeben (Worker, Speicher). */
 type Aufgaben = { destroy: () => Promise<void> }[];
@@ -28,7 +28,7 @@ type Aufgaben = { destroy: () => Promise<void> }[];
 let geladen: Promise<PdfJs> | null = null;
 
 /** pdf.js und den Worker einmal laden (schlägt es fehl, beim nächsten Beleg erneut versuchen). */
-function pdfjsLaden(): Promise<PdfJs> {
+export function pdfjsLaden(): Promise<PdfJs> {
   geladen ??= Promise.all([import('pdfjs-dist/legacy/build/pdf.mjs'), import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')])
     .then(([pdfjs, worker]) => {
       pdfjs.GlobalWorkerOptions.workerSrc = worker.default;

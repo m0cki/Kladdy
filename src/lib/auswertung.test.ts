@@ -45,6 +45,8 @@ function b(x: Partial<AuswertungBuchung> = {}): AuswertungBuchung {
     rechnung_art: null,
     belege_anzahl: 1,
     storniert: 0,
+    belegnummer: null,
+    papier: 0,
     ...x,
   };
 }
@@ -231,10 +233,13 @@ describe('Status-Pillen', () => {
         aus({ belege_anzahl: 0, art: 'afa', zahlungsart: null }), // ohne Geldfluss
         aus({ belege_anzahl: 0, zahlungsdatum: '2026-09-30' }), // anderer Zeitraum
         aus(), // hat Beleg
+        aus({ belege_anzahl: 0, belegnummer: 'RE-77' }), // Belegnummer eingetragen
+        aus({ belege_anzahl: 0, belegnummer: '  ' }), // nur Leerzeichen: zählt
+        aus({ belege_anzahl: 0, papier: 1 }), // Papierbeleg abgeheftet
       ],
       okt,
     );
-    expect(n).toBe(2);
+    expect(n).toBe(3);
   });
   it('offene Rechnungen: Anzahl, überfällig (Fälligkeit vor heute), Summe', () => {
     expect(

@@ -44,6 +44,10 @@ export interface AuswertungBuchung {
   belege_anzahl: number;
   /** 1 = es gibt eine Gegenbuchung zu dieser Buchung */
   storniert: number;
+  /** eingetragene Belegnummer (zählt wie ein Beleg, fehltBeleg in lib/buchungen.ts) */
+  belegnummer: string | null;
+  /** 1 = Vermerk „Papierbeleg abgeheftet“ (Tabelle papierbelege) */
+  papier: number;
 }
 
 type Von = Pick<Zeitraum, 'von' | 'bis'>;

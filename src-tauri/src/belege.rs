@@ -10,6 +10,8 @@
 //!   dieser Vorgang neu angelegt hat, wieder entfernt (nur wenn keine Zeile in `belege` auf sie verweist).
 //! - Zeilen in `belege` werden nie gelöscht und nie geändert, nur die Aufbewahrungsfrist kann sich verlängern
 //!   (Trigger in Migration 0005).
+//! - Dokument-Vorschau (§6.6): `beleg_inhalt_lesen` liest eine abgelegte Datei über `belege.id` (nie ein Pfad vom
+//!   Frontend, nur innerhalb der Ablage), vergleicht sie mit `belege.sha256` und meldet „passt / verändert / fehlt“.
 //!
 //! Die Kernfunktionen nehmen den Ablageordner und eine Verbindung, damit die Tests ohne Tauri auskommen.
 
@@ -320,22 +322,119 @@ fn schreibschuetzen(p: &Path) -> io::Result<()> {
 /// Absoluter Pfad einer abgelegten Datei. Verweigert alles, was aus dem Ablageordner herausführt
 /// (absolute Pfade, `..`, symbolische Links nach draußen).
 pub fn sicherer_pfad(ablage: &Path, pfad: &str, name: &str) -> Result<PathBuf, String> {
-    let ausserhalb =
-        || "Der Beleg liegt außerhalb der Belegablage und wird nicht geöffnet.".to_string();
-    let fehlt = || format!("Die Datei des Belegs fehlt: {name}");
+    pfad_aufloesen(ablage, pfad).map_err(|f| match f {
+        PfadFehler::Ausserhalb => AUSSERHALB.to_string(),
+        PfadFehler::Fehlt => format!("Die Datei des Belegs fehlt: {name}"),
+    })
+}
+
+const AUSSERHALB: &str = "Der Beleg liegt außerhalb der Belegablage und wird nicht geöffnet.";
+
+/// Warum `pfad_aufloesen` keinen Pfad liefert.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PfadFehler {
+    /// absoluter Pfad, `..` oder Link nach draußen
+    Ausserhalb,
+    /// keine gewöhnliche Datei unter diesem Namen (bzw. Ablage fehlt)
+    Fehlt,
+}
+
+fn pfad_aufloesen(ablage: &Path, pfad: &str) -> Result<PathBuf, PfadFehler> {
     let rel = Path::new(pfad);
     if pfad.is_empty() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
-        return Err(ausserhalb());
+        return Err(PfadFehler::Ausserhalb);
     }
-    let basis = fs::canonicalize(ablage).map_err(|_| fehlt())?;
-    let voll = fs::canonicalize(ablage.join(rel)).map_err(|_| fehlt())?;
+    let basis = fs::canonicalize(ablage).map_err(|_| PfadFehler::Fehlt)?;
+    let voll = fs::canonicalize(ablage.join(rel)).map_err(|_| PfadFehler::Fehlt)?;
     if !voll.starts_with(&basis) {
-        return Err(ausserhalb());
+        return Err(PfadFehler::Ausserhalb);
     }
     if !voll.is_file() {
-        return Err(fehlt());
+        return Err(PfadFehler::Fehlt);
     }
     Ok(voll)
+}
+
+/* ---------- Dokument-Vorschau (§6.6, nur lesen) ---------- */
+
+/// Inhalt einer abgelegten Datei für die Vorschau in Kladdy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Inhalt {
+    /// Datei da, Prüfsumme wie beim Ablegen
+    Passt(Vec<u8>),
+    /// Datei da, aber Prüfsumme weicht ab (nach dem Ablegen verändert) – wird trotzdem gezeigt, mit Warnung
+    Veraendert(Vec<u8>),
+    /// keine Datei unter dem gespeicherten Pfad
+    Fehlt,
+}
+
+/// Letztes Byte der Antwort von `beleg_inhalt_lesen` (der Rest ist der Dateiinhalt, unverändert).
+pub const INHALT_PASST: u8 = 0;
+pub const INHALT_VERAENDERT: u8 = 1;
+pub const INHALT_FEHLT: u8 = 2;
+
+/// Liest eine Datei der Belegablage (`pfad` relativ, wie `belege.pfad`) und vergleicht sie mit `sha256`.
+/// Nur Dateien innerhalb der Ablage (wie `sicherer_pfad`), höchstens 50 MB, nichts wird geändert.
+pub fn inhalt_lesen(ablage: &Path, pfad: &str, sha256: &str) -> Result<Inhalt, String> {
+    let voll = match pfad_aufloesen(ablage, pfad) {
+        Ok(p) => p,
+        Err(PfadFehler::Fehlt) => return Ok(Inhalt::Fehlt),
+        Err(PfadFehler::Ausserhalb) => return Err(AUSSERHALB.into()),
+    };
+    let lesefehler = |e: io::Error| format!("Die Datei ist nicht lesbar: {e}");
+    let datei = File::open(&voll).map_err(lesefehler)?;
+    let laenge = datei.metadata().map_err(lesefehler)?.len();
+    if laenge > MAX_GROESSE {
+        return Err("Die Datei ist größer als 50 MB und wird nicht in Kladdy angezeigt.".into());
+    }
+    // ein Byte Reserve für die Statusangabe der Antwort (kein Umkopieren)
+    let mut daten = Vec::with_capacity(laenge as usize + 1);
+    datei
+        .take(MAX_GROESSE + 1)
+        .read_to_end(&mut daten)
+        .map_err(lesefehler)?;
+    if daten.len() as u64 > MAX_GROESSE {
+        return Err("Die Datei ist größer als 50 MB und wird nicht in Kladdy angezeigt.".into());
+    }
+    let (ist, _) = sha256_lesen(&daten[..]).map_err(lesefehler)?;
+    Ok(if ist.eq_ignore_ascii_case(sha256) {
+        Inhalt::Passt(daten)
+    } else {
+        Inhalt::Veraendert(daten)
+    })
+}
+
+/// Antwort für das Frontend: Dateiinhalt + ein Statusbyte am Ende (`INHALT_*`).
+pub fn inhalt_paket(inhalt: Inhalt) -> Vec<u8> {
+    let (mut daten, status) = match inhalt {
+        Inhalt::Passt(d) => (d, INHALT_PASST),
+        Inhalt::Veraendert(d) => (d, INHALT_VERAENDERT),
+        Inhalt::Fehlt => (Vec::new(), INHALT_FEHLT),
+    };
+    daten.push(status);
+    daten
+}
+
+/// Inhalt der Datei eines Belegs: Pfad und Prüfsumme kommen aus `belege` (nie ein Pfad vom Frontend).
+/// Gelesen wird abseits der async-Laufzeit (Dateien bis 50 MB).
+pub async fn beleg_inhalt(
+    conn: &mut SqliteConnection,
+    ablage: &Path,
+    id: i64,
+) -> Result<Inhalt, String> {
+    let zeile: Option<(String, String)> =
+        sqlx::query_as("SELECT pfad, sha256 FROM belege WHERE id = ?")
+            .bind(id)
+            .fetch_optional(conn)
+            .await
+            .map_err(db_fehler)?;
+    let Some((pfad, sha256)) = zeile else {
+        return Err("Den Beleg gibt es nicht.".into());
+    };
+    let ablage = ablage.to_path_buf();
+    tauri::async_runtime::spawn_blocking(move || inhalt_lesen(&ablage, &pfad, &sha256))
+        .await
+        .map_err(|e| format!("Die Datei konnte nicht gelesen werden: {e}"))?
 }
 
 /* ---------- Mit Datenbank ---------- */
@@ -749,6 +848,20 @@ pub async fn beleg_pdf_lesen(pfad: String) -> Result<tauri::ipc::Response, Strin
     Ok(tauri::ipc::Response::new(inhalt))
 }
 
+/// Frontend: `invoke('beleg_inhalt_lesen', { id })` – Inhalt der abgelegten Datei für die Dokument-Vorschau
+/// (ArrayBuffer; letztes Byte = Status `INHALT_*`, siehe `inhalt_paket`). Nur lesen.
+#[tauri::command]
+pub async fn beleg_inhalt_lesen(
+    app: tauri::AppHandle,
+    instanzen: tauri::State<'_, DbInstances>,
+    id: i64,
+) -> Result<tauri::ipc::Response, String> {
+    let ablage = ablage_ordner(&app)?;
+    let mut c = verbindung(&instanzen).await?;
+    let inhalt = beleg_inhalt(&mut c, &ablage, id).await?;
+    Ok(tauri::ipc::Response::new(inhalt_paket(inhalt)))
+}
+
 /// Frontend: `invoke('beleg_oeffnen', { id })` – öffnet die abgelegte Datei mit der Standard-App.
 #[tauri::command]
 pub async fn beleg_oeffnen(
@@ -834,6 +947,8 @@ mod tests {
             heute: "2026-10-15".into(),
             belege,
             termin_id: None,
+            papier: None,
+            positionen: None,
         }
     }
 
@@ -1462,6 +1577,100 @@ mod tests {
         assert_eq!(
             sicherer_pfad(&o.join("gibt-es-nicht"), "2026/a.pdf", "a.pdf").unwrap_err(),
             "Die Datei des Belegs fehlt: a.pdf"
+        );
+        let _ = fs::remove_dir_all(&o);
+    }
+
+    #[test]
+    fn vorschau_liest_nur_ablage_dateien_und_prueft_die_pruefsumme() {
+        let o = testordner("vorschau");
+        let ablage = o.join("ablage");
+        let inhalt = b"%PDF-1.4 Rechnung".to_vec();
+        lauf(async {
+            let mut c = test_db().await;
+            let a = schreiben(&o, "Rechnung.pdf", &inhalt);
+            let e = buchungen::anlegen(&mut c, &ablage, &ausgabe(vec![a]), JETZT)
+                .await
+                .unwrap();
+            let (id, pfad): (i64, String) =
+                sqlx::query_as("SELECT id, pfad FROM belege WHERE buchung_id = ?")
+                    .bind(e.id)
+                    .fetch_one(&mut c)
+                    .await
+                    .unwrap();
+
+            // unverändert ⇒ Inhalt, Statusbyte 0 am Ende
+            let i = beleg_inhalt(&mut c, &ablage, id).await.unwrap();
+            assert_eq!(i, Inhalt::Passt(inhalt.clone()));
+            let mut erwartet = inhalt.clone();
+            erwartet.push(INHALT_PASST);
+            assert_eq!(inhalt_paket(i), erwartet);
+
+            // nach dem Ablegen verändert ⇒ trotzdem lesbar, aber als verändert gemeldet (Datei bleibt, wie sie ist)
+            let voll = ablage.join(&pfad);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&voll, fs::Permissions::from_mode(0o644)).unwrap();
+            }
+            fs::write(&voll, b"%PDF-1.4 anders").unwrap();
+            let i = beleg_inhalt(&mut c, &ablage, id).await.unwrap();
+            assert_eq!(i, Inhalt::Veraendert(b"%PDF-1.4 anders".to_vec()));
+            assert_eq!(*inhalt_paket(i).last().unwrap(), INHALT_VERAENDERT);
+            assert_eq!(fs::read(&voll).unwrap(), b"%PDF-1.4 anders");
+
+            // Datei fehlt ⇒ kein Fehler, nur das Statusbyte; nichts wird angelegt
+            fs::remove_file(&voll).unwrap();
+            let i = beleg_inhalt(&mut c, &ablage, id).await.unwrap();
+            assert_eq!(i, Inhalt::Fehlt);
+            assert_eq!(inhalt_paket(i), vec![INHALT_FEHLT]);
+            assert!(!voll.exists());
+
+            assert_eq!(
+                beleg_inhalt(&mut c, &ablage, 999).await.unwrap_err(),
+                "Den Beleg gibt es nicht."
+            );
+        });
+
+        // nur Dateien aus der Ablage: kein absoluter Pfad, kein `..`, kein Link nach draußen
+        let geheim = schreiben(&o, "geheim.pdf", b"G");
+        for pfad in [
+            "../geheim.pdf",
+            geheim.as_str(),
+            "2026/../../geheim.pdf",
+            "",
+        ] {
+            assert_eq!(
+                inhalt_lesen(&ablage, pfad, "00").unwrap_err(),
+                AUSSERHALB,
+                "{pfad}"
+            );
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&geheim, ablage.join("2026/link.pdf")).unwrap();
+            assert_eq!(
+                inhalt_lesen(&ablage, "2026/link.pdf", "00").unwrap_err(),
+                AUSSERHALB
+            );
+        }
+        assert_eq!(
+            inhalt_lesen(&ablage, "2026/gibt-es-nicht.pdf", "00").unwrap(),
+            Inhalt::Fehlt
+        );
+        // ein Ordner ist keine Datei
+        assert_eq!(inhalt_lesen(&ablage, "2026", "00").unwrap(), Inhalt::Fehlt);
+
+        // mehr als 50 MB (dünn besetzte Datei, belegt kaum Platz) ⇒ abgelehnt
+        let gross = ablage.join("2026/gross.pdf");
+        File::create(&gross)
+            .unwrap()
+            .set_len(MAX_GROESSE + 1)
+            .unwrap();
+        assert!(
+            inhalt_lesen(&ablage, "2026/gross.pdf", "00")
+                .unwrap_err()
+                .contains("größer als 50 MB")
         );
         let _ = fs::remove_dir_all(&o);
     }

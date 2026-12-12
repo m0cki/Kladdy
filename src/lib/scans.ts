@@ -10,7 +10,7 @@ import { PAPIER_BELEG } from './ertrag';
 import { DATEI_ART_NAME, dateiArt, dateiName, type DateiArt } from './belege';
 import { formatBetrag } from './money';
 import { heute as lokalesDatum } from './zeitraum';
-import type { BuchungTyp } from './buchungen';
+import type { BuchungTyp, Zahlungsart } from './buchungen';
 
 /** Zeile aus lib/queries/belege.ts → ladeScans (Datei samt verknüpfter Buchung, falls es sie noch gibt). */
 export interface ScanRoh {
@@ -33,6 +33,8 @@ export interface ScanRoh {
   gegenueber: string | null;
   /** 1 = Buchung storniert (Gegenbuchung vorhanden) bzw. selbst eine Gegenbuchung */
   storniert: number | null;
+  /** Zahlungsweg der Buchung (Filter „Zahlungsweg“ der Belegliste) */
+  zahlungsart?: Zahlungsart | null;
 }
 
 export type ScanStatus = 'gebucht' | 'ohne-buchung' | 'storniert';
@@ -59,6 +61,8 @@ export interface ScanZeile {
   /** Belegdatum der Buchung, sonst Zahlungsdatum, sonst Tag der Ablage – nach diesem Datum filtert der Zeitraum */
   datum: string | null;
   zahlungsdatum: string | null;
+  /** Zahlungsweg der verknüpften Buchung, sonst null */
+  zahlungsart: Zahlungsart | null;
   /** mit Vorzeichen: Ausgaben negativ; 0 ohne Buchung */
   summe_cent: number;
   status: ScanStatus;
@@ -95,6 +99,7 @@ export function scanZeile(r: ScanRoh): ScanZeile {
     datei_art: dateiArt(dateiname, r.mime),
     datum: (verknuepft ? (r.belegdatum ?? r.zahlungsdatum) : null) ?? ablageTag(r.erstellt_am),
     zahlungsdatum: verknuepft ? r.zahlungsdatum : null,
+    zahlungsart: verknuepft ? (r.zahlungsart ?? null) : null,
     summe_cent: r.typ === 'ausgabe' ? -betrag : betrag,
     status: !verknuepft ? 'ohne-buchung' : r.storniert ? 'storniert' : 'gebucht',
   };

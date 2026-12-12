@@ -16,7 +16,10 @@ import {
   formularZuDokument,
   heuhaufen,
   istStorniertZeile,
+  LEERER_BELEG_FILTER,
+  anzahlBelegFilter,
   listenBetrag,
+  mitStornierten,
   neuesFormular,
   parseMenge,
   passtReiter,
@@ -25,8 +28,6 @@ import {
   preisEingabe,
   statusMenue,
   statusSchluessel,
-  stornierteAusLaden,
-  stornierteAusMerken,
   vergleiche,
   type BelegFormular,
   type BelegZeile,
@@ -147,49 +148,71 @@ describe('Liste', () => {
     expect(entwurf.zeilen.map((z) => z.id)).toEqual([3]);
   });
 
-  it('Stornierte ausblenden: Original und Stornobeleg; Suche findet sie trotzdem', () => {
+  it('Stornierte anzeigen (Standard aus): Original und Stornobeleg ausgeblendet; Suche findet sie trotzdem', () => {
     const mit = [
       ...alle,
       zeile({ id: 5, art: 'rechnung', nummer: 'RE-2026-002', status: 'storniert', datum: '2026-10-06', kunde_name: 'Kaiser' }),
       zeile({ id: 6, art: 'storno', nummer: 'RE-2026-003', status: 'storniert', datum: '2026-10-07', summe_cent: -15_300, kunde_name: 'Kaiser' }),
     ];
+    const basis = { reiter: 'alle' as const, q: '', zeitraum: oktober, sortierung: nr, heute: HEUTE };
     expect(mit.filter(istStorniertZeile).map((z) => z.id)).toEqual([5, 6]);
-    const zeig = filtere(mit, { reiter: 'alle', q: '', zeitraum: oktober, sortierung: nr, heute: HEUTE });
+    // ohne Filter (Aufrufe von außerhalb der Liste): alles sichtbar
+    const ohne = filtere(mit, basis);
+    expect(ohne.zeilen.map((z) => z.id)).toEqual([4, 6, 5, 2]);
+    const zeig = filtere(mit, { ...basis, filter: { ...LEERER_BELEG_FILTER, stornierte: true } });
     expect(zeig.zeilen.map((z) => z.id)).toEqual([4, 6, 5, 2]);
     expect(zeig.reiter.alle).toBe(4);
     expect(zeig.ausgeblendet).toBe(0);
-    const aus = filtere(mit, { reiter: 'alle', q: '', zeitraum: oktober, sortierung: nr, heute: HEUTE, stornierteAus: true });
+    const aus = filtere(mit, { ...basis, filter: LEERER_BELEG_FILTER });
     expect(aus.zeilen.map((z) => z.id)).toEqual([4, 2]);
     expect(aus.reiter).toEqual({ alle: 2, offen: 0, bezahlt: 1, angebote: 1, entwuerfe: 1 });
     expect(aus.ausgeblendet).toBe(2);
     // in Reitern ohne Stornierte nichts ausgeblendet
-    expect(filtere(mit, { reiter: 'bezahlt', q: '', zeitraum: oktober, sortierung: nr, heute: HEUTE, stornierteAus: true }).ausgeblendet).toBe(0);
+    expect(filtere(mit, { ...basis, reiter: 'bezahlt', filter: LEERER_BELEG_FILTER }).ausgeblendet).toBe(0);
     // außerhalb des Zeitraums zählt nicht
-    expect(filtere(mit, { reiter: 'alle', q: '', zeitraum: { von: '2026-11-01', bis: '2026-11-30' }, sortierung: nr, heute: HEUTE, stornierteAus: true }).ausgeblendet).toBe(0);
-    const suche = filtere(mit, { reiter: 'alle', q: 'kaiser', zeitraum: oktober, sortierung: nr, heute: HEUTE, stornierteAus: true });
+    expect(filtere(mit, { ...basis, zeitraum: { von: '2026-11-01', bis: '2026-11-30' }, filter: LEERER_BELEG_FILTER }).ausgeblendet).toBe(0);
+    const suche = filtere(mit, { ...basis, q: 'kaiser', filter: LEERER_BELEG_FILTER });
     expect(suche.zeilen.map((z) => z.id).sort()).toEqual([1, 4, 5, 6]);
     expect(suche.ausgeblendet).toBe(0);
+    // ausgeblendete zählen nur, was auch zu den übrigen Filtern passt
+    expect(filtere(mit, { ...basis, filter: { ...LEERER_BELEG_FILTER, arten: ['quittung'] } }).ausgeblendet).toBe(0);
   });
 
-  it('Stornierte ausblenden merkt sich das Gerät, Standard an', () => {
-    const daten = new Map<string, string>();
-    const store = { getItem: (k: string) => daten.get(k) ?? null, setItem: (k: string, v: string) => void daten.set(k, v) };
-    expect(stornierteAusLaden(store)).toBe(true);
-    stornierteAusMerken(store, false);
-    expect(stornierteAusLaden(store)).toBe(false);
-    stornierteAusMerken(store, true);
-    expect(stornierteAusLaden(store)).toBe(true);
-    expect(stornierteAusLaden(undefined)).toBe(true);
-    const kaputt = {
-      getItem: (): string | null => {
-        throw new Error('gesperrt');
-      },
-      setItem: () => {
-        throw new Error('gesperrt');
-      },
-    };
-    expect(stornierteAusLaden(kaputt)).toBe(true);
-    expect(() => stornierteAusMerken(kaputt, false)).not.toThrow();
+  it('Filter-Popover: Art, Zahlungsweg, überfällig – Reiter-Zähler und Zähler je Art passend zur Liste', () => {
+    const mehr = [
+      ...alle,
+      zeile({ id: 7, art: 'rechnung', nummer: 'RE-2026-004', status: 'bezahlt', datum: '2026-10-12', zahlungsart: 'bank', bezahlt_am: '2026-10-14' }),
+      zeile({ id: 8, art: 'rechnung', nummer: 'RE-2026-005', status: 'offen', datum: '2026-10-02', faellig_am: '2026-10-16' }),
+      zeile({ id: 9, art: 'quittung', nummer: 'QU-2026-008', status: 'bezahlt', datum: '2026-10-08', zahlungsart: 'bar' }),
+    ];
+    const basis = { reiter: 'alle' as const, q: '', zeitraum: oktober, sortierung: nr, heute: HEUTE };
+    const alleArten = filtere(mehr, { ...basis, filter: LEERER_BELEG_FILTER });
+    expect(alleArten.proArt).toMatchObject({ rechnung: 2, quittung: 2, angebot: 1, eigenbeleg: 0, scan: 0 });
+    expect(alleArten.nUeberfaellig).toBe(1);
+
+    const rechnungen = filtere(mehr, { ...basis, filter: { ...LEERER_BELEG_FILTER, arten: ['rechnung'] } });
+    expect(rechnungen.zeilen.map((z) => z.id)).toEqual([8, 7]);
+    expect(rechnungen.reiter).toEqual({ alle: 2, offen: 1, bezahlt: 1, angebote: 0, entwuerfe: 0 });
+    // Zähler je Art ignorieren den Art-Filter selbst
+    expect(rechnungen.proArt.quittung).toBe(2);
+
+    const bar = filtere(mehr, { ...basis, filter: { ...LEERER_BELEG_FILTER, zahlungsart: 'bar' } });
+    expect(bar.zeilen.map((z) => z.id)).toEqual([9]);
+    expect(bar.reiter.bezahlt).toBe(1);
+
+    const ueber = filtere(mehr, { ...basis, filter: { ...LEERER_BELEG_FILTER, ueberfaellig: true } });
+    expect(ueber.zeilen.map((z) => z.id)).toEqual([8]);
+    // ältere offene: nur die zum Filter passenden (id 1 ist überfällig)
+    expect(ueber.offenFrueher).toBe(1);
+    expect(filtere(mehr, { ...basis, filter: { ...LEERER_BELEG_FILTER, arten: ['quittung'] } }).offenFrueher).toBe(0);
+  });
+
+  it('Filter-Popover: Anzahl fürs Bläschen, „Stornierte anzeigen“ aus wählt die Art Stornobeleg ab', () => {
+    expect(anzahlBelegFilter(LEERER_BELEG_FILTER)).toBe(0);
+    const f = { arten: ['rechnung', 'storno'] as const, zahlungsart: 'bar' as const, ueberfaellig: true, stornierte: true };
+    expect(anzahlBelegFilter(f)).toBe(5);
+    expect(mitStornierten(f, false)).toEqual({ ...f, arten: ['rechnung'], stornierte: false });
+    expect(mitStornierten(LEERER_BELEG_FILTER, true).stornierte).toBe(true);
   });
 
   it('Sortierung nach Betrag und Kunde', () => {

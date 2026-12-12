@@ -606,6 +606,36 @@ CREATE TABLE belege (
   aufbewahren_bis TEXT NOT NULL, erstellt_am TEXT NOT NULL
 );
 
+-- Migration 0016: Vermerk „Papierbeleg abgeheftet“ an einer Ausgabe (Regeln s. u.)
+CREATE TABLE papierbelege (
+  buchung_id INTEGER PRIMARY KEY REFERENCES buchungen(id),
+  vermerkt_am TEXT NOT NULL
+);
+
+-- Migration 0016: Posten = hinterlegte Beschreibungen für wiederkehrende Ein- und Ausgaben (Eingabehilfe, Regeln s. u.)
+CREATE TABLE posten (
+  id INTEGER PRIMARY KEY,
+  typ TEXT NOT NULL CHECK (typ IN ('einnahme','ausgabe')),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  kategorie_id INTEGER REFERENCES kategorien(id),             -- optional, Kategorie derselben Art
+  lieferant TEXT CHECK (lieferant IS NULL OR typ = 'ausgabe'),  -- Geschäft, nur bei Ausgaben
+  betrag_cent INTEGER CHECK (betrag_cent IS NULL OR (typeof(betrag_cent) = 'integer' AND betrag_cent >= 0)),
+  sortierung INTEGER NOT NULL DEFAULT 0,                       -- Reihenfolge je Art
+  erstellt_am TEXT NOT NULL, geaendert_am TEXT NOT NULL
+);
+CREATE UNIQUE INDEX posten_text ON posten (typ, text COLLATE NOCASE);
+
+-- Migration 0016: Positionen einer Buchung ohne eigenen Beleg (Text + Zeilenbetrag brutto, Regeln s. u.)
+CREATE TABLE buchungspositionen (
+  id INTEGER PRIMARY KEY,
+  buchung_id INTEGER NOT NULL REFERENCES buchungen(id),
+  pos INTEGER NOT NULL CHECK (typeof(pos) = 'integer' AND pos >= 1),
+  text TEXT NOT NULL CHECK (length(trim(text)) > 0),
+  betrag_cent INTEGER NOT NULL CHECK (typeof(betrag_cent) = 'integer' AND betrag_cent > 0)
+);
+CREATE UNIQUE INDEX buchungspositionen_buchung ON buchungspositionen (buchung_id, pos);
+-- dazu Trigger buchungspositionen_festgeschrieben_neu/_aendern/_loeschen (gesperrt wie die Buchung)
+
 CREATE TABLE nummernkreise (
   id TEXT PRIMARY KEY,                         -- 'buchung' | 'rechnung' | 'quittung' | 'angebot' | 'eigenbeleg' | 'kunde'
   muster TEXT NOT NULL,                        -- z. B. 'RE-{JJJJ}-{NNN}', Kunde 'K-{NNNN}'
@@ -735,8 +765,57 @@ Regeln:
   Belegen bleiben verboten, Schnappschuss-Spalten unverändert geschützt. Nur `kunden.rs` (`loeschen`) nutzt das, in der
   Lösch-Transaktion und mit Protokoll. Tests in `datenbank.rs` (`trigger_erlaubt_kunde_nur_bei_storno_loesen`,
   `migration_0015_lockert_nur_kunde_id`: auf gefüllter 0014-Datenbank alle Daten und Spalten gleich, nur dieser Trigger
-  anders) und zwei neue Einträge in `MUSS_SCHEITERN` der Fixture-Leiter. Keine neue Fixture (0014 ist nicht ausgeliefert,
-  `kladdy-v0013` bleibt der jüngste ausgelieferte Stand).
+  anders) und zwei neue Einträge in `MUSS_SCHEITERN` der Fixture-Leiter. Ausgeliefert mit v1.5.0 (zusammen mit 0014);
+  die Fixture `kladdy-v0015` (Stand 15) deckt beide ab: Vorlagen mit `abschnitte_json` neben unveränderten Bausteinen,
+  Schnappschuss Version 2, gelöschter Kunde mit entknüpftem storniertem Beleg, Stornobeleg, Buchung und Gegenbuchung.
+- **Papierbeleg abgeheftet** (Entscheidung vom 11.12.2026, Migration 0016 `papier_posten_positionen`, Tabelle
+  `papierbelege`): Häkchen an einer **Ausgabe**, deren Beleg auf Papier im Ordner liegt. Eine Ausgabe gilt dann nicht als
+  „ohne Beleg“ – ebenso wenig mit eingetragener Belegnummer. **Eine** Regel für Liste, Filter, Zähler, Auswertung und
+  Schublade: `fehltBeleg` in `lib/buchungen.ts` (Vitest). Bewusst eine **eigene Tabelle statt einer Spalte**: Der Vermerk
+  ist kein Buchungsinhalt, sondern ein Ablagevermerk und bleibt **auch bei festgeschriebenen Buchungen** änderbar – die
+  GoBD-Trigger auf `buchungen` greifen weiter, die Buchung selbst bleibt unverändert. Kein `ON DELETE CASCADE`.
+  Schreiben nur in Rust (`papierbelege.rs`), jedes Setzen/Entfernen mit Protokoll (`tabelle` 'papierbelege',
+  `datensatz_id` = Buchungs-ID, 'neu' bzw. 'geloescht' mit der Zeile): neue Ausgabe in der Transaktion von
+  `buchung_anlegen`, Änderung in der von `buchung_aendern` (Feld `papier`, fehlt = unverändert; Typ ⇒ Einnahme entfernt
+  den Vermerk), an gesperrten Buchungen über den eigenen Command `papierbeleg_setzen`; `buchung_loeschen` entfernt den
+  Vermerk mit. Nur an echten Ausgaben, nicht an stornierten Einträgen und Gegenbuchungen (Entfernen geht immer).
+  **Einnahmen** behalten die „Papierquittung“ (`belegnummer` 'Papier', `PAPIER_BELEG` in `lib/ertrag.ts`), kein zweites
+  Häkchen; bestehende Daten werden nicht umgeschrieben. Digital erhaltene Rechnungen (PDF per E-Mail, E-Rechnung) gehören
+  als Datei an die Buchung – ein Ausdruck genügt dafür nicht (GoBD); die Schublade weist dezent darauf hin.
+  Test `migration_0016_legt_nur_neue_tabellen_an` (gefüllte 0015-Datenbank: alle Daten, Spalten und Schema-Objekte
+  gleich, nur neue Tabellen; Vermerk an festgeschriebener Buchung möglich, die Buchung bleibt gesperrt). 0016 ist noch
+  nicht ausgeliefert; die Leiter migriert `kladdy-v0015` (v1.5.0) darüber. Sicherungen (`VACUUM INTO`) und Datenprüfung (alle Tabellen) erfassen die
+  Tabelle ohne Änderung.
+- **Posten** (Entscheidung vom 11.12.2026, ebenfalls Migration 0016, Tabelle `posten`): hinterlegte Beschreibungen für
+  wiederkehrende Ein- und Ausgaben, damit gleiche Kosten und Leistungen immer gleich heißen (z. B. „Tanken Diesel“,
+  „Handyvertrag“, „Heckenschnitt“). Je Posten Art, Text, optional Kategorie (derselben Art), bei Ausgaben Geschäft und ein
+  Standardbetrag. **Reine Eingabehilfe:** Buchungen und Positionen verweisen nicht darauf (sie tragen ihren Text selbst),
+  daher dürfen Posten jederzeit geändert, gelöscht und umsortiert werden. Text je Art eindeutig ohne Groß/klein (im Code
+  getrimmt und mit zusammengefasstem Leerraum geprüft, `postenPruefen` in `lib/posten.ts`; der Index `posten_text` ist das
+  Netz). Schreiben wie bei den Kategorien aus dem Frontend (`lib/queries/posten.ts`): je Änderung ein SQL-Befehl, danach
+  das Protokoll (`tabelle` 'posten', 'neu' mit der Zeile, 'geaendert' nur mit den geänderten Feldern, 'geloescht' mit der
+  ganzen Zeile; Umsortieren ein einziges `UPDATE … CASE`). Test `migration_0016_legt_nur_neue_tabellen_an` prüft CHECKs und
+  Eindeutigkeit; Sicherungen und Datenprüfung erfassen die Tabelle ohne Änderung, Demo-Daten bringen Posten beider Arten mit.
+- **Buchungspositionen** (Entscheidung vom 11.12.2026, ebenfalls Migration 0016, Tabelle `buchungspositionen`): Eine
+  **Ausgabe** oder eine **Einnahme ohne eigenen Beleg** lässt sich in Positionen aufteilen (Baumarkt-Bon mit drei Posten,
+  Pflegevertrag aus zwei Leistungen). Je Position nur **Text und Zeilenbetrag** (brutto, wie auf dem Bon) – keine Menge,
+  keine Einheit; die Kategorie gilt für die ganze Buchung. Optional: gespeichert wird nur ab **zwei** Positionen (eine
+  einzige ist einfach Betrag und Beschreibung). **Invariante in Rust:** Summe der Positionen == `buchungen.betrag_cent`,
+  nie still angepasst (`buchungspositionen.rs`, Gegenstück `lib/buchungspositionen.ts`, Vitest). Abgelehnt: eine einzelne
+  Position, leerer Text, Betrag ≤ 0, abweichende Summe, Buchungen mit eigenem Beleg (`rechnung_id`: dort stehen die
+  Positionen auf dem Beleg), AfA/Pauschalen und Storno-Gegenbuchungen. Geschrieben nur in den Transaktionen von
+  `buchung_anlegen`/`buchung_aendern` (Feld `positionen`: fehlt = unverändert, leere Liste = entfernen, sonst ersetzen; ein
+  geänderter Betrag ohne neue Positionen scheitert an der Summenregel) und `buchung_loeschen` (löscht sie mit). Protokoll
+  im Eintrag der Buchung (`tabelle` 'buchungen', Schlüssel `"positionen"` in alt/neu: 'neu', 'geaendert' nur bei
+  Änderung, 'geloescht' mit der ganzen Zeile samt Positionen). **Storno:** die Positionen bleiben am Original, die
+  Gegenbuchung hat keine. Bekommt die Zahlung nachträglich einen eigenen Beleg (`beleg_zu_buchung`, Verknüpfen einer
+  vorhandenen Zahlung), weichen ihre Positionen denen des Belegs – mit Protokoll in derselben Transaktion. **GoBD-Trigger**
+  `buchungspositionen_festgeschrieben_neu/_aendern/_loeschen`: Anlegen, Ändern und Löschen scheitern, wenn die Buchung
+  im festgeschriebenen Zeitraum liegt oder `festgeschrieben` gesetzt ist (Fixture-Leiter: `GOBD_TRIGGER` und ein Eintrag
+  in `MUSS_SCHEITERN`). Kein `ON DELETE CASCADE`. Auswertung, EÜR und Export rechnen unverändert mit der Buchung.
+  Sicherungen und Datenprüfung erfassen die Tabelle ohne Änderung; die Demo-Daten teilen einige Baumarkt-Ausgaben und den
+  Pflegevertrag auf. Test `migration_0016_legt_nur_neue_tabellen_an` prüft CHECKs, Eindeutigkeit, Fremdschlüssel und
+  Trigger.
 - Quittung ausstellen ⇒ Beleg **und** Einnahme-Buchung in einer Transaktion (Quittung ist immer bezahlt).
 - Rechnung „bezahlt“ ⇒ Einnahme-Buchung mit `zahlungsdatum = bezahlt_am`, `rechnung_id` gesetzt; zurück auf „offen“ ⇒
   Storno-Buchung (`storno_von_id`), die ursprüngliche Buchung bleibt erhalten.
@@ -799,7 +878,8 @@ Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration 
    `quote()`), `integrity_check` „ok“, `foreign_key_check` leer, kein Trigger und kein Index verschwunden, alle
    GoBD-Trigger da und wirksam (Löschen/Ändern von Protokoll, Belegen, Festschreibungen, festgeschriebenen Buchungen und
    ausgestellten Belegen scheitert), Schema gleich dem einer frisch migrierten Datenbank. Neue Migrationen sind damit
-   automatisch abgedeckt. **Gewollte Änderungen** an vorhandenen Daten stehen in `datenpruefung::AUSNAHMEN` (Version,
+   automatisch abgedeckt. Fixtures heute: `kladdy-v0012`, `kladdy-v0013` (v1.3.x), `kladdy-v0015` (v1.5.0; v1.4.x
+   brachte keine Migration). **Gewollte Änderungen** an vorhandenen Daten stehen in `datenpruefung::AUSNAHMEN` (Version,
    Tabelle, Art: neue Zeilen, Zeilen weg, geänderte Spalten, Tabelle oder Trigger weg) und nennen jeweils den Test, der
    genau das prüft (`ausnahmen_haben_eigene_tests` verlangt, dass es ihn gibt). Heute: 0008 neue Kategorien, 0011
    `vorlagen_design` und `vorlage_id` der Entwürfe.
@@ -879,20 +959,37 @@ Rechts nur Hell/Dunkel · ⚙. **Kein Erfassen-Knopf in der Kopfzeile** – der 
 
 ### 6.3 Ein- & Ausgänge (Startseite)
 Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Salden, keine Summen-Kacheln.
-- **Kopf in drei Teilen:** links Titel „Ein- & Ausgänge“ mit Untertitel „es zählt das Zahlungsdatum“ · **mittig der Zeitraum**
-  (Monat · Quartal · Jahr ‹ ›) · rechts der Primärknopf **„+ Erfassen“** (⌘N). Titel- und Knopfspalte wachsen gleich
-  (`flex: 1 1 0`), so steht der Zeitraum in der Mitte. Wird der Kopf zu schmal (Container-Query < 960 px), rutscht der
-  Zeitraum in eine eigene Zeile unter den Titel; „+ Erfassen“ bleibt rechts oben.
+- **Kopf:** links Titel „Ein- & Ausgänge“ mit Untertitel „Alle geschäftlichen Zahlungen · es zählt das Zahlungsdatum“ ·
+  rechts die Suche und der Primärknopf **„+ Erfassen“** (⌘N); der Zeitraum (Monat · Quartal · Jahr ‹ ›) steht in der
+  Filterleiste bei den Reitern. Umbruch wie jeder Seitenkopf (§9.3, Entscheidung vom 12.12.2026): der Untertitel bricht
+  um, Suche und „+ Erfassen“ bleiben rechts; die frühere Container-Query (< 960 px) für den mittigen Zeitraum entfällt.
 - **Klebrige Filterleiste in einer Zeile:** Tabs Alle/Einnahmen/Ausgaben (mit Zählern, dieselben Wörter wie die Summenzeile) · Suche · „Filter“-Knopf (Popover:
-  Kategorie, Zahlungsweg Bar/Überweisung/PayPal, nur ohne Beleg). Aktive Filter als entfernbare Chips darunter. Hinweis-Link
+  Kategorie, Zahlungsweg Bar/Überweisung/PayPal, nur ohne Beleg, **„Stornierte anzeigen“**). Aktive Filter als entfernbare Chips darunter. Hinweis-Link
   „3 ohne Beleg“ (filtert genau diese).
+- **„Stornierte anzeigen“** (Entscheidung vom 12.12.2026): Schalter im Filter-Popover, **Standard aus**, je Gerät gemerkt
+  (`localStorage` `kladdy.buchungen.stornierteAnzeigen`, '0'/'1'). Aus ⇒ stornierte Buchungen samt Storno-Gegenbuchung
+  ausgeblendet (`istStornoPaar` in `lib/stornierte.ts`, auch bei der Suche); an ⇒ wie bisher durchgestrichen in der Liste
+  und Chip „mit Stornierten“ bei den aktiven Filtern. Tab-Zähler, Anzahl, „N ohne Beleg“ und Summenzeile passen zur
+  sichtbaren Liste (die Summen zählen stornierte Paare ohnehin nicht). Sind Einträge ausgeblendet, steht unter der Tabelle
+  dezent „· 2 stornierte ausgeblendet“ als Link, der den Schalter einschaltet; stehen im Zeitraum nur Stornierte, sagt der
+  leere Zustand „Nur stornierte Einträge in Oktober 2026 – Filter › Stornierte anzeigen“ (mit Knopf).
+- **Filter-Knopf und Chips** sind eine gemeinsame Komponente (`components/ui/Filter.tsx`, Klassen `.flt-*`) für
+  Ein- & Ausgänge, Belege (§6.6) und Kunden (§6.8); die Logik steht je Seite in `lib/`.
 - **Tabelle** (`table-layout: fixed`, Zeilenhöhe ~46 px, neueste zuerst): Datum · **Beleg-Nr.** (mono; QU/RE als Link auf den
-  Beleg, 📎 wenn Datei vorhanden, „fehlt“-Badge) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
+  Beleg, 📎 wenn Datei vorhanden – Klick öffnet die **Dokument-Vorschau** (§6.6), bei mehreren Dateien darin blättern
+  mit ‹ › bzw. ←/→ und „1 von 3“, kein Menü (Entscheidung vom 12.12.2026) –, dezent „Papier“ bei „Papierbeleg abgeheftet“ (Entscheidung vom 11.12.2026, §5),
+  „fehlt“-Badge; Belegnummer oder „Papier“ zählen nicht als „ohne Beleg“) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
   Zahlungsweg (Icon + Name) · Betrag (Eingang `--pos` „+“, Ausgang „−“) · beim Hover ✎ Bearbeiten (mit Protokoll) / 🗑 Entfernen.
   Der Prototyp löscht dabei sofort (mit Rückgängig); in der App wird stattdessen **storniert** (Gegenbuchung, GoBD).
   Zusätzlich **„Löschen …“** (🗑, auch an stornierten Zeilen für Buchung + Storno) mit Bestätigungsdialog, Regeln wie §2.5/§6.4.
   Zahlungen zu einem ausgestellten Beleg zeigen ein Schloss: nur per Storno des Belegs änderbar (GoBD).
-- Unter der Tabelle nur die Anzahl („142 Einträge“). Summen und Diagramme stehen in der Auswertung.
+- **Aufgeteilte Buchungen** (Entscheidung vom 11.12.2026, §5 `buchungspositionen`): Die Zeile zeigt den Gesamtbetrag; neben
+  der Beschreibung ein dezenter Umschalter mit Pfeil „3 Positionen“ (Knopf, `aria-expanded`, per Tastatur bedienbar).
+  Aufgeklappt stehen darunter eingerückte Unterzeilen mit Text und Betrag (gleiche Vorzeichen-Anzeige wie die Zeile, echtes
+  Minus „−“, gedämpft, ohne Aktionen beim Überfahren). Geladen werden die Positionen aller sichtbaren Buchungen mit **einer**
+  Abfrage (`ladeBuchungen`), nicht je Zeile; die Suche findet auch Positionstexte. Nicht bei Zahlungen mit eigenem Beleg
+  (deren Positionen stehen auf dem Beleg).
+- Unter der Tabelle nur die Anzahl („142 Einträge“, ggf. „· 2 stornierte ausgeblendet“) und die schlanke Summenzeile. Diagramme stehen in der Auswertung.
 - Leerer Zustand: „Noch nichts im Zeitraum – oben rechts **+ Erfassen** oder ein Beleg-PDF aufs Fenster ziehen.“
 
 ### 6.4 Erfassen-Schublade (von rechts, 520 px)
@@ -905,9 +1002,25 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
 4. Zahlungsdatum (Standard heute), Beleg-Nr., Beschreibung, **Wer**: bei Einnahmen **Kunde** (Vorschläge „Name · K-0012“, bei gleichem
    Namen Nachfrage, §6.8; ein neuer Name legt einen Kunden an), bei Ausgaben **Geschäft** (Freitext mit Vorschlägen aus bisherigen Ausgaben, z. B. „Aral Tankstelle“).
    „Mehr Optionen“: Privatanteil in %.
+   **Beschreibung mit Vorschlägen** (Entscheidung vom 11.12.2026, Vorschlagsfeld wie die Liste der Suche, ↑/↓, ↩, Esc schließt
+   nur die Liste): zuerst die passenden **Posten** der Art (§5, markiert, mit Kategorie, Geschäft, Betrag), danach frühere
+   Beschreibungen derselben Art (ohne Dopplungen, häufigste und jüngste zuerst, begrenzt); leeres Feld zeigt beim Fokus alle
+   Posten in ihrer Reihenfolge. Ein **Posten** setzt die Beschreibung genau auf seinen Text und füllt – nur wenn er sie hat –
+   Kategorie (solange nicht selbst gewählt, beim Bearbeiten nie), Geschäft (leeres Feld oder das eines vorher gewählten
+   Postens) und Betrag (nur ein leeres Feld, ein eingetragener Betrag wird nie überschrieben). Eine frühere Beschreibung
+   übernimmt nur den Text (wie Tippen: Stichworte schlagen ggf. die Kategorie vor). Am Ende „„…“ als Posten merken“, solange
+   es den Text noch nicht als Posten gibt: legt ihn mit der aktuellen Kategorie und (bei Ausgaben) dem Geschäft ohne Betrag
+   an (Toast, im Protokoll). Bei „Beleg erstellen“ schlagen die **Positionstexte** die Einnahme-Posten vor (danach die
+   bisherigen Positionstexte); ein Posten setzt den Text und, wenn er einen Betrag hat und der Einzelpreis leer ist, den
+   Einzelpreis – ebenso in der Beleg-Maske (Rechnung, Angebot, Quittung mit Positionen). Logik in `lib/posten.ts` (Vitest).
 5. **Bezahlt per:** drei Kacheln **Bar · Überweisung (auch Karte) · PayPal**.
 6. **Beleg** – abhängig vom Typ:
-   - **Ausgabe:** Dropzone mit Erkennung (s. u.) oder „Kein Beleg? ⇒ Eigenbeleg erstellen“.
+   - **Ausgabe:** Dropzone mit Erkennung (s. u.) oder „Kein Beleg? ⇒ Eigenbeleg erstellen“. Darunter das Häkchen
+     **„Papierbeleg abgeheftet“** (Entscheidung vom 11.12.2026, §5 Regeln) mit dem dezenten Hinweis, dass digital
+     erhaltene Rechnungen (PDF per E-Mail, E-Rechnung) als Datei anzuhängen sind – ein Ausdruck reicht nicht (GoBD).
+     Gesetzt oder mit eingetragener Beleg-Nr. entfällt die Warnung „Ohne Beleg fehlt der Nachweis …“ (dieselbe Regel
+     `fehltBeleg` wie die Liste). Bei festgeschriebenen Ausgaben bleibt das Häkchen bedienbar und speichert sofort
+     (`papierbeleg_setzen`, Toast „Papierbeleg vermerkt (im Protokoll)“); bei stornierten Einträgen fehlt es.
    - **Einnahme:** Abschnitt „Beleg zum Ertrag“ (Beschriftung wie im Prototyp) mit drei Wegen: **Beleg erstellen** (Standard) ·
      **Offene Rechnung zuordnen** · **Ohne eigenen Beleg**. Bei „Beleg erstellen“ wählt man nur die **Art: Quittung | Rechnung**
      (Vorauswahl aus Einstellungen → Belege, Standard Quittung; bei Rechnung zusätzlich „bereits bezahlt | noch offen“),
@@ -922,6 +1035,17 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
      Autoreinigung einzeln), darunter groß der **Gesamtbetrag** (nur Anzeige, mit „umsatzsteuerfrei nach § 19 UStG“ bzw. den
      Steuerzeilen). Gebucht wird der Gesamtbetrag (Summe in ganzen Cent); ein zweites Betragsfeld gibt es nicht, das Feld
      „Beschreibung“ entfällt. Bei „Offene Rechnung zuordnen“, „Nur buchen“ und Ausgaben bleiben Betragsfeld und Beschreibung.
+     Bei „Nur buchen“ bzw. „Ohne eigenen Beleg“ und bei Ausgaben lässt sich der Betrag optional **aufteilen** (Entscheidung
+     vom 11.12.2026, §5 `buchungspositionen`): unter dem Betrag der dezente Link „In Positionen aufteilen“ ⇒ an Stelle des
+     Betragsfelds eine Positionen-Liste nur mit **Text und Betrag** je Zeile (hinzufügen/entfernen/umsortieren,
+     `PositionenEditor` mit `ohneMenge`), darunter groß der Gesamtbetrag (nur Anzeige; gebucht wird er). Wechsel ohne
+     Verlust (`lib/buchungspositionen.ts`): der Betrag wird die erste Position (Text = Beschreibung, solange eine dasteht),
+     dazu eine leere zweite Zeile; „Zu einem Betrag zusammenfassen“ schreibt die Summe zurück ins Betragsfeld. Die
+     **Beschreibung bleibt**; ist sie leer, entsteht sie beim Speichern aus den Positionen („Schrauben und 2 weitere“, wie
+     der Buchungstext eines Belegs). Positionstexte schlagen die Posten der passenden Art vor (ein Posten mit Betrag füllt
+     einen leeren Zeilenbetrag). Fehler stehen am Betrag, der Fokus springt in die erste leere Zeile. Beim Bearbeiten
+     erscheinen gespeicherte Positionen wieder, bei gesperrten Buchungen nur lesend. Wechsel zu „Beleg erstellen“ übernimmt
+     sie als Belegpositionen (Menge 1); die Belegerkennung liefert keine Positionen.
      **Wechsel ohne Verlust** (`lib/ertrag.ts` `zuPositionen`/`betragAusPositionen`): Betrag ⇒ Positionen: der Betrag wird
      Preis der einzigen Position (Menge 1; die Beschreibung ihr Text, solange sie keinen hat), mehrere Positionen kommen
      unverändert zurück; Positionen ⇒ Betragsfeld: dort steht ihre Summe, die Positionen bleiben im Zustand und sind beim
@@ -987,6 +1111,9 @@ Zusammenfassung („Erkannt: 47,83 € · 12.09.2026 · Bauhaus · Material“).
   (Kopfzeilen des Belegs, Abgleich mit bisherigen Geschäften), Kategorie (Historie des Geschäfts, sonst Stichwortliste). Eigene
   Rechnungen (mit eigener Steuernummer) werden als Einnahme erkannt.
 - Original-Datei immer unverändert ablegen (Hash), Erkennung nur als Vorschlag.
+- **Abgelegte Dateien** (Entscheidung vom 12.12.2026): Klick auf die Dateikarte öffnet die Dokument-Vorschau (§6.6), mit
+  mehreren Dateien zum Blättern, ohne „Zur Buchung“ (man ist schon dort). Die kleinen Knöpfe „In Vorschau öffnen“
+  (Standardprogramm) und „Im Finder zeigen“ bleiben an der Karte.
 
 ### 6.5 Termine
 Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vorbereiten**.
@@ -1028,12 +1155,21 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   dafür. „Offen“ = offene Rechnungen plus für geplante Termine vorbereitete Belege; „Bezahlt“ = bezahlte Rechnungen,
   Quittungen und gebuchte Eigenbelege; Entwürfe, Angebote und Stornos nur unter „Alle“. Spalten: Nr. · Art · Kunde · Betreff ·
   Datum · Fällig/Zahlung · Betrag · Status; Kunde als Text; unten nur die Anzahl.
-- **„Stornierte ausblenden“:** kleiner Schalter rechts in der Reiterleiste, **Standard an**, je Gerät gemerkt
-  (`localStorage` `kladdy.belege.stornierteAus`, '0'/'1'). Blendet stornierte Belege, Stornobelege und Scans mit
-  stornierter Buchung aus (Status 'storniert' bzw. Art `storno`, `istStorniertZeile` in `lib/rechnungen.ts`); die Zähler an
-  den Reitern zählen sie dann nicht mit. Im Fuß steht dezent „2 stornierte Belege ausgeblendet“ (nur Text, Zeitraum und
-  Reiter wie die Liste; der Fuß hat keine Summen, die sich verschieben könnten). Die Suche ignoriert den Schalter und
-  findet auch Stornierte (wie Reiter und Zeitraum). Einen eigenen Filter „Storniert“ gibt es nicht.
+- **Filter** (Entscheidung vom 12.12.2026, ersetzt den freistehenden Schalter „Stornierte ausblenden“): derselbe
+  „Filter“-Knopf mit Popover und entfernbaren Chips wie in Ein- & Ausgänge (§6.3), rechts in der Reiterleiste. Inhalt:
+  **Art** (Rechnung, Quittung, Angebot, Eigenbeleg, Belegdatei (Scan); Stornobeleg nur bei „Stornierte anzeigen“, je mit
+  Zähler) · **Zahlungsweg** Bar/Überweisung/PayPal (bezahlte Rechnungen, Quittungen, Eigenbelege und Scans über ihre
+  Buchung) · **„Nur überfällige Rechnungen“** · **„Stornierte anzeigen“**. Logik `filtere`/`passtBelegFilter` in
+  `lib/rechnungen.ts`; die Reiter-Zähler und der Hinweis „Außerdem offen aus früheren Zeiträumen“ zählen mit den Filtern
+  (wie die Liste). Reiter, Zeitraum und Filter überleben den Seitenwechsel. Einen Kunde-Filter gibt es nicht (die Suche
+  findet Kunden).
+- **„Stornierte anzeigen“:** Schalter im Filter, **Standard aus**, je Gerät gemerkt (`localStorage`
+  `kladdy.belege.stornierteAnzeigen`, '0'/'1'; ohne neuen Wert gilt der alte Schalter `kladdy.belege.stornierteAus`:
+  nur wer dort bewusst ausgeschaltet hatte ('0'), sieht die Stornierten weiter). Aus ⇒ stornierte Belege, Stornobelege
+  und Scans mit stornierter Buchung ausgeblendet (Status 'storniert' bzw. Art `storno`, `istStorniertZeile` in
+  `lib/rechnungen.ts`); die Zähler an den Reitern zählen sie dann nicht mit. Im Fuß steht dezent „· 2 stornierte
+  ausgeblendet“ als Link, der den Schalter einschaltet; stehen im Zeitraum nur Stornierte, sagt das der leere Zustand
+  (mit Knopf „Stornierte anzeigen“). Die Suche ignoriert den Schalter und findet auch Stornierte (wie Reiter und Zeitraum).
 - **Belegdateien in der Liste (Art „Scan“):** Belege ist der Ort zum Erstellen **und** zum Wiederfinden der abgelegten
   Dateien. Jede Zeile aus `belege`, die **nicht** zu einem Kladdy-Beleg gehört, erscheint als eigene Zeile: ausgeschlossen
   sind Dateien mit `rechnung_id` (das abgelegte PDF eines ausgestellten Belegs – Art `rechnung_pdf`, hängt zusätzlich an
@@ -1047,10 +1183,31 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   ohne Vorzeichen, storniert durchgestrichen; ohne Buchung „—“) · **Status** ohne Menü: „Gebucht“ (`--pos`), „Storniert“
   (durchgestrichen) bzw. „Ohne Buchung“ (neutral). Reiter: immer unter **„Alle“**, mit gebuchter (nicht stornierter)
   Buchung auch unter **„Bezahlt“**, **nie** unter „Offen“; die Zähler zählen sie mit, Suche (Nummer, Buchungsnummer,
-  Kunde/Geschäft, Beschreibung, Dateiname, Betrag) und Sortierung gehen über alle Zeilen. Klick auf die Zeile öffnet die
-  Buchung in der Erfassen-Schublade (wie „gebucht als …“), ohne bzw. mit stornierter Buchung die Datei; das Symbol ↗ rechts
-  öffnet immer die Datei im Standardprogramm. Dateien ändern sich nie (GoBD): kein Status-Menü, kein erneutes Verknüpfen
+  Kunde/Geschäft, Beschreibung, Dateiname, Betrag) und Sortierung gehen über alle Zeilen. Klick bzw. ↩ auf die Zeile öffnet die
+  **Dokument-Vorschau** (Entscheidung vom 12.12.2026; vorher die Buchung), die Buchung erreicht man dort über „Zur Buchung“;
+  das Symbol ↗ rechts öffnet immer die Datei im Standardprogramm. Kladdys eigene Belege öffnen weiter die Maske. Dateien
+  ändern sich nie (GoBD): kein Status-Menü, kein erneutes Verknüpfen
   (der Trigger aus 0012 verbietet NULL ⇒ Wert). Logik `src/lib/scans.ts`, Lesen `ladeScans` in `lib/queries/belege.ts`.
+- **Dokument-Vorschau** (Entscheidung vom 12.12.2026, `components/belege/DokumentVorschau.tsx`, Logik
+  `lib/dokumentvorschau.ts` und `lib/erechnung.ts`): **eine** Komponente, global über einen Store geöffnet (Scan-Zeile hier,
+  📎 in Ein- & Ausgänge §6.3, Dateikarte in der Erfassen-Schublade §6.4). Großes Fenster über fast die ganze App, Abdunklung
+  wie andere Dialoge, Esc schließt, Fokus bleibt im Dialog und geht danach zurück zum Auslöser. Kopf: Dateiname, Größe,
+  Typ, „abgelegt am …“, dazu die verknüpfte Buchung (Nr., Datum, Betrag mit „−“ bei Ausgaben, Beschreibung) oder „ohne
+  Buchung“/„storniert“. Knöpfe: **„Zur Buchung 2026-0004“** (schließt und öffnet die Erfassen-Schublade; fehlt ohne Buchung
+  und aus der Schublade heraus), **„In Vorschau öffnen“** (Standardprogramm), **„Im Finder zeigen“**. Nur lesend.
+  - **Lesen:** Rust-Command `beleg_inhalt_lesen(id)` liest die Datei nur über `belege.id` und nur innerhalb der Belegablage
+    (kein Pfad vom Frontend, keine Freigabe des asset-Protokolls), bis 50 MB, und vergleicht mit `belege.sha256`. Antwort:
+    Bytes plus Statusbyte (passt / verändert / fehlt). Verändert ⇒ deutliche Warnung über dem Inhalt; fehlt ⇒ „Die Datei
+    fehlt in der Belegablage.“ mit Pfad und Hinweis auf Einstellungen › Daten › „Belegdateien prüfen“; Kladdy repariert nichts.
+  - **PDF:** pdf.js (schon für die Erkennung gebündelt) zeichnet die Seiten in Canvas, im Worker, Seiten erst beim
+    Hinscrollen, weit entfernte werden freigegeben; JBIG2-/JPEG-2000-Decoder und Standardschriften kommen aus dem Bundle
+    (kein Netz). Kein iframe/Blob-PDF: das hängt in WKWebView von macOS-Version und PDF-Plugin ab. Zoom −/+/Einpassen,
+    ⌘+ ⌘− ⌘0.
+  - **Bilder** (JPG, PNG, WebP, TIFF, HEIC …): eingepasst, Klick zoomt; was WebKit nicht anzeigen kann (z. B. HEIC), bekommt
+    einen Hinweis mit „In Vorschau öffnen“. Blob-URLs werden beim Schließen freigegeben.
+  - **E-Rechnung (XML):** XRechnung/ZUGFeRD/Factur-X (UBL und CII) per DOMParser als Übersicht: Art, Nummer, Datum,
+    Fälligkeit, Absender, Empfänger, Positionen, Netto/Steuer/Gesamt. Kein E-Rechnungs-XML ⇒ wie andere Dateien.
+  - **Sonst:** „Für diese Datei gibt es keine Vorschau“ mit „In Vorschau öffnen“.
 - **Zeitraum** rechts im Seitenkopf (neben „Vorlagen“ und „Neu“): **Monat · Quartal · Jahr · Gesamt** mit ‹ › (wie Ein- & Ausgänge, dazu „Gesamt“) (Standard beim Start:
   aktueller Monat), gefiltert nach Belegdatum. Ausnahmen: „Offen“ zeigt immer **alle** offenen Rechnungen (Überfällige
   zuerst, rot); die Suche durchsucht alle Zeiträume.
@@ -1123,6 +1280,15 @@ sind Freitext), keine Unterteilung, keine Statistik-Kacheln.
 - **Liste** (Standard: zuletzt da zuerst): Monogramm (Initialen auf einer aus dem Namen gehashten Farbe) + Name · Adresse kurz ·
   Anzahl Besuche · zuletzt da (Datum + „vor 12 Tagen“) · letzte Leistung · Umsatz gesamt (dezent) · Notiz-Symbol.
   Suche über Name, Straße, Ort, Telefon, Notiz, Leistung; Umschalter Alle · Stammkunden (2+ Besuche) · mit Notiz.
+- **Filter** (Entscheidung vom 12.12.2026): derselbe „Filter“-Knopf mit Popover und entfernbaren Chips wie in
+  Ein- & Ausgänge (§6.3) rechts in der Leiste, die Reiter bleiben. Inhalt, alles aus den schon geladenen Daten (keine
+  neue Abfrage): **„Mit nächstem Termin“** (heute oder später geplant) · **„Mit offener Rechnung“** (offen oder
+  überfällig) · **„Länger nicht da (zum Nachfassen)“**: Egal · über 3 Monate · über 6 Monate · über 1 Jahr (letzter
+  Besuch davor; wer noch nie da war, zählt nicht) · **Ort** (Mehrfachauswahl aus den vorhandenen Orten, Groß/klein und
+  Leerzeichen egal, häufigste zuerst). Zähler im Popover berücksichtigen Reiter, Suche und die übrigen Filter; die
+  Reiter-Zähler zählen mit den Filtern (die Suche wie bisher nicht). Filter überleben den Seitenwechsel wie die Suche.
+  Logik `passtZusatz`, `zusatzZaehler`, `orteListe` in `lib/kunden.ts`. Einen Schalter „Anonymisierte anzeigen“ gibt es
+  nicht, solange das Anonymisieren (§2.10) noch nicht gebaut ist.
 - **Besuch** = jede Quittung/Rechnung des Kunden bis heute (Stornos und für Termine vorbereitete Entwürfe ausgenommen) plus
   Einnahmen ohne eigenen Beleg; Angebote und Termine erscheinen im Verlauf, zählen aber nicht als Besuch. Der nächste Termin
   steht zusätzlich in der Liste (unter „zuletzt da“) und oben in der Schublade.
@@ -1210,10 +1376,17 @@ Unterreiter (wie im Prototyp): **EÜR · Wareneingangsbuch · Kleinunternehmer �
 
 Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quittung; gilt auch als Vorauswahl für vorbereitete
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
-PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, EÜR-Zuordnung) · **Nummernkreise**
+PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, **Posten**, EÜR-Zuordnung) · **Nummernkreise**
 (Schalter für die automatische Vergabe, Muster mit Vorschau; Suche findet auch „Belegnummern“. Entscheidung vom 30.11.2026: kurzer Name wie in Lexware Office und sevDesk, „Belegnummern & Nummernkreise“ wurde in der Seitenleiste abgeschnitten) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. kein Tectonic mehr: der Satz mit Typst ist eingebaut, PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
 laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen: §3.2).
+
+**Posten** (Entscheidung vom 11.12.2026; Bereich **Steuern**, eigene Karte direkt nach den Kategorien – kein neuer Bereich,
+die Seitenleiste bleibt wie am 30.11.2026 festgelegt): Liste getrennt nach Ausgaben und Einnahmen mit Text, Kategorie,
+Geschäft (nur Ausgaben) und Betrag; „Posten für Ausgaben“ / „Posten für Einnahmen“ anlegen, bearbeiten (die Art steht nach
+dem Anlegen fest), löschen (Toast mit „Rückgängig“), mit ↑/↓ umsortieren – die Reihenfolge ist die der Vorschläge bei leerem
+Feld. Alles im Protokoll (§5). Über ⌘K auffindbar (Posten, Vorlage, Beschreibung, wiederkehrend, Textbaustein). Hinweis in der
+Karte: Ändern oder Löschen betrifft nur künftige Einträge.
 
 **Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
 automatisch gespeichert“ (Entscheidung vom 30.11.2026).
@@ -2127,6 +2300,11 @@ Rosé `#ec4899` 330/12 · Gold `#eab308` 45/10 · Graphit `#94a3b8` 220/6 · Ter
 - **Topbar:** sticky, 68 px, Glas, 3 Spalten `minmax(130px,1fr) minmax(0,680px) minmax(130px,1fr)`, damit die Suche exakt mittig steht.
 - **Inhalt:** `padding: 26px clamp(16px,3vw,40px) 120px; max-width: 1480px; margin: 0 auto`.
 - **Raster:** KPI-Reihe `repeat(4, minmax(0,1fr))` (≤ 1280 px: 2) · `grid-main` `2fr / minmax(300px,1fr)` · `grid-2` 1fr/1fr · Kachelraster `repeat(auto-fill, minmax(250px, 1fr))`.
+- **Seitenkopf** (`.page-head`, Entscheidung vom 12.12.2026): Der Knopfblock (`.page-actions`, bzw. Suche + „+ Erfassen“
+  in Ein- & Ausgänge) bleibt rechts neben dem Titel; der Titelblock schrumpft (`flex: 1 1 300px; min-width: 0`), ein
+  langer Untertitel bricht in eine neue Zeile um. Erst wenn dem Titel neben den Knöpfen weniger als 300 px blieben,
+  rutschen die Knöpfe rechtsbündig in eine eigene Zeile darunter – die Schwelle richtet sich so nach der Knopfbreite
+  jeder Seite (statt einer festen Container-Query). Gilt zentral in `base.css` für alle Seitenköpfe.
 - **Hauptaktion einer Seite** rechts im Seitenkopf als `.btn-primary.head-add` (38 px hoch, so hoch wie Zeitraum-Umschalter und
   Suche): „+ Erfassen“ (Ein- & Ausgänge), „+ Termin eintragen“ (Termine), „+ Kunde anlegen“ (Kunden). Weitere Knöpfe im Kopf
   bleiben `ghost`/`subtle`, damit pro Seite nur einer leuchtet.
@@ -2429,7 +2607,8 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      (ohne Protokoll je Zeile, nichts festgeschrieben). Tectonic: `src-tauri/src/tectonic.rs` (`tectonic_finden` in der
      Reihenfolge aus §3.1, für `compile_latex` wiederverwendbar; `tectonic_suchen`, `tectonic_pfad_pruefen`,
      `tectonic_pruefen` mit `--version` und Zeitlimit), eigener Pfad in `einstellungen['tectonic_pfad']`
-- **Nächste Migration:** `0016` (`0015` = `kunden_loeschen_storno`: Trigger erlaubt `rechnungen.kunde_id` Wert ⇒ NULL nur an stornierten Belegen und Stornobelegen, §5, §2.10; `0014` = `vorlagen_abschnitte`; `0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
+- **Nächste Migration:** `0017` (`0016` = `papier_posten_positionen`: neue Tabellen `papierbelege`, `posten` und
+  `buchungspositionen` samt Index und GoBD-Triggern, §5, noch nicht ausgeliefert; `0015` = `kunden_loeschen_storno`: Trigger erlaubt `rechnungen.kunde_id` Wert ⇒ NULL nur an stornierten Belegen und Stornobelegen, §5, §2.10; `0014` = `vorlagen_abschnitte`; `0013` = `belegnummern_frei`: `rechnungen.nummer` nicht mehr eindeutig, gewöhnlicher Index `rechnungen_nummer`, §5; `0012` = `belege_entknuepfen`: Trigger erlaubt `belege.buchung_id` Wert ⇒ NULL beim Löschen einer Buchung, nicht bei festgeschriebener; `0011` = `vorlagen_eigene`; ausgelieferte Migrationen nie ändern).
 - **Phase 1 abgeschlossen.** Weiter mit **Phase 2** in Teilen (je ein PR): 1. Diagramm-Komponenten (§9.6, §9.5) ·
   2. Auswertung mit großem Umschalter + Überblick (§6.9.1) · 3. Liquidität (§6.9.2) · 4. Suche/Befehlspalette ⌘K (§6.2)
 - **Phase 2 in Teilen:**
