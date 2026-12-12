@@ -1,6 +1,6 @@
 /* Kladdy · Belege ablegen (§6.4 „Beleg“, „Drag & Drop auf das Fenster“)
  * Dropzone, Overlay und file-chip stehen in components.css (§9.4); hier nur die Ergänzungen für Dateilisten,
- * den Kasten der Belegerkennung, die Büroklammer der Liste mit ihrem Menü und ruhigere Bewegung.
+ * den Kasten der Belegerkennung, die Büroklammer der Liste, die Dokument-Vorschau und ruhigere Bewegung.
  * Farben ausschließlich über Tokens. */
 
 /* ============ Dateilisten in der Schublade ============ */
@@ -40,17 +40,77 @@ button.bu-clip { width: 22px; height: 22px; border-radius: 7px; }
 button.bu-clip:hover { background: var(--hover); }
 button.bu-clip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Menü bei mehreren Belegen (hängt am body, fixed) */
-.bl-menue {
-  position: fixed; z-index: 70; min-width: 240px; max-width: 360px; padding: 6px; border-radius: 12px; display: flex; flex-direction: column; gap: 2px;
-  background: var(--surface); box-shadow: var(--shadow-lg), 0 0 0 1px var(--border); animation: fade .15s var(--ease) both;
+/* Dateikarte in der Erfassen-Schublade: Klick öffnet die Dokument-Vorschau */
+.bl-ansehbar { cursor: pointer; transition: border-color .2s, background .2s; }
+.bl-ansehbar:hover { border-color: var(--border-strong); background: var(--hover); }
+button.bl-ansehen { text-align: left; color: inherit; border-radius: 8px; padding: 2px 4px; margin: -2px -4px; }
+button.bl-ansehen:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ============ Dokument-Vorschau (components/belege/DokumentVorschau.tsx, §6.6) ============ */
+/* nahezu Fenstergröße; Scrim, Glas und Einblenden wie die übrigen Dialoge (.overlay/.drawer in components.css) */
+.dv-overlay { z-index: 85; }
+.dv-dialog { --drawer-w: 100vw; height: calc(100vh - 48px); max-height: none; }
+.dv-kopf { gap: 14px; }
+.dv-kopf h2 { flex: 1; min-width: 0; }
+.dv-kopf h2 > span { min-width: 0; }
+.dv-name { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dv-blaettern { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border-radius: 11px; border: 1px solid var(--border); background: var(--surface-2); flex: none; }
+.dv-pos { min-width: 64px; text-align: center; font-size: .8rem; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.dv-leiste { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; padding: 10px 22px; border-bottom: 1px solid var(--border); flex: none; }
+.dv-buchung { flex: 1; min-width: 240px; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 0; font-size: .85rem; color: var(--text-2); }
+.dv-buchung > span + span::before { content: "·"; margin: 0 7px; color: var(--muted); }
+.dv-buchung > span:first-child { color: var(--text); font-weight: 600; }
+.dv-buchung .num { font-family: var(--num-font); font-variant-numeric: tabular-nums; color: var(--text); }
+.dv-buchung > .dv-buchung-hinweis { color: var(--muted); font-weight: 500; }
+.dv-aktionen { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.dv-inhalt { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: color-mix(in oklab, var(--surface-3) 70%, var(--bg)); }
+:root[data-mode="light"] .dv-inhalt { background: hsl(var(--tint-h) 10% 90%); }
+.dv-warnung { margin: 14px 22px 0; flex: none; }
+.dv-laden { flex: 1; display: flex; align-items: center; justify-content: center; gap: 10px; color: var(--muted); font-size: .86rem; padding: 40px; }
+.dv-meldung { flex: 1; }
+.dv-meldung .btn { margin-top: 4px; }
+.dv-meldung-box { flex: 1; display: grid; place-items: center; padding: 32px; }
+.dv-meldung-box .set-note { max-width: 560px; }
+.dv-meldung-box .set-note span { overflow-wrap: anywhere; }
+/* PDF: Seiten untereinander, Papier immer weiß (wie .tv-seite) */
+.dv-pdf { flex: 1; min-height: 0; overflow: auto; padding: 24px 24px 80px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+.dv-pdf:focus-visible, .dv-bild:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 0; }
+.dv-seite { --papier: #fff; position: relative; flex: none; background: var(--papier); box-shadow: 0 1px 2px rgb(0 0 0 / .25), 0 12px 40px -10px rgb(0 0 0 / .55); }
+:root[data-mode="light"] .dv-seite { box-shadow: 0 1px 2px rgb(15 20 40 / .14), 0 14px 36px -12px rgb(15 20 40 / .35); }
+.dv-canvas { display: block; width: 100%; height: 100%; }
+/* Bilder: eingepasst in der Mitte, gezoomt scrollbar */
+.dv-bild { flex: 1; min-height: 0; overflow: auto; padding: 24px 24px 80px; display: grid; place-items: center; }
+.dv-bild.gezoomt { place-items: start center; }
+.dv-bild img { display: block; max-width: none; cursor: zoom-in; box-shadow: var(--shadow); user-select: none; }
+.dv-bild.gezoomt img { cursor: zoom-out; }
+.dv-bild img.dv-bild-laedt { visibility: hidden; }
+/* Zoom-Leiste unten mittig, Glas wie die klebrige Filterleiste */
+.dv-zoom {
+  position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 2px; padding: 4px;
+  border-radius: 13px; border: 1px solid var(--border); background: var(--glass); box-shadow: var(--shadow);
+  backdrop-filter: blur(18px) saturate(140%); -webkit-backdrop-filter: blur(18px) saturate(140%);
 }
-.bl-menue-z { display: flex; align-items: center; gap: 2px; }
-.bl-menue-o { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; font-size: .82rem; text-align: left; }
-.bl-menue-o:hover, .bl-menue-o:focus-visible { background: var(--hover); }
-.bl-menue-o .ic { width: 16px; height: 16px; color: var(--accent-text); }
-.bl-menue-o span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.bl-menue-o small { color: var(--muted); font-size: .72rem; white-space: nowrap; }
+.dv-zoom-wert { min-width: 58px; text-align: center; font-size: .8rem; font-weight: 600; color: var(--text-2); }
+.dv-zoom .icon-btn.active { background: var(--accent-soft); color: var(--accent-text); }
+/* E-Rechnung: Kernangaben als Karte */
+.dv-xml { flex: 1; min-height: 0; overflow: auto; padding: 24px; display: flex; justify-content: center; }
+.dv-xml-karte { width: min(760px, 100%); height: fit-content; display: flex; flex-direction: column; gap: 16px; }
+.dv-xml-kopf { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; font-size: 1.05rem; }
+.dv-xml-kopf b { font-weight: 650; overflow-wrap: anywhere; }
+.dv-xml-daten { margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px 20px; }
+.dv-xml-daten div, .dv-xml-summen div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dv-xml-daten dt { font-size: .72rem; font-weight: 600; color: var(--muted); }
+.dv-xml-daten dd { margin: 0; font-size: .88rem; color: var(--text); overflow-wrap: anywhere; }
+.dv-xml-pos td.l, .dv-xml-pos th.l { text-align: left; white-space: normal; }
+.dv-xml-summen { margin: 0 0 0 auto; display: flex; flex-direction: column; gap: 4px; min-width: 260px; }
+.dv-xml-summen div { flex-direction: row; justify-content: space-between; gap: 24px; font-size: .86rem; color: var(--text-2); }
+.dv-xml-summen dd { margin: 0; font-family: var(--num-font); font-variant-numeric: tabular-nums; }
+.dv-xml-summen .stark { color: var(--text); font-weight: 650; border-top: 1px solid var(--border); padding-top: 4px; }
+.dv-xml-karte .hint { margin: 0; }
+@media (max-width: 1100px) {
+  .dv-leiste { padding: 10px 16px; }
+  .dv-aktionen .btn { padding: 8px 11px; }
+}
 
 /* ============ Bewegung ============ */
 :root[data-motion="reduced"] .drop-card, :root[data-motion="reduced"] .dropzone.over { transform: none; }

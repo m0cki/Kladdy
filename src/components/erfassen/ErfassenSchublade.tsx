@@ -138,6 +138,7 @@ import { Seg } from '../ui/Seg';
 import { Vorschlagsfeld, type Vorschlag } from '../ui/Vorschlagsfeld';
 import { KategorieIcon, ZAHLUNGSWEG_ICON } from '../buchungen/Symbole';
 import { BelegDropzone, VorgemerkteBelege, VorhandeneBelege, useBelegeZuBuchung } from '../belege/BelegDateien';
+import { dokumentVorschau } from '../belege/DokumentVorschau';
 import { belegDialog } from '../belege/BelegDialog';
 import { loeschDialog } from '../buchungen/LoeschDialog';
 import { TypstVorschau } from '../belege/TypstVorschau';
@@ -1771,7 +1772,10 @@ function FormularInhalt(props: InhaltProps) {
       <section>
         <h3>{ausgabe ? 'Beleg' : 'Beleg zur Einnahme'}</h3>
         {ausgabe ? null : ertragBereich}
-        <VorhandeneBelege liste={abgelegt} />
+        <VorhandeneBelege
+          liste={abgelegt}
+          ansehen={(index, ausloeser) => dokumentVorschau(abgelegt.map((b) => b.id), { index, ausSchublade: true, ausloeser })}
+        />
         {nimmtBelege && weg !== 'beleg' ? <VorgemerkteBelege belege={belege} wann={wann} /> : null}
         {nimmtBelege && weg !== 'beleg' ? (
           hatDateien ? (

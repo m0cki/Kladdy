@@ -167,6 +167,7 @@ pub fn run() {
             belege::beleg_oeffnen,
             belege::beleg_zeigen,
             belege::beleg_pdf_lesen,
+            belege::beleg_inhalt_lesen,
             firmenlogo::firmenlogo_quelle_lesen,
             firmenlogo::firmenlogo_ablegen,
             firmenlogo::firmenlogo_lesen,

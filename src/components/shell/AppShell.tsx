@@ -32,6 +32,7 @@ import { KundeSchublade } from '../kunden/KundeSchublade';
 import { TerminSchublade } from '../termine/TerminSchublade';
 import { BelegDropOverlay } from '../belege/BelegDropOverlay';
 import { BelegDialog } from '../belege/BelegDialog';
+import { DokumentVorschau } from '../belege/DokumentVorschau';
 import { LoeschDialog } from '../buchungen/LoeschDialog';
 import { DatenbankSperre } from './DatenbankSperre';
 import { NeuigkeitenDialog } from './NeuigkeitenDialog';
@@ -197,6 +198,7 @@ export function AppShell() {
       <TerminSchublade />
       <BelegDialog />
       <LoeschDialog />
+      <DokumentVorschau />
       <BelegDropOverlay />
       <NeuigkeitenDialog />
       <Toasts />

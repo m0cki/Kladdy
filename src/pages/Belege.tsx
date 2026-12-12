@@ -2,8 +2,8 @@
  * Zeitraum Monat · Jahr · Gesamt nach Belegdatum (Offen und Suche über alle Zeiträume), Status-Menü am Badge, „Vorlagen“
  * und kleinem „Neu“-Menü mit den nächsten Nummern. Keine KPI-Kacheln, unten nur die Anzahl.
  * Dazu die abgelegten Belegdateien (Art „Scan“, lib/scans.ts; ohne PDFs und unterschriebene Exemplare der Kladdy-Belege):
- * unter „Alle“, mit gebuchter Zahlung auch unter „Bezahlt“, nie unter „Offen“. Klick öffnet die Buchung in der
- * Erfassen-Schublade (ohne bzw. mit stornierter Buchung die Datei), das Symbol rechts die Datei. Kein Status-Menü (GoBD).
+ * unter „Alle“, mit gebuchter Zahlung auch unter „Bezahlt“, nie unter „Offen“. Klick öffnet die Datei in der
+ * Dokument-Vorschau (von dort „Zur Buchung …“), das Symbol rechts im Standardprogramm. Kein Status-Menü (GoBD).
  * Optik und Verhalten wie referenz/prototyp/js/pages/belege.js (renderListe); Logik in lib/rechnungen.ts. */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -11,7 +11,7 @@ import { ArrowLeftRight, ArrowRight, Blocks, Check, ChevronDown, ChevronLeft, Ch
 import { speichereQuelle } from '../lib/vorlagen/vorschau';
 import { pdfOeffnenFuer } from '../lib/belegaktionen';
 import { ZAHLUNGSWEGE, anzahlText, zahlungswegName } from '../lib/buchungen';
-import { bearbeiten, erfassen } from '../lib/erfassen';
+import { erfassen } from '../lib/erfassen';
 import { istAusgestellt, naechsteFreieNummer, nummerText, OHNE_NR } from '../lib/numbering';
 import { ladeBelegnummernAuto, ladeNummernkreise, vergebeneInTabelle } from '../lib/queries/nummernkreise';
 import { ladeScans } from '../lib/queries/belege';
@@ -53,6 +53,7 @@ import { ZAHLUNGSWEG_ICON } from '../components/buchungen/Symbole';
 import { reveal } from '../components/ui/PageHead';
 import { Seg } from '../components/ui/Seg';
 import { DateiSymbol, belegAktion } from '../components/belege/BelegDateien';
+import { dokumentVorschau } from '../components/belege/DokumentVorschau';
 import { StatusKnopf, statusAktionAusfuehren } from '../components/belege/BelegStatus';
 import { Ladeansicht, useLaden } from './einstellungen/Laden';
 
@@ -791,17 +792,17 @@ function Zeile({ z, heute, oeffnen, aktion }: { z: BelegZeile; heute: string; oe
   );
 }
 
-/** Belegdatei (Art „Scan“): Klick öffnet die Buchung in der Erfassen-Schublade, ohne bzw. mit stornierter Buchung die
- *  Datei; das Symbol rechts öffnet immer die Datei (Standardprogramm). Badge ohne Menü – Dateien ändern sich nie. */
+/** Belegdatei (Art „Scan“): Klick bzw. ↩ öffnet die Datei in der Dokument-Vorschau (Entscheidung vom 12.12.2026; die
+ *  Buchung erreicht man dort über „Zur Buchung …“); das Symbol rechts öffnet die Datei im Standardprogramm.
+ *  Badge ohne Menü – Dateien ändern sich nie. */
 function ScanZeileTr({ z }: { z: ScanZeile }) {
   const datei = () => belegAktion('oeffnen', z.id);
-  const zurBuchung = z.status === 'gebucht' && z.buchung_id != null;
-  const oeffnen = () => (zurBuchung && z.buchung_id != null ? bearbeiten(z.buchung_id) : datei());
+  const oeffnen = (zeile: HTMLElement) => dokumentVorschau([z.id], { ausloeser: zeile });
   const onKey = (e: KeyboardEvent<HTMLTableRowElement>) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      oeffnen();
+      oeffnen(e.currentTarget);
     }
   };
   const badge = SCAN_BADGE[z.status];
@@ -811,7 +812,7 @@ function ScanZeileTr({ z }: { z: ScanZeile }) {
       className={`row ${z.status === 'storniert' ? 'is-storno' : ''}`}
       tabIndex={0}
       onClick={(e) => {
-        if (!(e.target as Element).closest('a, button')) oeffnen();
+        if (!(e.target as Element).closest('a, button')) oeffnen(e.currentTarget);
       }}
       onKeyDown={onKey}
     >
@@ -857,7 +858,7 @@ function ScanZeileTr({ z }: { z: ScanZeile }) {
       </td>
       <td className="bl-acts">
         <div className="row-acts">
-          <button type="button" className="icon-btn sm" title={`${z.dateiname} öffnen`} aria-label={`${z.dateiname} öffnen`} onClick={datei}>
+          <button type="button" className="icon-btn sm" title={`${z.dateiname} in Vorschau öffnen (Standardprogramm)`} aria-label={`${z.dateiname} in Vorschau öffnen`} onClick={datei}>
             <ExternalLink />
           </button>
         </div>

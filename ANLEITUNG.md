@@ -976,7 +976,8 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
 - **Filter-Knopf und Chips** sind eine gemeinsame Komponente (`components/ui/Filter.tsx`, Klassen `.flt-*`) für
   Ein- & Ausgänge, Belege (§6.6) und Kunden (§6.8); die Logik steht je Seite in `lib/`.
 - **Tabelle** (`table-layout: fixed`, Zeilenhöhe ~46 px, neueste zuerst): Datum · **Beleg-Nr.** (mono; QU/RE als Link auf den
-  Beleg, 📎 wenn Datei vorhanden, dezent „Papier“ bei „Papierbeleg abgeheftet“ (Entscheidung vom 11.12.2026, §5),
+  Beleg, 📎 wenn Datei vorhanden – Klick öffnet die **Dokument-Vorschau** (§6.6), bei mehreren Dateien darin blättern
+  mit ‹ › bzw. ←/→ und „1 von 3“, kein Menü (Entscheidung vom 12.12.2026) –, dezent „Papier“ bei „Papierbeleg abgeheftet“ (Entscheidung vom 11.12.2026, §5),
   „fehlt“-Badge; Belegnummer oder „Papier“ zählen nicht als „ohne Beleg“) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
   Zahlungsweg (Icon + Name) · Betrag (Eingang `--pos` „+“, Ausgang „−“) · beim Hover ✎ Bearbeiten (mit Protokoll) / 🗑 Entfernen.
   Der Prototyp löscht dabei sofort (mit Rückgängig); in der App wird stattdessen **storniert** (Gegenbuchung, GoBD).
@@ -1110,6 +1111,9 @@ Zusammenfassung („Erkannt: 47,83 € · 12.09.2026 · Bauhaus · Material“).
   (Kopfzeilen des Belegs, Abgleich mit bisherigen Geschäften), Kategorie (Historie des Geschäfts, sonst Stichwortliste). Eigene
   Rechnungen (mit eigener Steuernummer) werden als Einnahme erkannt.
 - Original-Datei immer unverändert ablegen (Hash), Erkennung nur als Vorschlag.
+- **Abgelegte Dateien** (Entscheidung vom 12.12.2026): Klick auf die Dateikarte öffnet die Dokument-Vorschau (§6.6), mit
+  mehreren Dateien zum Blättern, ohne „Zur Buchung“ (man ist schon dort). Die kleinen Knöpfe „In Vorschau öffnen“
+  (Standardprogramm) und „Im Finder zeigen“ bleiben an der Karte.
 
 ### 6.5 Termine
 Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vorbereiten**.
@@ -1179,10 +1183,31 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
   ohne Vorzeichen, storniert durchgestrichen; ohne Buchung „—“) · **Status** ohne Menü: „Gebucht“ (`--pos`), „Storniert“
   (durchgestrichen) bzw. „Ohne Buchung“ (neutral). Reiter: immer unter **„Alle“**, mit gebuchter (nicht stornierter)
   Buchung auch unter **„Bezahlt“**, **nie** unter „Offen“; die Zähler zählen sie mit, Suche (Nummer, Buchungsnummer,
-  Kunde/Geschäft, Beschreibung, Dateiname, Betrag) und Sortierung gehen über alle Zeilen. Klick auf die Zeile öffnet die
-  Buchung in der Erfassen-Schublade (wie „gebucht als …“), ohne bzw. mit stornierter Buchung die Datei; das Symbol ↗ rechts
-  öffnet immer die Datei im Standardprogramm. Dateien ändern sich nie (GoBD): kein Status-Menü, kein erneutes Verknüpfen
+  Kunde/Geschäft, Beschreibung, Dateiname, Betrag) und Sortierung gehen über alle Zeilen. Klick bzw. ↩ auf die Zeile öffnet die
+  **Dokument-Vorschau** (Entscheidung vom 12.12.2026; vorher die Buchung), die Buchung erreicht man dort über „Zur Buchung“;
+  das Symbol ↗ rechts öffnet immer die Datei im Standardprogramm. Kladdys eigene Belege öffnen weiter die Maske. Dateien
+  ändern sich nie (GoBD): kein Status-Menü, kein erneutes Verknüpfen
   (der Trigger aus 0012 verbietet NULL ⇒ Wert). Logik `src/lib/scans.ts`, Lesen `ladeScans` in `lib/queries/belege.ts`.
+- **Dokument-Vorschau** (Entscheidung vom 12.12.2026, `components/belege/DokumentVorschau.tsx`, Logik
+  `lib/dokumentvorschau.ts` und `lib/erechnung.ts`): **eine** Komponente, global über einen Store geöffnet (Scan-Zeile hier,
+  📎 in Ein- & Ausgänge §6.3, Dateikarte in der Erfassen-Schublade §6.4). Großes Fenster über fast die ganze App, Abdunklung
+  wie andere Dialoge, Esc schließt, Fokus bleibt im Dialog und geht danach zurück zum Auslöser. Kopf: Dateiname, Größe,
+  Typ, „abgelegt am …“, dazu die verknüpfte Buchung (Nr., Datum, Betrag mit „−“ bei Ausgaben, Beschreibung) oder „ohne
+  Buchung“/„storniert“. Knöpfe: **„Zur Buchung 2026-0004“** (schließt und öffnet die Erfassen-Schublade; fehlt ohne Buchung
+  und aus der Schublade heraus), **„In Vorschau öffnen“** (Standardprogramm), **„Im Finder zeigen“**. Nur lesend.
+  - **Lesen:** Rust-Command `beleg_inhalt_lesen(id)` liest die Datei nur über `belege.id` und nur innerhalb der Belegablage
+    (kein Pfad vom Frontend, keine Freigabe des asset-Protokolls), bis 50 MB, und vergleicht mit `belege.sha256`. Antwort:
+    Bytes plus Statusbyte (passt / verändert / fehlt). Verändert ⇒ deutliche Warnung über dem Inhalt; fehlt ⇒ „Die Datei
+    fehlt in der Belegablage.“ mit Pfad und Hinweis auf Einstellungen › Daten › „Belegdateien prüfen“; Kladdy repariert nichts.
+  - **PDF:** pdf.js (schon für die Erkennung gebündelt) zeichnet die Seiten in Canvas, im Worker, Seiten erst beim
+    Hinscrollen, weit entfernte werden freigegeben; JBIG2-/JPEG-2000-Decoder und Standardschriften kommen aus dem Bundle
+    (kein Netz). Kein iframe/Blob-PDF: das hängt in WKWebView von macOS-Version und PDF-Plugin ab. Zoom −/+/Einpassen,
+    ⌘+ ⌘− ⌘0.
+  - **Bilder** (JPG, PNG, WebP, TIFF, HEIC …): eingepasst, Klick zoomt; was WebKit nicht anzeigen kann (z. B. HEIC), bekommt
+    einen Hinweis mit „In Vorschau öffnen“. Blob-URLs werden beim Schließen freigegeben.
+  - **E-Rechnung (XML):** XRechnung/ZUGFeRD/Factur-X (UBL und CII) per DOMParser als Übersicht: Art, Nummer, Datum,
+    Fälligkeit, Absender, Empfänger, Positionen, Netto/Steuer/Gesamt. Kein E-Rechnungs-XML ⇒ wie andere Dateien.
+  - **Sonst:** „Für diese Datei gibt es keine Vorschau“ mit „In Vorschau öffnen“.
 - **Zeitraum** rechts im Seitenkopf (neben „Vorlagen“ und „Neu“): **Monat · Quartal · Jahr · Gesamt** mit ‹ › (wie Ein- & Ausgänge, dazu „Gesamt“) (Standard beim Start:
   aktueller Monat), gefiltert nach Belegdatum. Ausnahmen: „Offen“ zeigt immer **alle** offenen Rechnungen (Überfällige
   zuerst, rot); die Suche durchsucht alle Zeiträume.
