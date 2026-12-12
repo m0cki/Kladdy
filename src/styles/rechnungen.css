@@ -41,10 +41,9 @@
 .bl-tabsl { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; min-width: 0; }
 .bl-tabs .cnt.alarm { color: var(--neg); }
 /* „Stornierte ausblenden“ (§6.6): kleiner Schalter rechts in der Reiterleiste; Anzahl Ausgeblendeter nur als Text im Fuß */
-.bl-storno-aus { gap: 8px; font-size: .8rem; color: var(--text-2); cursor: pointer; white-space: nowrap; }
-.bl-storno-aus .switch { transform: scale(.75); transform-origin: right center; margin-left: -11px; }
-.bl-storno-aus.off { opacity: .55; }
-.bl-ausgeblendet { color: var(--muted); }
+/* Filter-Popover (components/ui/Filter.tsx): offen darf es über die Karte hinausragen; aktive Filter als eigene Zeile */
+.bl-tablecard:has(.flt-pop) { overflow: visible; }
+.bl-aktiv.flt-aktiv { padding: 8px 14px; border-top: 0; border-bottom: 1px solid var(--border); }
 .bl-zrhint { display: inline-flex; align-items: center; gap: 5px; font-size: .74rem; color: var(--muted); }
 .bl-zrhint .ic { width: 13px; height: 13px; }
 .bl-filter { position: relative; display: block; width: min(260px, 100%); }
@@ -241,6 +240,11 @@
 .bl-pos-line2 { grid-column: 2 / 4; display: grid; grid-template-columns: 58px 74px 10px minmax(86px, 1fr) 10px minmax(84px, auto); align-items: center; gap: 6px; }
 .bl-pos-line2 .input-wrap .input { padding-right: 24px; }
 .bl-pos-line2 .input-wrap .suffix { right: 9px; font-size: .8rem; }
+/* ohne Menge (Positionen einer Buchung, Entscheidung vom 11.12.2026): Text · Betrag · Entfernen in einer Zeile */
+.bl-pos-ed.einfach .bl-pos { grid-template-columns: 22px minmax(0, 1fr) minmax(96px, 120px) 30px; }
+.bl-pos-ed.einfach .bl-pos-grip { grid-row: auto; }
+.bl-pos-betrag .input { padding-right: 24px; }
+.bl-pos-betrag .suffix { right: 9px; font-size: .8rem; }
 .bl-pos-op { color: var(--muted); font-size: .8rem; text-align: center; }
 .bl-pos-sum { text-align: right; font-weight: 650; font-size: .86rem; white-space: nowrap; }
 .bl-pos.dragging { opacity: .35; }

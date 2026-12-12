@@ -1040,6 +1040,8 @@ mod tests {
             heute: HEUTE.into(),
             belege: vec![],
             termin_id: Some(termin),
+            papier: None,
+            positionen: None,
         }
     }
 

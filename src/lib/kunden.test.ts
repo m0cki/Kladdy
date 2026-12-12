@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import bezuegeSql from '../../src-tauri/sql/kunde_bezuege.sql?raw';
 import {
+  LEERER_KUNDEN_ZUSATZ,
   SORT_START,
   adresseKurz,
+  anzahlKundenZusatz,
   aufbewahren,
   adresseVoll,
   eintragStatus,
@@ -21,8 +23,10 @@ import {
   loeschenAb,
   mailLink,
   monatJahr,
+  monateZurueck,
   notizWert,
   nurEntknuepfen,
+  orteListe,
   pruefeKunde,
   suchTreffer,
   tageZwischen,
@@ -32,6 +36,7 @@ import {
   undListe,
   vorText,
   zaehleFilter,
+  zusatzZaehler,
   type KundeZeile,
   type KundenInfo,
   type VerlaufZeile,
@@ -291,6 +296,68 @@ describe('Liste', () => {
     expect(namen({ filter: 'stamm' })).toEqual(['Anna Schmidt', 'Emil Alt']);
     expect(namen({ filter: 'notiz' })).toEqual(['Bernd Müller']);
     expect(zaehleFilter(ix.values())).toEqual({ alle: 6, stamm: 2, notiz: 1 });
+  });
+
+  describe('Filter-Popover (Entscheidung vom 12.12.2026)', () => {
+    const ix2 = kundenIndex(
+      [...kunden, kunde({ id: 7, name: 'Gustav Gleich', ort: ' musterstadt', erstellt_am: '2024-01-01T00:00:00Z' })],
+      [...verlauf, beleg({ kunde_id: 2, datum: '2026-06-01', art: 'rechnung', status: 'offen', faellig_am: '2026-06-15' })],
+      HEUTE,
+    );
+    const liste = (zusatz: Partial<typeof LEERER_KUNDEN_ZUSATZ>, o: { q?: string; filter?: 'alle' | 'stamm' | 'notiz' } = {}) =>
+      kundenListe(ix2.values(), { q: '', filter: 'alle', sort: 'name', richtung: 1, ...o, zusatz: { ...LEERER_KUNDEN_ZUSATZ, ...zusatz } }, HEUTE).map((t) => t.info.k.name);
+
+    it('Monate zurück, Monatsende gekappt', () => {
+      expect(monateZurueck('2026-10-15', 3)).toBe('2026-07-15');
+      expect(monateZurueck('2026-05-31', 3)).toBe('2026-02-28');
+      expect(monateZurueck('2026-01-15', 1)).toBe('2025-12-15');
+      expect(monateZurueck('2026-10-15', 12)).toBe('2025-10-15');
+      expect(monateZurueck('2024-05-31', 3)).toBe('2024-02-29');
+    });
+
+    it('mit nächstem Termin, mit offener Rechnung, länger nicht da, Ort', () => {
+      expect(liste({ termin: true })).toEqual(['Dora Bald']);
+      expect(liste({ offen: true })).toEqual(['Bernd Müller']);
+      // nie da (Carla, Dora, Frida, Gustav) zählt nicht als „länger nicht da“
+      expect(liste({ nichtDa: 3 })).toEqual(['Emil Alt']);
+      expect(liste({ nichtDa: 12 })).toEqual(['Emil Alt']);
+      expect(liste({ orte: ['musterstadt'] })).toEqual(['Anna Schmidt', 'Gustav Gleich']);
+      expect(liste({ orte: ['musterstadt', 'neustadt'] })).toEqual(['Anna Schmidt', 'Bernd Müller', 'Gustav Gleich']);
+      // kombiniert mit Reiter und Suche
+      expect(liste({ orte: ['musterstadt'] }, { filter: 'stamm' })).toEqual(['Anna Schmidt']);
+      expect(liste({ orte: ['musterstadt'] }, { q: 'gustav' })).toEqual(['Gustav Gleich']);
+      expect(liste({ termin: true, offen: true })).toEqual([]);
+    });
+
+    it('Reiter-Zähler passend zur gefilterten Liste', () => {
+      // die offene Rechnung ist ein Besuch ⇒ Bernd ist Stammkunde
+      expect(zaehleFilter(ix2.values())).toEqual({ alle: 7, stamm: 3, notiz: 1 });
+      expect(zaehleFilter(ix2.values(), { ...LEERER_KUNDEN_ZUSATZ, orte: ['musterstadt'] }, HEUTE)).toEqual({ alle: 2, stamm: 1, notiz: 0 });
+      expect(zaehleFilter(ix2.values(), { ...LEERER_KUNDEN_ZUSATZ, offen: true }, HEUTE)).toEqual({ alle: 1, stamm: 1, notiz: 1 });
+    });
+
+    it('Zähler im Popover ohne den eigenen Teil, mit Reiter und Suche', () => {
+      const o = { q: '', filter: 'alle' as const, sort: 'name' as const, richtung: 1 as const };
+      const n = zusatzZaehler(ix2.values(), { ...o, zusatz: { ...LEERER_KUNDEN_ZUSATZ, orte: ['musterstadt'] } }, HEUTE);
+      expect(n.termin).toBe(0);
+      expect(n.offen).toBe(0);
+      expect(n.nichtDa).toEqual({ 3: 0, 6: 0, 12: 0 });
+      // Orte ignorieren den Ort-Filter selbst
+      expect(Object.fromEntries(n.orte)).toEqual({ musterstadt: 2, neustadt: 1 });
+      const leer = zusatzZaehler(ix2.values(), { ...o, zusatz: LEERER_KUNDEN_ZUSATZ }, HEUTE);
+      expect([leer.termin, leer.offen, leer.nichtDa[3], leer.nichtDa[6], leer.nichtDa[12]]).toEqual([1, 1, 1, 1, 1]);
+      const suche = zusatzZaehler(ix2.values(), { ...o, q: 'anna', zusatz: LEERER_KUNDEN_ZUSATZ }, HEUTE);
+      expect(Object.fromEntries(suche.orte)).toEqual({ musterstadt: 1 });
+    });
+
+    it('Orte: zusammengefasst ohne Groß/klein und Leerzeichen, häufigste zuerst', () => {
+      expect(orteListe(ix2.values())).toEqual([
+        { schluessel: 'musterstadt', name: 'Musterstadt', kunden: 2 },
+        { schluessel: 'neustadt', name: 'Neustadt', kunden: 1 },
+      ]);
+      expect(anzahlKundenZusatz(LEERER_KUNDEN_ZUSATZ)).toBe(0);
+      expect(anzahlKundenZusatz({ termin: true, offen: true, nichtDa: 6, orte: ['a', 'b'] })).toBe(5);
+    });
   });
 
   it('Suche über Name, Straße, Ort, Telefon, Notiz und Leistung', () => {

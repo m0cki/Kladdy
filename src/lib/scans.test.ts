@@ -82,6 +82,10 @@ describe('Scan-Zeile', () => {
     expect(scanBetrag(z)).toBe('−67,89 €');
     expect(SCAN_BADGE[z.status].text).toBe('Gebucht');
     expect(scanArtTitel(z)).toBe('Scan · tankbeleg.pdf · PDF');
+    // Zahlungsweg der Buchung (Filter der Belegliste); ohne Angabe bzw. ohne Buchung keiner
+    expect(z.zahlungsart).toBeNull();
+    expect(scanZeile(roh({ zahlungsart: 'bar' })).zahlungsart).toBe('bar');
+    expect(scanZeile(roh({ ...ohneBuchung, zahlungsart: 'bar' })).zahlungsart).toBeNull();
   });
 
   it('ohne Belegnummer die Buchungsnummer; „Papier“ zählt nicht als Nummer; Einnahme positiv', () => {

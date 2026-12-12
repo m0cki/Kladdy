@@ -17,7 +17,9 @@ const BUCHUNGEN_SQL = `
          b.art, b.zahlungsart, b.rechnung_id, b.storno_von_id, b.wiederkehrend_id,
          (SELECT r.art FROM rechnungen r WHERE r.id = b.rechnung_id) AS rechnung_art,
          (SELECT COUNT(*) FROM belege be WHERE be.buchung_id = b.id) AS belege_anzahl,
-         CASE WHEN EXISTS (SELECT 1 FROM buchungen s WHERE s.storno_von_id = b.id) THEN 1 ELSE 0 END AS storniert
+         CASE WHEN EXISTS (SELECT 1 FROM buchungen s WHERE s.storno_von_id = b.id) THEN 1 ELSE 0 END AS storniert,
+         b.belegnummer,
+         CASE WHEN EXISTS (SELECT 1 FROM papierbelege pb WHERE pb.buchung_id = b.id) THEN 1 ELSE 0 END AS papier
     FROM buchungen b
     JOIN kategorien k ON k.id = b.kategorie_id
    ORDER BY b.zahlungsdatum, b.id`;

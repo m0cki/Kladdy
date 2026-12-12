@@ -1,10 +1,12 @@
 /* Einstellungen › Steuern (§6.10, §2.6, §2.8): Kleinunternehmer oder Regelbesteuerung, Steuer-Kennwerte pro Jahr
  * (Anzeige in €, gespeichert in Cent bzw. ganzen Prozent), „Jahr anlegen“ mit den Werten des Vorjahres,
- * Kategorien und EÜR-Zuordnung pro Jahr (Kategorien.tsx). Speichern über lib/queries (jede Änderung ins Protokoll). */
+ * Kategorien und EÜR-Zuordnung pro Jahr (Kategorien.tsx), Posten für Beschreibungen (Posten.tsx). Speichern über lib/queries (jede Änderung ins Protokoll). */
 import { useEffect, useState, type KeyboardEvent } from 'react';
 import { CalendarPlus, Landmark, TriangleAlert } from 'lucide-react';
 import type { EuerZeile, Kategorie } from '../../lib/kategorien';
 import { ladeEuerZeilen, ladeKategorien } from '../../lib/queries/kategorien';
+import { ladePosten } from '../../lib/queries/posten';
+import type { Posten } from '../../lib/posten';
 import { ladeUstModus, speichereUstModus, type UstModus } from '../../lib/queries/einstellungen';
 import { ladeKennwerte, legeJahrAn, speichereKennwert } from '../../lib/queries/steuer';
 import {
@@ -21,6 +23,7 @@ import {
 import { useUi } from '../../store/ui';
 import { Seg } from '../../components/ui/Seg';
 import { EuerZuordnungKarte, KategorienKarte } from './Kategorien';
+import { PostenKarte } from './Posten';
 import { Ladeansicht, fehlerText, useLaden } from './Laden';
 import { SetCard, SetRow } from './SetRow';
 
@@ -30,11 +33,12 @@ interface SteuerDaten {
   /** alle, auch ausgeblendete */
   kategorien: Kategorie[];
   euer: EuerZeile[];
+  posten: Posten[];
 }
 
 const ladeSteuern = async (): Promise<SteuerDaten> => {
-  const [modus, kennwerte, kategorien, euer] = await Promise.all([ladeUstModus(), ladeKennwerte(), ladeKategorien(), ladeEuerZeilen()]);
-  return { modus, kennwerte, kategorien, euer };
+  const [modus, kennwerte, kategorien, euer, posten] = await Promise.all([ladeUstModus(), ladeKennwerte(), ladeKategorien(), ladeEuerZeilen(), ladePosten()]);
+  return { modus, kennwerte, kategorien, euer, posten };
 };
 
 const diesesJahr = () => new Date().getFullYear();
@@ -47,7 +51,8 @@ export default function Steuern() {
       <Steuermodus modus={zustand.daten.modus} neuLaden={neuLaden} />
       <Kennwerte kennwerte={zustand.daten.kennwerte} neuLaden={neuLaden} />
       <KategorienKarte kategorien={zustand.daten.kategorien} neuLaden={neuLaden} i={3} />
-      <EuerZuordnungKarte kategorien={zustand.daten.kategorien} zeilen={zustand.daten.euer} neuLaden={neuLaden} i={4} />
+      <PostenKarte posten={zustand.daten.posten} kategorien={zustand.daten.kategorien} neuLaden={neuLaden} i={4} />
+      <EuerZuordnungKarte kategorien={zustand.daten.kategorien} zeilen={zustand.daten.euer} neuLaden={neuLaden} i={5} />
     </>
   );
 }

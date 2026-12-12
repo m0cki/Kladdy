@@ -15,7 +15,7 @@
 //!   müssen mit den mitgeschickten übereinstimmen; danach zählen die Kreise lückenlos weiter.
 //! - Kein Protokoll je Zeile (es sind Beispieldaten), nichts festgeschrieben.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -29,6 +29,7 @@ use tauri::{Manager, Runtime};
 use tauri_plugin_sql::{DbInstances, DbPool};
 
 use crate::buchungen::{datum_lesen, in_transaktion};
+use crate::buchungspositionen::{self, BuchungsPosition};
 use crate::datenbank::{self, MIGRATIONEN, MigrationsQuelle, db_fehler, url_zu};
 use crate::liquiditaet::{self, PlanpostenEingabe, WiederkehrendEingabe};
 use crate::nummern;
@@ -176,6 +177,25 @@ pub struct DemoBuchung {
     pub beschreibung: String,
     pub beleg: Option<usize>,
     pub storno_von: Option<usize>,
+    /// nur Ausgaben: Beleg liegt auf Papier im Ordner (Tabelle `papierbelege`, src/papierbelege.rs). Fehlt = nein.
+    #[serde(default)]
+    pub papier: bool,
+    /// nur Zahlungen ohne eigenen Beleg: Aufteilung in Positionen (Tabelle `buchungspositionen`,
+    /// src/buchungspositionen.rs), mindestens zwei, Summe = Betrag. Fehlt = keine.
+    #[serde(default)]
+    pub positionen: Vec<BuchungsPosition>,
+}
+
+/// Posten-Vorlage für Beschreibungen (Tabelle `posten`, Migration 0016; im Frontend src/lib/queries/posten.ts).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DemoPosten {
+    pub typ: String,
+    pub text: String,
+    pub kategorie_id: Option<i64>,
+    /// Geschäft, nur bei Ausgaben
+    pub lieferant: Option<String>,
+    pub betrag_cent: Option<i64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -193,6 +213,9 @@ pub struct DemoDaten {
     pub planposten: Vec<PlanpostenEingabe>,
     #[serde(default)]
     pub wiederkehrend: Vec<WiederkehrendEingabe>,
+    /// Posten-Vorlagen in dieser Reihenfolge (je Art). Fehlen sie, keine.
+    #[serde(default)]
+    pub posten: Vec<DemoPosten>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -345,12 +368,20 @@ pub fn pruefen(d: &DemoDaten) -> Result<(), String> {
                 if b.lieferant.is_some() {
                     return Err(format!("{feld}: Einnahmen haben kein Geschäft."));
                 }
+                if b.papier {
+                    return Err(format!(
+                        "{feld}: „Papierbeleg abgeheftet“ gibt es nur bei Ausgaben."
+                    ));
+                }
             }
             "ausgabe" => {
                 if b.kunde.is_some() || b.beleg.is_some() {
                     return Err(format!(
                         "{feld}: Ausgaben haben keinen Kunden und keinen Beleg."
                     ));
+                }
+                if b.papier && b.storno_von.is_some() {
+                    return Err(format!("{feld}: Eine Gegenbuchung hat keinen Papierbeleg."));
                 }
             }
             t => return Err(format!("{feld}: unbekannter Typ „{t}“.")),
@@ -403,6 +434,29 @@ pub fn pruefen(d: &DemoDaten) -> Result<(), String> {
     }
     for (i, w) in d.wiederkehrend.iter().enumerate() {
         liquiditaet::wiederkehrend_pruefen(w).map_err(|e| format!("Wiederkehrend {i}: {e}"))?;
+    }
+    // Posten: wie postenPruefen in src/lib/posten.ts (Text getrimmt, je Art eindeutig ohne Groß/klein)
+    let mut posten_texte = HashSet::new();
+    for (i, p) in d.posten.iter().enumerate() {
+        let feld = format!("Posten {i}");
+        if p.typ != "einnahme" && p.typ != "ausgabe" {
+            return Err(format!("{feld}: unbekannte Art „{}“.", p.typ));
+        }
+        let text = p.text.trim();
+        if text.is_empty() || text != p.text || text.chars().count() > 120 {
+            return Err(format!(
+                "{feld}: Text leer, zu lang oder mit Leerraum am Rand."
+            ));
+        }
+        if !posten_texte.insert((p.typ.clone(), text.to_lowercase())) {
+            return Err(format!("{feld}: „{text}“ gibt es schon."));
+        }
+        if p.lieferant.is_some() && p.typ != "ausgabe" {
+            return Err(format!("{feld}: Geschäft nur bei Ausgaben."));
+        }
+        if p.betrag_cent.is_some_and(|c| c <= 0) {
+            return Err(format!("{feld}: Betrag muss über 0 liegen."));
+        }
     }
     Ok(())
 }
@@ -627,6 +681,23 @@ pub async fn fuellen(
             .await
             .map_err(db_fehler)?
             .last_insert_rowid();
+            // Papierbeleg im Ordner (Ablagevermerk wie über papierbelege.rs, ohne Protokoll: Beispieldaten)
+            if b.papier {
+                sqlx::query("INSERT INTO papierbelege (buchung_id, vermerkt_am) VALUES (?, ?)")
+                    .bind(id)
+                    .bind(&zeit)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(db_fehler)?;
+            }
+            // Positionen wie über buchungspositionen.rs geprüft (Summe, Zulässigkeit), ohne Protokoll: Beispieldaten
+            if !b.positionen.is_empty() {
+                let liste = buchungspositionen::pruefen(&b.positionen, b.betrag_cent)
+                    .map_err(|f| format!("Buchung {}: {f}", b.nummer))?;
+                buchungspositionen::ersetzen_in(tx, id, &liste)
+                    .await
+                    .map_err(|f| format!("Buchung {}: {f}", b.nummer))?;
+            }
             buchung_ids.push(id);
         }
 
@@ -650,6 +721,39 @@ pub async fn fuellen(
             .bind(g.rhythmus)
             .bind(g.naechstes_datum)
             .bind(i64::from(g.aktiv))
+            .execute(&mut *tx)
+            .await
+            .map_err(db_fehler)?;
+        }
+
+        // Posten-Vorlagen (Eingabehilfe beim Erfassen), Reihenfolge je Art wie angegeben, ohne Protokoll: Beispieldaten
+        let mut sortierung: HashMap<&str, i64> = HashMap::new();
+        for p in &d.posten {
+            if let Some(k) = p.kategorie_id {
+                let typ: Option<String> =
+                    sqlx::query_scalar("SELECT typ FROM kategorien WHERE id = ?")
+                        .bind(k)
+                        .fetch_optional(&mut *tx)
+                        .await
+                        .map_err(db_fehler)?;
+                if typ.as_deref() != Some(p.typ.as_str()) {
+                    return Err(format!("Posten „{}“: Kategorie passt nicht.", p.text));
+                }
+            }
+            let n = sortierung.entry(p.typ.as_str()).or_insert(0);
+            *n += 1;
+            sqlx::query(
+                "INSERT INTO posten (typ, text, kategorie_id, lieferant, betrag_cent, sortierung, erstellt_am, geaendert_am)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(&p.typ)
+            .bind(&p.text)
+            .bind(p.kategorie_id)
+            .bind(&p.lieferant)
+            .bind(p.betrag_cent)
+            .bind(*n)
+            .bind(jetzt)
+            .bind(jetzt)
             .execute(&mut *tx)
             .await
             .map_err(db_fehler)?;
@@ -867,6 +971,8 @@ mod tests {
             beschreibung: "Tanken".into(),
             beleg: None,
             storno_von: None,
+            papier: false,
+            positionen: vec![],
         }
     }
 
@@ -934,6 +1040,20 @@ mod tests {
         storno.storno_von = Some(1);
         storno.belegnummer = Some("2026-0001".into());
         storno.beschreibung = "Storno von 2026-0001: Tanken".into();
+        // Tankquittung auf Papier im Ordner (Ablagevermerk)
+        let mut tanken = buchung("2026-0001", "ausgabe", "2026-01-05", 6123);
+        tanken.papier = true;
+        // aufgeteilt in Positionen (bleiben beim Storno am Original)
+        tanken.positionen = vec![
+            BuchungsPosition {
+                text: "Diesel".into(),
+                betrag_cent: 5800,
+            },
+            BuchungsPosition {
+                text: "Scheibenreiniger".into(),
+                betrag_cent: 323,
+            },
+        ];
         DemoDaten {
             heute: "2026-10-17".into(),
             firma,
@@ -947,11 +1067,7 @@ mod tests {
                 termin(1, "2026-10-20", "geplant"),
                 termin(0, "2026-03-02", "erledigt"),
             ],
-            buchungen: vec![
-                einnahme,
-                buchung("2026-0001", "ausgabe", "2026-01-05", 6123),
-                storno,
-            ],
+            buchungen: vec![einnahme, tanken, storno],
             planposten: vec![PlanpostenEingabe {
                 datum: "2026-11-14".into(),
                 text: "Aufsitzmäher".into(),
@@ -967,6 +1083,29 @@ mod tests {
                 tag: None,
                 aktiv: true,
             }],
+            posten: vec![
+                DemoPosten {
+                    typ: "ausgabe".into(),
+                    text: "Diesel".into(),
+                    kategorie_id: Some(3),
+                    lieferant: Some("Aral Tankstelle".into()),
+                    betrag_cent: None,
+                },
+                DemoPosten {
+                    typ: "ausgabe".into(),
+                    text: "Handyvertrag".into(),
+                    kategorie_id: Some(4),
+                    lieferant: Some("Telekom Deutschland".into()),
+                    betrag_cent: Some(2999),
+                },
+                DemoPosten {
+                    typ: "einnahme".into(),
+                    text: "Heckenschnitt".into(),
+                    kategorie_id: Some(1),
+                    lieferant: None,
+                    betrag_cent: None,
+                },
+            ],
         }
     }
 
@@ -1053,6 +1192,49 @@ mod tests {
                 .unwrap();
             assert_eq!(plan, 1);
             assert!(wk.contains("\"tag\":20"), "{wk}");
+            // Positionen der Tankquittung, in ihrer Reihenfolge, nur am Original
+            let pos: Vec<(String, i64, String, i64)> = sqlx::query_as(
+                "SELECT b.nummer, p.pos, p.text, p.betrag_cent FROM buchungspositionen p
+                 JOIN buchungen b ON b.id = p.buchung_id ORDER BY p.buchung_id, p.pos",
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(
+                pos,
+                vec![
+                    ("2026-0001".into(), 1, "Diesel".into(), 5800),
+                    ("2026-0001".into(), 2, "Scheibenreiniger".into(), 323),
+                ]
+            );
+            // Posten-Vorlagen: je Art fortlaufend sortiert, Betrag und Geschäft wie angegeben
+            #[allow(clippy::type_complexity)]
+            let posten: Vec<(String, String, i64, Option<i64>, Option<String>)> = sqlx::query_as(
+                "SELECT typ, text, sortierung, betrag_cent, lieferant FROM posten ORDER BY typ, sortierung",
+            )
+            .fetch_all(&mut c)
+            .await
+            .unwrap();
+            assert_eq!(
+                posten,
+                vec![
+                    (
+                        "ausgabe".into(),
+                        "Diesel".into(),
+                        1,
+                        None,
+                        Some("Aral Tankstelle".into())
+                    ),
+                    (
+                        "ausgabe".into(),
+                        "Handyvertrag".into(),
+                        2,
+                        Some(2999),
+                        Some("Telekom Deutschland".into())
+                    ),
+                    ("einnahme".into(), "Heckenschnitt".into(), 1, None, None),
+                ]
+            );
             // Nummernkreise zählen lückenlos weiter
             let kreise: Vec<(String, i64, i64)> =
                 sqlx::query_as("SELECT id, jahr, naechste FROM nummernkreise WHERE id IN ('buchung','kunde','quittung','rechnung') ORDER BY id")
@@ -1106,6 +1288,15 @@ mod tests {
                 )
                 .await,
                 2
+            );
+            // Papierbeleg: Vermerk an der Ausgabe 2026-0001
+            assert_eq!(
+                zahl(
+                    &mut c,
+                    "SELECT b.nummer = '2026-0001' FROM papierbelege p JOIN buchungen b ON b.id = p.buchung_id"
+                )
+                .await,
+                1
             );
             // erledigt ohne Beleg ⇒ ohne_beleg
             let ohne: Vec<i64> = sqlx::query_scalar("SELECT ohne_beleg FROM termine ORDER BY id")
@@ -1184,6 +1375,26 @@ mod tests {
                 zahl(&mut c, "SELECT sum(naechste) FROM nummernkreise").await,
                 6
             );
+            // Posten mit Kategorie der falschen Art: ebenfalls alles zurück
+            let mut d = beispiel();
+            d.posten[2].kategorie_id = Some(3);
+            let f = fuellen(&mut c, &d, JETZT).await.unwrap_err();
+            assert!(f.contains("Kategorie passt nicht"), "{f}");
+            assert_eq!(zahl(&mut c, "SELECT count(*) FROM posten").await, 0);
+            assert_eq!(zahl(&mut c, "SELECT count(*) FROM buchungen").await, 0);
+            // Positionen, die den Betrag nicht ergeben: ebenfalls alles zurück
+            let mut d = beispiel();
+            d.buchungen[1].positionen[1].betrag_cent = 324;
+            let f = fuellen(&mut c, &d, JETZT).await.unwrap_err();
+            assert!(
+                f.contains("Buchung 2026-0001: Die Positionen ergeben"),
+                "{f}"
+            );
+            assert_eq!(zahl(&mut c, "SELECT count(*) FROM buchungen").await, 0);
+            assert_eq!(
+                zahl(&mut c, "SELECT count(*) FROM buchungspositionen").await,
+                0
+            );
 
             fuellen(&mut c, &beispiel(), JETZT).await.unwrap();
             let f = fuellen(&mut c, &beispiel(), JETZT).await.unwrap_err();
@@ -1219,6 +1430,11 @@ mod tests {
                 }),
             ),
             ("Storno", Box::new(|d| d.buchungen[2].betrag_cent = 1)),
+            (
+                "nur bei Ausgaben",
+                Box::new(|d| d.buchungen[0].papier = true),
+            ),
+            ("Gegenbuchung", Box::new(|d| d.buchungen[2].papier = true)),
             ("Uhrzeit", Box::new(|d| d.termine[0].bis = "09:00".into())),
             (
                 "Zukunft",
@@ -1235,6 +1451,26 @@ mod tests {
             (
                 "Wiederkehrend 0",
                 Box::new(|d| d.wiederkehrend[0].rhythmus = "woechentlich".into()),
+            ),
+            (
+                "Posten 0: unbekannte Art",
+                Box::new(|d| d.posten[0].typ = "privat".into()),
+            ),
+            (
+                "Posten 1: „DIESEL“ gibt es schon",
+                Box::new(|d| d.posten[1].text = "DIESEL".into()),
+            ),
+            (
+                "Posten 2: Text",
+                Box::new(|d| d.posten[2].text = " Hecke".into()),
+            ),
+            (
+                "Posten 2: Geschäft nur bei Ausgaben",
+                Box::new(|d| d.posten[2].lieferant = Some("OBI".into())),
+            ),
+            (
+                "Posten 1: Betrag",
+                Box::new(|d| d.posten[1].betrag_cent = Some(0)),
             ),
         ];
         for (erwartet, aendern) in faelle {

@@ -32,6 +32,11 @@ kbd { font: 600 .7rem var(--font); color: var(--muted); border: 1px solid var(--
 .content { padding: 26px clamp(16px, 3vw, 40px) 120px; max-width: 1480px; width: 100%; margin: 0 auto; }
 .page { display: flex; flex-direction: column; gap: var(--gap); }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px 24px; flex-wrap: wrap; padding: 4px 0 2px; }
+/* Titelblock schrumpft (Untertitel bricht um), der Knopfblock bleibt rechts daneben (Entscheidung vom 12.12.2026, §9.3).
+   Basis 300px: erst wenn dem Titel neben den Knöpfen weniger als 300px blieben, rutschen die Knöpfe in eine eigene
+   Zeile darunter (rechtsbündig) – die Schwelle richtet sich so nach der Breite der Knöpfe jeder Seite. */
+.page-head > :first-child { flex: 1 1 300px; min-width: 0; }
+.page-head > .page-actions { flex: 0 1 auto; min-width: 0; margin-left: auto; justify-content: flex-end; }
 .page-head h1 { font-size: clamp(1.6rem, 2.6vw, 2.1rem); font-weight: 750; letter-spacing: -.035em; line-height: 1.1; display: flex; align-items: center; gap: 12px; }
 .page-head h1 .ic { width: 26px; height: 26px; color: var(--accent-text); }
 .page-sub { color: var(--text-2); font-size: .92rem; margin-top: 6px; }

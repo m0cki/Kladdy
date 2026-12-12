@@ -1,7 +1,8 @@
 /* Bausteine für den Beleg-Abschnitt der Erfassen-Schublade (§6.4 „Beleg“):
  * - BelegDropzone: .dropzone (Klick öffnet den Datei-Dialog, „.over“ solange eine Datei über das Fenster gezogen wird)
  * - VorgemerkteBelege: noch nicht abgelegte Dateien mit Größe, Art, Hinweis auf schon abgelegte Doppel, Entfernen-Knopf
- * - VorhandeneBelege: abgelegte Dateien einer Buchung mit „Öffnen“ und „Im Finder zeigen“ (nie entfernen, GoBD)
+ * - VorhandeneBelege: abgelegte Dateien einer Buchung; Klick auf die Karte öffnet die Dokument-Vorschau (§6.6), dazu
+ *   „In Vorschau öffnen“ (Standardprogramm) und „Im Finder zeigen“ (nie entfernen, GoBD)
  * Optik wie die file-chip/bu-file im Prototyp (referenz/prototyp/js/pages/buchungen.js, fileArea). */
 import { useEffect, useRef, useState } from 'react';
 import { Copy, ExternalLink, File, FileCode, FileImage, FileText, FolderSearch, Upload, X, type LucideProps } from 'lucide-react';
@@ -115,22 +116,50 @@ export function VorgemerkteBelege({ belege, wann }: { belege: readonly Vorgemerk
   );
 }
 
-export function VorhandeneBelege({ liste }: { liste: readonly BelegZeile[] }) {
+/** `ansehen`: Klick auf die Karte öffnet die Dokument-Vorschau (§6.6) mit allen Dateien der Liste, ab dieser. */
+export function VorhandeneBelege({
+  liste,
+  ansehen,
+}: {
+  liste: readonly BelegZeile[];
+  ansehen?: (index: number, ausloeser: HTMLElement) => void;
+}) {
   if (!liste.length) return null;
   return (
     <ul className="bl-dateien" aria-label="Abgelegte Belege">
-      {liste.map((b) => {
+      {liste.map((b, i) => {
         const name = b.originalname || dateiName(b.pfad);
         const art = dateiArt(name, b.mime);
+        const meta = [groesseText(b.groesse), DATEI_ART_NAME[art], `abgelegt am ${zeitpunktDatum(b.erstellt_am)}`, 'unveränderbar'].filter(Boolean).join(' · ');
         return (
           <li key={b.id}>
-            <div className="file-chip bu-file bl-abgelegt">
+            <div
+              className={`file-chip bu-file bl-abgelegt ${ansehen ? 'bl-ansehbar' : ''}`}
+              onClick={(e) => {
+                // die Karte als Ganzes (Maus); Tastatur über den Knopf mit dem Namen
+                if (!ansehen || (e.target as Element).closest('button')) return;
+                ansehen(i, e.currentTarget.querySelector<HTMLElement>('.bl-ansehen') ?? e.currentTarget);
+              }}
+            >
               <DateiSymbol art={art} />
-              <span className="bl-file-t">
-                <b title={name}>{name}</b>
-                <small>{[groesseText(b.groesse), DATEI_ART_NAME[art], `abgelegt am ${zeitpunktDatum(b.erstellt_am)}`, 'unveränderbar'].filter(Boolean).join(' · ')}</small>
-              </span>
-              <button type="button" className="icon-btn sm" title="Öffnen" aria-label={`${name} öffnen`} onClick={() => belegAktion('oeffnen', b.id)}>
+              {ansehen ? (
+                <button type="button" className="bl-file-t bl-ansehen" title={`${name} ansehen`} aria-haspopup="dialog" onClick={(e) => ansehen(i, e.currentTarget)}>
+                  <b>{name}</b>
+                  <small>{meta}</small>
+                </button>
+              ) : (
+                <span className="bl-file-t">
+                  <b title={name}>{name}</b>
+                  <small>{meta}</small>
+                </span>
+              )}
+              <button
+                type="button"
+                className="icon-btn sm"
+                title="In Vorschau öffnen (Standardprogramm)"
+                aria-label={`${name} in Vorschau öffnen`}
+                onClick={() => belegAktion('oeffnen', b.id)}
+              >
                 <ExternalLink />
               </button>
               <button type="button" className="icon-btn sm" title="Im Finder zeigen" aria-label={`${name} im Finder zeigen`} onClick={() => belegAktion('zeigen', b.id)}>
