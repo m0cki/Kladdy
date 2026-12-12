@@ -194,3 +194,8 @@ a.ku-hw:hover { filter: brightness(1.06); }
 .ku-z.ku-war { font-weight: 500; }
 .ku-table tr.ku-gruppe td { padding: 10px 14px 6px; font-size: .78rem; font-weight: 650; color: var(--text-2); background: var(--surface-2); text-align: left; }
 .ku-z.ku-war { font-weight: 400; color: var(--text-2); } /* vergangener Besuch: leiser als ein kommender Termin */
+/* Filter-Popover (components/ui/Filter.tsx, Entscheidung vom 12.12.2026): rechts in der Leiste; offen darf es über die
+   Karte hinausragen; aktive Filter als eigene Zeile unter der Leiste */
+.ku-bar .flt { margin-left: auto; }
+.ku-liste:has(.flt-pop) { overflow: visible; }
+.ku-aktiv.flt-aktiv { padding: 8px 16px; border-top: 0; border-bottom: 1px solid var(--border); }

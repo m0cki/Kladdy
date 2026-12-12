@@ -325,9 +325,114 @@ export const hatNotiz = (k: Pick<KundeZeile, 'notiz'>): boolean => !!k.notiz?.tr
 export const passtFilter = (x: KundenInfo, f: KundenFilter): boolean =>
   f === 'stamm' ? x.besuche >= STAMM_AB : f === 'notiz' ? hatNotiz(x.k) : true;
 
-export function zaehleFilter(infos: Iterable<KundenInfo>): Record<KundenFilter, number> {
+/* ---------- Filter-Popover (Entscheidung vom 12.12.2026, wie Ein- & Ausgänge und Belege) ---------- */
+
+/** „Länger nicht da“: 0 = egal, sonst Monate seit dem letzten Besuch. */
+export type NichtDaMonate = 0 | 3 | 6 | 12;
+export const NICHT_DA_MONATE: readonly Exclude<NichtDaMonate, 0>[] = [3, 6, 12];
+
+export interface KundenZusatz {
+  /** nur mit nächstem Termin (heute oder später geplant) */
+  termin: boolean;
+  /** nur mit offener bzw. überfälliger Rechnung */
+  offen: boolean;
+  /** nur wer seit mehr als so vielen Monaten nicht da war (ohne Besuch: nie dabei) */
+  nichtDa: NichtDaMonate;
+  /** Orte als ortSchluessel; leer = alle */
+  orte: readonly string[];
+}
+
+export const LEERER_KUNDEN_ZUSATZ: KundenZusatz = { termin: false, offen: false, nichtDa: 0, orte: [] };
+
+/** Anzahl der Filter im Popover (Bläschen am „Filter“-Knopf). */
+export const anzahlKundenZusatz = (z: KundenZusatz): number => (z.termin ? 1 : 0) + (z.offen ? 1 : 0) + (z.nichtDa ? 1 : 0) + z.orte.length;
+
+/** Ort zum Vergleichen: Groß/klein, Akzente und Leerzeichen egal; '' = ohne Ort. */
+export const ortSchluessel = (ort: string | null | undefined): string => nameSchluessel(ort ?? '');
+
+/** 'YYYY-MM-DD' minus n Monate (Tag am Monatsende gekappt: 31.05. − 3 ⇒ 28.02.). */
+export function monateZurueck(iso: string, n: number): string {
+  const y = Number(iso.slice(0, 4));
+  const m = Number(iso.slice(5, 7)) - 1 - n;
+  const jahr = y + Math.floor(m / 12);
+  const monat = ((m % 12) + 12) % 12;
+  const letzter = new Date(Date.UTC(jahr, monat + 1, 0)).getUTCDate();
+  const tag = Math.min(Number(iso.slice(8, 10)), letzter);
+  return `${String(jahr).padStart(4, '0')}-${String(monat + 1).padStart(2, '0')}-${String(tag).padStart(2, '0')}`;
+}
+
+/** Seit mehr als `monate` Monaten nicht da? Nur Kunden mit mindestens einem Besuch. */
+export const laengerNichtDa = (x: Pick<KundenInfo, 'zuletzt'>, monate: number, heute: string): boolean =>
+  !!x.zuletzt && x.zuletzt < monateZurueck(heute, monate);
+
+type ZusatzTeil = 'termin' | 'offen' | 'nichtDa' | 'orte';
+
+/** Passt der Kunde zu den Filtern des Popovers? `ohne` lässt einen Teil weg (Zähler im Popover). */
+export function passtZusatz(x: KundenInfo, z: KundenZusatz, heute: string, ohne?: ZusatzTeil): boolean {
+  return (
+    (ohne === 'termin' || !z.termin || !!x.naechster) &&
+    (ohne === 'offen' || !z.offen || x.offen.length > 0) &&
+    (ohne === 'nichtDa' || !z.nichtDa || laengerNichtDa(x, z.nichtDa, heute)) &&
+    (ohne === 'orte' || !z.orte.length || z.orte.includes(ortSchluessel(x.k.ort)))
+  );
+}
+
+export interface OrtWahl {
+  schluessel: string;
+  /** häufigste Schreibweise */
+  name: string;
+  /** Kunden an diesem Ort (alle, ohne Filter) */
+  kunden: number;
+}
+
+/** Alle Orte der Kunden (ohne leere), häufigste zuerst, dann nach Name. */
+export function orteListe(infos: Iterable<KundenInfo>): OrtWahl[] {
+  const m = new Map<string, { kunden: number; namen: Map<string, number> }>();
+  for (const x of infos) {
+    const name = x.k.ort?.trim();
+    const s = ortSchluessel(name);
+    if (!name || !s) continue;
+    const e = m.get(s) ?? { kunden: 0, namen: new Map<string, number>() };
+    e.kunden += 1;
+    e.namen.set(name, (e.namen.get(name) ?? 0) + 1);
+    m.set(s, e);
+  }
+  return [...m]
+    .map(([schluessel, e]) => ({ schluessel, kunden: e.kunden, name: [...e.namen].sort((a, b) => b[1] - a[1] || collatorOrt.compare(a[0], b[0]))[0][0] }))
+    .sort((a, b) => b.kunden - a.kunden || collatorOrt.compare(a.name, b.name));
+}
+const collatorOrt = new Intl.Collator('de', { sensitivity: 'base' });
+
+export interface ZusatzZaehler {
+  termin: number;
+  offen: number;
+  nichtDa: Record<Exclude<NichtDaMonate, 0>, number>;
+  /** ortSchluessel → Anzahl */
+  orte: Map<string, number>;
+}
+
+/** Zähler im Popover: Reiter, Suche und übrige Filter berücksichtigt, der jeweils eigene nicht. */
+export function zusatzZaehler(infos: Iterable<KundenInfo>, o: ListenOptionen, heute: string): ZusatzZaehler {
+  const z = o.zusatz ?? LEERER_KUNDEN_ZUSATZ;
+  const n: ZusatzZaehler = { termin: 0, offen: 0, nichtDa: { 3: 0, 6: 0, 12: 0 }, orte: new Map() };
+  for (const x of infos) {
+    if (!passtFilter(x, o.filter) || !suchTreffer(x, o.q)) continue;
+    if (passtZusatz(x, z, heute, 'termin') && x.naechster) n.termin++;
+    if (passtZusatz(x, z, heute, 'offen') && x.offen.length) n.offen++;
+    if (passtZusatz(x, z, heute, 'nichtDa')) for (const m of NICHT_DA_MONATE) if (laengerNichtDa(x, m, heute)) n.nichtDa[m]++;
+    if (passtZusatz(x, z, heute, 'orte')) {
+      const s = ortSchluessel(x.k.ort);
+      if (s) n.orte.set(s, (n.orte.get(s) ?? 0) + 1);
+    }
+  }
+  return n;
+}
+
+/** Zähler an den Reitern; mit `zusatz` passend zur gefilterten Liste (die Suche zählt wie bisher nicht mit). */
+export function zaehleFilter(infos: Iterable<KundenInfo>, zusatz: KundenZusatz = LEERER_KUNDEN_ZUSATZ, heute = ''): Record<KundenFilter, number> {
   const n = { alle: 0, stamm: 0, notiz: 0 };
   for (const x of infos) {
+    if (!passtZusatz(x, zusatz, heute)) continue;
     n.alle++;
     if (passtFilter(x, 'stamm')) n.stamm++;
     if (passtFilter(x, 'notiz')) n.notiz++;
@@ -379,13 +484,16 @@ export interface ListenOptionen {
   filter: KundenFilter;
   sort: SortFeld;
   richtung: Richtung;
+  /** Filter-Popover; fehlt = keine */
+  zusatz?: KundenZusatz;
 }
 
-/** Gefilterte, durchsuchte und sortierte Liste. */
-export function kundenListe(infos: Iterable<KundenInfo>, o: ListenOptionen): KundenTreffer[] {
+/** Gefilterte, durchsuchte und sortierte Liste. `heute` braucht nur „länger nicht da“. */
+export function kundenListe(infos: Iterable<KundenInfo>, o: ListenOptionen, heute = ''): KundenTreffer[] {
   const out: KundenTreffer[] = [];
+  const z = o.zusatz ?? LEERER_KUNDEN_ZUSATZ;
   for (const x of infos) {
-    if (!passtFilter(x, o.filter)) continue;
+    if (!passtFilter(x, o.filter) || !passtZusatz(x, z, heute)) continue;
     const t = suchTreffer(x, o.q);
     if (t) out.push(t);
   }

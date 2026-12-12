@@ -1255,6 +1255,15 @@ sind Freitext), keine Unterteilung, keine Statistik-Kacheln.
 - **Liste** (Standard: zuletzt da zuerst): Monogramm (Initialen auf einer aus dem Namen gehashten Farbe) + Name · Adresse kurz ·
   Anzahl Besuche · zuletzt da (Datum + „vor 12 Tagen“) · letzte Leistung · Umsatz gesamt (dezent) · Notiz-Symbol.
   Suche über Name, Straße, Ort, Telefon, Notiz, Leistung; Umschalter Alle · Stammkunden (2+ Besuche) · mit Notiz.
+- **Filter** (Entscheidung vom 12.12.2026): derselbe „Filter“-Knopf mit Popover und entfernbaren Chips wie in
+  Ein- & Ausgänge (§6.3) rechts in der Leiste, die Reiter bleiben. Inhalt, alles aus den schon geladenen Daten (keine
+  neue Abfrage): **„Mit nächstem Termin“** (heute oder später geplant) · **„Mit offener Rechnung“** (offen oder
+  überfällig) · **„Länger nicht da (zum Nachfassen)“**: Egal · über 3 Monate · über 6 Monate · über 1 Jahr (letzter
+  Besuch davor; wer noch nie da war, zählt nicht) · **Ort** (Mehrfachauswahl aus den vorhandenen Orten, Groß/klein und
+  Leerzeichen egal, häufigste zuerst). Zähler im Popover berücksichtigen Reiter, Suche und die übrigen Filter; die
+  Reiter-Zähler zählen mit den Filtern (die Suche wie bisher nicht). Filter überleben den Seitenwechsel wie die Suche.
+  Logik `passtZusatz`, `zusatzZaehler`, `orteListe` in `lib/kunden.ts`. Einen Schalter „Anonymisierte anzeigen“ gibt es
+  nicht, solange das Anonymisieren (§2.10) noch nicht gebaut ist.
 - **Besuch** = jede Quittung/Rechnung des Kunden bis heute (Stornos und für Termine vorbereitete Entwürfe ausgenommen) plus
   Einnahmen ohne eigenen Beleg; Angebote und Termine erscheinen im Verlauf, zählen aber nicht als Besuch. Der nächste Termin
   steht zusätzlich in der Liste (unter „zuletzt da“) und oben in der Schublade.

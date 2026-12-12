@@ -4,15 +4,19 @@
  * Keine KPI-Kacheln, keine Summen (Statistik nur in der Auswertung). Klick öffnet die Kunden-Schublade.
  * Optik und Verhalten wie referenz/prototyp/js/pages/kunden.js; Logik in lib/kunden.ts, Daten in lib/queries/kunden.ts. */
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
-import { CalendarDays, Mail, MessageSquareText, Phone, Plus, Search, StickyNote, Users } from 'lucide-react';
+import { CalendarClock, CalendarDays, Funnel, Hourglass, Mail, MapPin, MessageSquareText, Phone, Plus, ReceiptText, RotateCcw, Search, StickyNote, Users } from 'lucide-react';
 import { datumKurz, markiere } from '../lib/buchungen';
 import {
+  LEERER_KUNDEN_ZUSATZ,
+  NICHT_DA_MONATE,
   SORT_START,
   STATUS_BADGE,
+  anzahlKundenZusatz,
   adresseVoll,
   hatNotiz,
   kundenIndex,
   kundenListe,
+  orteListe,
   tageZwischen,
   tagMonat,
   terminKurz,
@@ -20,10 +24,12 @@ import {
   terminLang,
   vorText,
   zaehleFilter,
+  zusatzZaehler,
   type KundenFilter,
   type KundenInfo,
   type KundenTreffer,
   type ListenOptionen,
+  type NichtDaMonate,
   type SortFeld,
 } from '../lib/kunden';
 import { kundeNeu, kundeOeffnen, useKundeSchublade } from '../lib/kunden-schublade';
@@ -33,6 +39,7 @@ import { normalize, teile } from '../lib/suche';
 import { heute } from '../lib/zeitraum';
 import { useUi } from '../store/ui';
 import { EmptyState } from '../components/ui/EmptyState';
+import { AktiveFilter, FilterAbschnitt, FilterHaken, FilterKnopf, FilterSchalter, FilterWahl, type AktiverFilter } from '../components/ui/Filter';
 import { PageHead, reveal } from '../components/ui/PageHead';
 import { Seg } from '../components/ui/Seg';
 import { Monogramm } from '../components/kunden/Monogramm';
@@ -49,7 +56,7 @@ function Hl({ text, q }: { text: string; q: string }) {
 }
 
 // Suche, Filter und Sortierung überleben den Seitenwechsel (wie im Prototyp)
-let gemerkt: ListenOptionen = { q: '', filter: 'alle', sort: 'zuletzt', richtung: SORT_START.zuletzt };
+let gemerkt: ListenOptionen = { q: '', filter: 'alle', sort: 'zuletzt', richtung: SORT_START.zuletzt, zusatz: LEERER_KUNDEN_ZUSATZ };
 
 export default function Kunden() {
   const datenStand = useUi((s) => s.datenStand);
@@ -162,9 +169,64 @@ const FILTER: { value: KundenFilter; label: string; title?: string }[] = [
   { value: 'notiz', label: 'mit Notiz' },
 ];
 
+/** „Länger nicht da“ im Filter (zum Nachfassen) */
+const nichtDaText = (m: number): string => (m === 12 ? 'über 1 Jahr' : `über ${m} Monate`);
+
 function Liste({ index, h, o, setO, tbodyRef, suchFeld, sucheLeeren }: ListeProps) {
-  const zeilen = useMemo(() => kundenListe(index.values(), o), [index, o]);
-  const zahlen = useMemo(() => zaehleFilter(index.values()), [index]);
+  const z = o.zusatz ?? LEERER_KUNDEN_ZUSATZ;
+  const zeilen = useMemo(() => kundenListe(index.values(), o, h), [index, o, h]);
+  const zahlen = useMemo(() => zaehleFilter(index.values(), z, h), [index, z, h]);
+  const zz = useMemo(() => zusatzZaehler(index.values(), o, h), [index, o, h]);
+  const orte = useMemo(() => orteListe(index.values()), [index]);
+  const setZ = (f: (x: typeof z) => typeof z) => setO((x) => ({ ...x, zusatz: f(x.zusatz ?? LEERER_KUNDEN_ZUSATZ) }));
+  const zusatzLeeren = () => setZ(() => LEERER_KUNDEN_ZUSATZ);
+  const ortUmschalten = (s: string) => setZ((x) => ({ ...x, orte: x.orte.includes(s) ? x.orte.filter((o) => o !== s) : [...x.orte, s] }));
+
+  const aktiv: AktiverFilter[] = [];
+  if (z.termin)
+    aktiv.push({
+      key: 'termin',
+      inhalt: (
+        <>
+          <CalendarClock />
+          mit nächstem Termin
+        </>
+      ),
+      weg: () => setZ((x) => ({ ...x, termin: false })),
+    });
+  if (z.offen)
+    aktiv.push({
+      key: 'offen',
+      inhalt: (
+        <>
+          <ReceiptText />
+          mit offener Rechnung
+        </>
+      ),
+      weg: () => setZ((x) => ({ ...x, offen: false })),
+    });
+  if (z.nichtDa)
+    aktiv.push({
+      key: 'nichtDa',
+      inhalt: (
+        <>
+          <Hourglass />
+          {nichtDaText(z.nichtDa)} nicht da
+        </>
+      ),
+      weg: () => setZ((x) => ({ ...x, nichtDa: 0 })),
+    });
+  for (const s of z.orte)
+    aktiv.push({
+      key: `ort-${s}`,
+      inhalt: (
+        <>
+          <MapPin />
+          {orte.find((x) => x.schluessel === s)?.name ?? s}
+        </>
+      ),
+      weg: () => ortUmschalten(s),
+    });
   const offen = useUi((s) => s.drawer === 'kunde');
   const auftrag = useKundeSchublade((s) => s.auftrag);
   const gewaehlt = offen && auftrag?.art === 'kunde' ? auftrag.id : null;
@@ -203,7 +265,46 @@ function Liste({ index, h, o, setO, tbodyRef, suchFeld, sucheLeeren }: ListeProp
           }))}
         />
         {zeilen.length === gesamt ? null : <span className="ku-count">{`${zeilen.length} von ${gesamt}`}</span>}
+        <FilterKnopf anzahl={anzahlKundenZusatz(z)} onZuruecksetzen={zusatzLeeren}>
+          <FilterAbschnitt>
+            <FilterSchalter label="Mit nächstem Termin" klein={`${zz.termin} ${zz.termin === 1 ? 'Kunde' : 'Kunden'}`} an={z.termin} onChange={(an) => setZ((x) => ({ ...x, termin: an }))} />
+            <FilterSchalter
+              label="Mit offener Rechnung"
+              klein={`${zz.offen} ${zz.offen === 1 ? 'Kunde' : 'Kunden'}`}
+              an={z.offen}
+              onChange={(an) => setZ((x) => ({ ...x, offen: an }))}
+            />
+          </FilterAbschnitt>
+          <FilterAbschnitt titel="Länger nicht da (zum Nachfassen)">
+            <FilterWahl<NichtDaMonate>
+              wert={z.nichtDa}
+              onChange={(nichtDa) => setZ((x) => ({ ...x, nichtDa }))}
+              optionen={[
+                { value: 0, label: 'Egal' },
+                ...NICHT_DA_MONATE.map((m) => ({
+                  value: m,
+                  titel: `Letzter Besuch vor mehr als ${m === 12 ? 'einem Jahr' : `${m} Monaten`} – ohne Kunden, die noch nie da waren`,
+                  label: (
+                    <>
+                      {nichtDaText(m)} <small className="num">{zz.nichtDa[m]}</small>
+                    </>
+                  ),
+                })),
+              ]}
+            />
+          </FilterAbschnitt>
+          {orte.length ? (
+            <FilterAbschnitt titel="Ort">
+              <FilterHaken
+                optionen={orte.map((x) => ({ value: x.schluessel, label: x.name, anzahl: zz.orte.get(x.schluessel) ?? 0 }))}
+                gewaehlt={z.orte}
+                onUmschalten={ortUmschalten}
+              />
+            </FilterAbschnitt>
+          ) : null}
+        </FilterKnopf>
       </div>
+      <AktiveFilter className="ku-aktiv" filter={aktiv} onAlleEntfernen={zusatzLeeren} />
       <div className="table-wrap">
         <table className="fin-table ku-table">
           <thead>
@@ -240,7 +341,15 @@ function Liste({ index, h, o, setO, tbodyRef, suchFeld, sucheLeeren }: ListeProp
             ) : (
               <tr className="ku-leer">
                 <td colSpan={7}>
-                  <Leer gesamt={gesamt} q={qt} filter={o.filter} alleZeigen={() => setO((x) => ({ ...x, filter: 'alle' }))} sucheLeeren={sucheLeeren} />
+                  <Leer
+                    gesamt={gesamt}
+                    q={qt}
+                    filter={o.filter}
+                    zusatz={anzahlKundenZusatz(z) > 0}
+                    zusatzLeeren={zusatzLeeren}
+                    alleZeigen={() => setO((x) => ({ ...x, filter: 'alle' }))}
+                    sucheLeeren={sucheLeeren}
+                  />
                 </td>
               </tr>
             )}
@@ -251,7 +360,24 @@ function Liste({ index, h, o, setO, tbodyRef, suchFeld, sucheLeeren }: ListeProp
   );
 }
 
-function Leer({ gesamt, q, filter, alleZeigen, sucheLeeren }: { gesamt: number; q: string; filter: KundenFilter; alleZeigen: () => void; sucheLeeren: () => void }) {
+function Leer({
+  gesamt,
+  q,
+  filter,
+  zusatz,
+  zusatzLeeren,
+  alleZeigen,
+  sucheLeeren,
+}: {
+  gesamt: number;
+  q: string;
+  filter: KundenFilter;
+  /** Filter im Popover aktiv */
+  zusatz: boolean;
+  zusatzLeeren: () => void;
+  alleZeigen: () => void;
+  sucheLeeren: () => void;
+}) {
   if (!gesamt) {
     return (
       <EmptyState icon={Users} title="Noch keine Kunden">
@@ -277,6 +403,19 @@ function Leer({ gesamt, q, filter, alleZeigen, sucheLeeren }: { gesamt: number; 
               Suche leeren
             </button>
           )}
+        </span>
+      </EmptyState>
+    );
+  }
+  if (zusatz) {
+    return (
+      <EmptyState icon={Funnel} title="Kein Kunde passt zu diesem Filter">
+        Filter lockern oder zurücksetzen.
+        <span className="row ku-leer-act">
+          <button type="button" className="btn ghost" onClick={zusatzLeeren}>
+            <RotateCcw />
+            Filter zurücksetzen
+          </button>
         </span>
       </EmptyState>
     );
