@@ -518,9 +518,9 @@ PR vor der UI.
 
 ### Phase 5 – Steuer & Export, Backup, GoBD (§6.9.4, §6.10, §2.10) · L, in Teilen
 
-1. **Backup** (Rust-Command `backup_erstellen`: `VACUUM INTO` + Belege als ZIP; täglich automatisch; Ziel wählen;
-   Warnung bei gleichem Datenträger; Erinnerung nach 30 Tagen; Punkt am ⚙; Wiederherstellen mit Vorschau) – zuerst,
-   weil Updater (F-05) und Festschreiben darauf aufbauen.
+1. ~~**Backup**~~ – erledigt: lokale Sicherungen (21.11.2026) und Sicherung ins Ziel außerhalb des Macs samt
+   Belegdateien (12.12.2026, Issue #60, ANLEITUNG §5 „Sicherung ins Ziel“, §6.10 Datensicherung; Belegdateien je einmal
+   statt ZIP, Hinweis nach 7 Tagen statt Punkt am ⚙).
 2. **Festschreiben** als Rust-Command (Trigger existieren; `festschreibungen` seit 0009 geschützt).
 3. **EÜR-Tabelle** mit Monatsspalten, PDF über Typst-Vorlage „EÜR-Bericht“, CSV (de-DE, Dezimalkomma, UTF-8-BOM);
    EÜR-Bereich je Buchung beim Festschreiben einfrieren (§10-Hinweis zu Kategorien).
