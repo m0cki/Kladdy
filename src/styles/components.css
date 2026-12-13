@@ -641,6 +641,13 @@ input[type="color"]::-webkit-color-swatch { border: 0; border-radius: 7px; }
 .posten-text { display: flex; flex-direction: column; min-width: 0; }
 .posten-text b { font-weight: 600; }
 .posten-text small { color: var(--muted); font-size: .74rem; }
+/* Wiederkehrende Zahlungen (Einstellungen › Ein- & Ausgänge, Wiederkehrend.tsx): pausierte gedämpft, fällige markiert
+   (Wort „fällig“, nicht nur Farbe); Schalter etwas kleiner, damit er neben den Symbolknöpfen steht */
+.wk-table tr.wk-pause .posten-text, .wk-table tr.wk-pause .bu-amt { opacity: .55; }
+.wk-faellig { white-space: nowrap; }
+.wk-faellig small { display: block; color: var(--muted); font-size: .74rem; }
+.wk-faellig small.wk-jetzt { color: var(--warn); font-weight: 650; }
+.wk-switch { transform: scale(.8); vertical-align: middle; margin-right: 2px; }
 .kat-form-titel { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: .9rem; font-weight: 650; }
 .kat-schalter { align-self: end; padding-bottom: 6px; }
 .kat-wahl { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -766,3 +773,23 @@ input[type="range"]:not(.hue) { box-shadow: inset 0 0 0 1px var(--border-strong)
 /* Hinweis im Tabellenfuß „· 2 stornierte ausgeblendet“ (Link schaltet „Stornierte anzeigen“ ein) */
 .link.flt-ausgeblendet { font-size: inherit; font-weight: 500; color: var(--muted); margin-left: 6px; }
 .link.flt-ausgeblendet:hover { color: var(--accent-text); }
+
+/* ============ „⋯“-Menü einer Zeile (components/ui/MehrMenue.tsx: Termine, Ein- & Ausgänge) ============ */
+.mehr-menue {
+  position: fixed; z-index: 60; width: 300px; max-width: calc(100vw - 24px); padding: 6px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); color: var(--text); animation: mmPop .18s var(--ease);
+}
+@keyframes mmPop { from { opacity: 0; transform: translateY(-4px) scale(.985); } }
+:root[data-motion="off"] .mehr-menue { animation: none; }
+.mm-i { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 11px; width: 100%; padding: 8px 10px; border-radius: 11px; text-align: left; color: var(--text); transition: background .15s; }
+.mm-i > .ic { width: 18px; height: 18px; color: var(--accent-text); }
+.mm-i span, .mm-info span { display: flex; flex-direction: column; min-width: 0; }
+.mm-i b { font-size: .86rem; font-weight: 650; }
+.mm-i small { font-size: .72rem; line-height: 1.35; color: var(--muted); }
+.mm-i:hover, .mm-i:focus-visible { background: var(--accent-soft); outline: none; }
+.mm-i.neg b, .mm-i.neg > .ic { color: var(--neg); }
+.mm-i.neg:hover, .mm-i.neg:focus-visible { background: color-mix(in oklab, var(--neg) 10%, transparent); }
+.mm-sep { height: 1px; margin: 4px 8px; background: var(--border); }
+/* Infozeile (nicht wählbar), z. B. warum ein Eintrag gesperrt ist */
+.mm-info { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: start; gap: 11px; padding: 8px 10px; font-size: .74rem; line-height: 1.4; color: var(--muted); cursor: default; }
+.mm-info > .ic { width: 15px; height: 15px; margin: 1px auto 0; color: var(--muted); }

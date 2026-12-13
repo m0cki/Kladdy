@@ -199,6 +199,9 @@ describe('demoDaten', () => {
     }
     // Betriebshaftpflicht vierteljährlich am 15.1./4./7./10. ⇒ nach dem 17.10. erst wieder am 15.01.
     expect(d.wiederkehrend[2]).toMatchObject({ rhythmus: 'vierteljaehrlich', naechstes_datum: '2027-01-15' });
+    // wiederkehrende Zahlungen (Entscheidung vom 13.12.2026): mit Geschäft und Zahlungsweg (anfangs nichts fällig, s. o.)
+    expect(d.wiederkehrend.every((w) => w.typ === 'ausgabe' && !!w.lieferant && w.zahlungsart === 'bank')).toBe(true);
+    expect(d.wiederkehrend[0].lieferant).toBe('Telekom Deutschland');
   });
 
   it('liefert Posten-Vorlagen, die zur Datenbank passen (wie postenPruefen und demo.rs)', () => {

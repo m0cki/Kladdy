@@ -986,7 +986,8 @@ Ziel: Kundendaten (alle Tabellen, Belegdateien, Logo) überleben jede Migration 
 
 ### 6.1 Seitenleiste (272 px, einklappbar auf 76 px)
 Nur Navigation, genau **fünf Einträge** (Icon + Name, aktiver Eintrag `accent-soft` + 2-px-Akzentkante links):
-**Ein- & Ausgänge** (Zähler „3“ = ohne Beleg) · **Termine** (Zähler = heute, rot = nachzutragen bzw. Beleg fehlt) · **Belege** (roter Zähler = überfällig) · **Kunden** · **Auswertung**.
+**Ein- & Ausgänge** (Hinweis „2 Zahlungen fällig“ in Warnfarbe = fällige wiederkehrende Zahlungen, §6.3; Entscheidung vom
+13.12.2026 – kein Zähler für „ohne Beleg“, das ist beim Arbeiten mit Papierquittungen normal) · **Termine** (Zähler = heute, rot = nachzutragen bzw. Beleg fehlt) · **Belege** (roter Zähler = überfällig) · **Kunden** · **Auswertung**.
 Unterseiten markieren ihren Menüpunkt mit (Beleg-Maske und Vorlagen → Belege; Liquidität, Kennzahlen,
 Steuer & Export → Auswertung). Keine Konten, keine Monatsbilanz, keine Liste offener Posten in der Seitenleiste.
 **Eingeklappt** nur die Icons, **mittig** (Beschriftung nimmt dann keinen Platz mehr ein: `flex: 0 0 0`), Zähler als kleines
@@ -1007,6 +1008,42 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
   rechts die Suche und der Primärknopf **„+ Erfassen“** (⌘N); der Zeitraum (Monat · Quartal · Jahr ‹ ›) steht in der
   Filterleiste bei den Reitern. Umbruch wie jeder Seitenkopf (§9.3, Entscheidung vom 12.12.2026): der Untertitel bricht
   um, Suche und „+ Erfassen“ bleiben rechts; die frühere Container-Query (< 960 px) für den mittigen Zeitraum entfällt.
+- **„Fällig“** (Entscheidung vom 13.12.2026): über Filterleiste und Tabelle, **nur wenn etwas fällig ist**, warm hinterlegt
+  wie „Nachtragen“ auf Termine (§6.5), keine Kennzahlen-Kacheln, unabhängig von Zeitraum und Filter. Kopf „Fällig ·
+  2 wiederkehrende Zahlungen · gebucht wird erst mit „Buchen““. Eine Zeile je **wiederkehrender Zahlung** (§6.10), die aktiv
+  ist und deren nächste Fälligkeit (`wiederkehrend.naechstes_datum`) heute oder früher liegt: „fällig seit“ bzw. „heute
+  fällig“ mit Datum · Beschreibung, darunter die Kategorie · Betrag mit echtem Vorzeichen („−29,99 €“, Farbe nur
+  zusätzlich) · **Überspringen** · **Buchen**. Sind mehrere Termine offen (z. B. drei Monate nicht gebucht), steht nur der
+  älteste da, dazu „+2 weitere fällig“; nach Buchen bzw. Überspringen kommt der nächste.
+  - **Buchen** öffnet die eine Erfassen-Schublade (§6.4) vorbelegt: Art, Betrag, Beschreibung, Zahlungsdatum = Fälligkeit,
+    Kategorie, Geschäft bzw. Kunde (per ID), Zahlungsweg – alles änderbar (z. B. ein anderer Betrag in diesem Monat).
+    Speichern bucht mit `buchungen.wiederkehrend_id` und rückt die Fälligkeit **in derselben Rust-Transaktion** einen
+    Rhythmus-Schritt weiter (`buchung_anlegen` mit `wiederkehrend: { id, faellig }`, `liquiditaet::gebucht_in`).
+    Idempotent: Ist der Termin inzwischen gebucht oder übersprungen (Fälligkeit ≠ `faellig`), lehnt Rust ab („… ist für den
+    20.11.2026 schon gebucht oder übersprungen …“), es entsteht keine Buchung und keine Nummer. Toast „… · „Handyvertrag“ als
+    nächstes am 20.12.2026 fällig“ mit „Rückgängig“ (storniert die Buchung und setzt die Fälligkeit zurück, s. u.).
+  - **Überspringen** rückt ohne Buchung einen Schritt weiter (`wiederkehrend_ueberspringen`, gleiche Prüfung). Toast mit
+    **„Rückgängig“** (`wiederkehrend_zuruecksetzen`): setzt nur zurück, wenn die Fälligkeit seitdem unverändert ist.
+  - Monatsende wird gekappt, der Tag bleibt: 31.1. ⇒ 28.2. ⇒ 31.3. (Tag aus der Vorlage).
+  - Gebucht wird **nie automatisch** (Ist-Prinzip, §2.1). Jede Änderung der Fälligkeit steht im Protokoll (`alt`/`neu` mit
+    `anlass` gebucht · uebersprungen · rueckgaengig, beim Buchen mit `buchung_id`).
+  - **Storno** einer so entstandenen Buchung ändert die wiederkehrende Zahlung nicht (die Fälligkeit bleibt
+    weitergerückt; wer den Termin neu buchen will, erfasst ihn normal oder setzt das Datum in den Einstellungen zurück).
+    Die Gegenbuchung trägt dieselbe `wiederkehrend_id` (für die Liquidität, §6.9.2).
+  - **„Schon gebucht?“** (Entscheidung vom 13.12.2026): für Zahlungen, die schon von Hand erfasst wurden. Klappt unter der
+    Zeile die passenden Buchungen auf: gleiche Art, echte Zahlung, **noch zu keiner** wiederkehrenden Zahlung, nicht
+    storniert, keine Gegenbuchung, **nicht festgeschrieben**, Zahlungsdatum **±10 Tage** um die Fälligkeit; nächster Betrag
+    zuerst, dann nächstes Datum (`zuordenbarSortiert`). „Zuordnen“ setzt `buchungen.wiederkehrend_id` und rückt die
+    Fälligkeit in **einer** Rust-Transaktion weiter (`wiederkehrend_zuordnen`, `liquiditaet::wk_zuordnen`, gleiche
+    Idempotenz-Prüfung wie „Buchen“, Protokoll `anlass` „zugeordnet“ mit `buchung_id`). Die Buchung selbst bleibt, wie sie
+    ist (nur die Verknüpfung, im Protokoll). Toast mit „Rückgängig“ (Verknüpfung lösen, Fälligkeit zurück).
+  - Weitere Wege, eine schon erfasste Buchung zu verknüpfen bzw. zu lösen: „Wiederholen“ in der Erfassen-Schublade (§6.4)
+    und das „⋯“-Menü der Zeile (s. u.). **Grenze Festschreibung:** Die Trigger aus Migration 0004 sperren jedes UPDATE
+    einer Buchung im festgeschriebenen Zeitraum – deren Verknüpfung lässt sich weder setzen noch lösen (keine Migration,
+    keine eigene Verknüpfungstabelle). Für sie gibt es nur „Als wiederkehrende Zahlung anlegen“ (neue Zahlung, vorbelegt,
+    ohne Verknüpfung).
+  - In der Liste trägt eine verknüpfte Buchung neben der Beschreibung ein kleines **Wiederholen-Symbol** (lucide `Repeat`,
+    Tooltip „Wiederkehrende Zahlung „Handyvertrag““) – keine eigene Spalte.
 - **Klebrige Filterleiste in einer Zeile:** Tabs Alle/Einnahmen/Ausgaben (mit Zählern, dieselben Wörter wie die Summenzeile) · Suche · „Filter“-Knopf (Popover:
   Kategorie, Zahlungsweg Bar/Überweisung/PayPal, nur ohne Beleg, **„Stornierte anzeigen“**). Aktive Filter als entfernbare Chips darunter. Hinweis-Link
   „3 ohne Beleg“ (filtert genau diese).
@@ -1023,10 +1060,22 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
   Beleg, 📎 wenn Datei vorhanden – Klick öffnet die **Dokument-Vorschau** (§6.6), bei mehreren Dateien darin blättern
   mit ‹ › bzw. ←/→ und „1 von 3“, kein Menü (Entscheidung vom 12.12.2026) –, dezent „Papier“ bei „Papierbeleg abgeheftet“ (Entscheidung vom 11.12.2026, §5),
   „fehlt“-Badge; Belegnummer oder „Papier“ zählen nicht als „ohne Beleg“) · Beschreibung, darunter Kunde bzw. Geschäft (muted) · Kategorie ·
-  Zahlungsweg (Icon + Name) · Betrag (Eingang `--pos` „+“, Ausgang „−“) · beim Hover ✎ Bearbeiten (mit Protokoll) / 🗑 Entfernen.
-  Der Prototyp löscht dabei sofort (mit Rückgängig); in der App wird stattdessen **storniert** (Gegenbuchung, GoBD).
-  Zusätzlich **„Löschen …“** (🗑, auch an stornierten Zeilen für Buchung + Storno) mit Bestätigungsdialog, Regeln wie §2.5/§6.4.
-  Zahlungen zu einem ausgestellten Beleg zeigen ein Schloss: nur per Storno des Belegs änderbar (GoBD).
+  Zahlungsweg (Icon + Name) · Betrag (Eingang `--pos` „+“, Ausgang „−“) · am Zeilenende **„⋯“**.
+  Der Prototyp löscht beim Hover sofort (mit Rückgängig); in der App wird stattdessen **storniert** (Gegenbuchung, GoBD).
+  Zahlungen zu einem ausgestellten Beleg zeigen neben dem Betrag ein kleines Schloss: nur per Storno des Belegs änderbar (GoBD).
+- **Zeilenaktionen über „⋯“** (Entscheidung vom 13.12.2026, ersetzt die Symbolleiste beim Überfahren): Knopf „⋯“ (lucide
+  `Ellipsis`) am Zeilenende neben dem Betrag, sichtbar beim Überfahren bzw. mit Fokus in der Zeile (ohne Hover-Gerät immer);
+  sein Platz ist in der Betragsspalte reserviert, auch schmal schwebt nichts über andere Spalten. Klick öffnet ein Menü mit
+  Text (gemeinsame Komponente `components/ui/MehrMenue.tsx`, dieselbe wie das „⋯“ auf Termine, §6.5). Tastatur:
+  Enter/Leertaste öffnet, ↑/↓ (Pos1/Ende) wandern, Esc schließt und gibt den Fokus an den Knopf zurück. Einträge
+  (`lib/buchung-menue.ts` → `buchungMenue`, mit Vitest), je unter denselben Bedingungen wie bisher:
+  **Bearbeiten** (gesperrt: **Ansehen**) · **Beleg anhängen …** (nicht an Gegenbuchungen) · **Beleg erstellen** (nur
+  `belegNachholbar`) · **Als wiederkehrend anlegen …** (frei; änderbar ⇒ Schublade direkt bei „Wiederholen“, gesperrt ⇒
+  Formular in den Einstellungen vorbelegt) bzw. **Verknüpfung lösen** (verknüpft, nicht festgeschrieben) · Trenner ·
+  **Stornieren …** (rot, `kannStornieren`) · **Löschen …** (rot, nur `vielleichtLoeschbar`; Bestätigungsdialog, Regeln wie
+  §2.5/§6.4) · bei gesperrten Einträgen eine nicht wählbare Infozeile mit dem Grund (`SPERR_TEXT` bzw. „Gehört zu RE-…“).
+  Stornierte Zeilen: nur „Löschen …“ (Buchung + Storno gemeinsam), sonst kein „⋯“. Klick auf die Zeile öffnet weiter die
+  Schublade.
 - **Aufgeteilte Buchungen** (Entscheidung vom 11.12.2026, §5 `buchungspositionen`): Die Zeile zeigt den Gesamtbetrag; neben
   der Beschreibung ein dezenter Umschalter mit Pfeil „3 Positionen“ (Knopf, `aria-expanded`, per Tastatur bedienbar).
   Aufgeklappt stehen darunter eingerückte Unterzeilen mit Text und Betrag (gleiche Vorzeichen-Anzeige wie die Zeile, echtes
@@ -1038,8 +1087,41 @@ Eine ruhige Liste aller geschäftlichen Zahlungen – kein Kontoauszug, keine Sa
 
 ### 6.4 Erfassen-Schublade (von rechts, 520 px)
 Öffnet sich über „+ Erfassen“, ⌘N, Datei-Drop, Befehlspalette oder vorbelegt aus anderen Seiten
-(`erfassen({ typ, beleg, kunde, betrag, text, datum, entwurf, termin })`; mit `entwurf` wird ein vorbereiteter Beleg ohne
-Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Parameter noch `kontakt`).
+(`erfassen({ typ, beleg, kunde, betrag, text, datum, entwurf, termin, kategorie, wiederkehrend })`; mit `entwurf` wird ein
+vorbereiteter Beleg ohne Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Parameter noch `kontakt`).
+**Aus einer wiederkehrenden Zahlung** (Ein- & Ausgänge › Fällig › „Buchen“, §6.3, Entscheidung vom 13.12.2026): vorbelegt aus
+der Vorlage, oben der Hinweis „Wiederkehrende Zahlung „Handyvertrag“ · fällig am 20.11.2026“; Einnahmen gehen dabei
+„Ohne eigenen Beleg“ (eine Quittung lässt sich danach an der Zeile mit „Beleg erstellen“ ausstellen). Speichern bucht und
+rückt die Fälligkeit in einer Transaktion weiter; „Rückgängig“ im Toast storniert die Buchung und setzt die Fälligkeit
+zurück (nur wenn sie seitdem unverändert ist).
+**„Wiederholen“** (Entscheidung vom 13.12.2026, Abschnitt in der rechten Spalte unter „Bezahlt per“,
+`components/erfassen/WiederholenBereich.tsx`): vorhandene Buchungen zu wiederkehrenden Zahlungen machen und zurück.
+- **Frei** (neue Buchung bzw. Bearbeiten einer nicht festgeschriebenen, nicht stornierten Zahlung ohne Verknüpfung; nicht
+  beim eigenen Beleg zur Einnahme und nicht über „Buchen“): Auswahl **nie · monatlich · vierteljährlich · halbjährlich ·
+  jährlich**, darunter die Gruppe **„Zu vorhandener zuordnen“** (aktive Zahlungen derselben Art: „Handyvertrag ·
+  monatlich · nächste 20.12.2026“). Ein Hinweis sagt, was Speichern tut.
+  - Rhythmus gewählt: Speichern legt aus der Buchung eine wiederkehrende Zahlung an – Art, Beschreibung (≤ 80 Zeichen),
+    Betrag, Kategorie, Geschäft (Ausgaben) bzw. Kunde per ID (Einnahmen), Zahlungsweg; Tag = Tag des Zahlungsdatums,
+    **nächste Fälligkeit = Zahlungsdatum + ein Schritt** (Monatsende gekappt: 31.1. ⇒ 28.2.; halbjährlich 31.8. ⇒ 28.2.).
+    Liegt die Buchung lange zurück, ist die neue Zahlung gleich fällig (Ein- & Ausgänge › „Fällig“ mit „+N weitere“).
+  - Zugeordnet: die Buchung gehört dann zu der Zahlung. Liegt ihr Zahlungsdatum **im Fenster** um die nächste Fälligkeit –
+    **höchstens ein halber Schritt** davor oder danach (monatlich 15, vierteljährlich 45, halbjährlich 91, jährlich 182
+    Tage; `im_fenster` in Rust, `imFenster` in `lib/wiederkehrend.ts`) –, gilt diese als gebucht und rückt einen Schritt
+    weiter; sonst wird nur verknüpft (z. B. eine ältere Zahlung nachträglich), die Fälligkeit bleibt.
+  - Rust erledigt beides **in derselben Transaktion** wie das Speichern (`buchung_anlegen`/`buchung_aendern` mit
+    `wiederholen: { art: 'neu', rhythmus } | { art: 'zuordnen', id }`, `liquiditaet::wiederholen_in`), alles im Protokoll
+    (Zahlung neu, Buchung `wiederkehrend_id` alt/neu, Fälligkeit mit `anlass` „zugeordnet“). Toast „… · „Handy“ als
+    wiederkehrende Zahlung angelegt, nächste Fälligkeit 28.02.2027“; „Rückgängig“ (nur beim Anlegen) löst zuerst die
+    Verknüpfung (neu angelegte Zahlung wird wieder gelöscht, eine zugeordnete rückt zurück) und storniert dann.
+  - Solange eine Buchung verknüpft ist, lässt sich ihre Art (Einnahme/Ausgabe) nicht ändern.
+- **Verknüpft:** „Gehört zu: **Handyvertrag** (monatlich) · nächste Fälligkeit 01.01.2027“ mit Link in die Einstellungen
+  und **„Verknüpfung lösen“** (sofort, eigener Command `buchung_wiederkehrend_loesen`, Protokoll): die Buchung gehört zu
+  keiner Zahlung mehr, **die Zahlung und ihre Fälligkeit bleiben** (kein Zurückrücken). Nicht bei festgeschriebenen und
+  stornierten Buchungen und nicht bei Gegenbuchungen (die Verknüpfung bleibt dort, wie sie ist).
+- **Festgeschrieben bzw. sonst gesperrt und frei:** keine Änderung der Verknüpfung (Trigger der Festschreibung, §5).
+  Stattdessen **„Als wiederkehrende Zahlung anlegen“**: öffnet Einstellungen › Ein- & Ausgänge mit dem Formular,
+  vorbelegt aus der Buchung (nächste Fälligkeit = Buchungsdatum + ein Schritt, wandert beim Wechsel des Rhythmus mit,
+  solange man sie nicht von Hand ändert) – der Nutzer prüft die Fälligkeit. Die Buchung bleibt ohne Verknüpfung.
 1. Typ-Umschalter **Ausgabe | Einnahme**
 2. **Betrag groß zuerst** (1.6rem, Cent-genau, akzeptiert „12,5“ und „12.50“)
 3. **Kategorie als Icon-Kacheln** (3 Kosten-Kategorien bzw. Dienstleistung; beim Tippen über die Stichworte vorgeschlagen, z. B. „Tanken“ ⇒ Sprit)
@@ -1407,9 +1489,18 @@ Ohne Kontostand gerechnet: Die Kurve ist der **kumulierte Überschuss ab heute**
 - **Erwartete Zahlungen** Tag für Tag:
   - offene Rechnungen am Fälligkeitstag **plus Ø Zahlungsverzug** (aus der Historie, per Regler änderbar); überfällige
     frühestens in 3 Tagen (ein-/ausschaltbar),
-  - wiederkehrende Kosten (Handy, Versicherungen …),
+  - **wiederkehrende Zahlungen** (Handy, Versicherungen …; nur aktive) ab ihrer nächsten Fälligkeit. Hier **nur zum Lesen**
+    (Entscheidung vom 13.12.2026): Liste in der Karte „Annahmen“ mit Rhythmus und nächster Fälligkeit (bzw. „fällig seit …“,
+    „pausiert“) und dem Link **„In den Einstellungen bearbeiten“** (Einstellungen › Ein- & Ausgänge › Wiederkehrende
+    Zahlungen, §6.10). Schalter in den Annahmen: „Wiederkehrende Zahlungen“. Fällige, noch nicht gebuchte Termine (≤ heute)
+    zählen nicht in der Kurve (sie beginnt heute) – sie stehen in Ein- & Ausgänge › „Fällig“,
   - **Planposten** (z. B. „Aufsitzmäher −1.490 € am 14.11.“, „Winterdienst-Vertrag +600 €“),
-  - Ø variable Eingänge/Ausgaben der letzten 90 Tage (wöchentlich gebündelt, als „Ø“ markiert).
+  - Ø variable Eingänge/Ausgaben der letzten 90 Tage (wöchentlich gebündelt, als „Ø“ markiert). Ohne Buchungen mit
+    `wiederkehrend_id` (über „Buchen“, „Wiederholen“ oder „Zuordnen“ verknüpft; die Storno-Gegenbuchung zählt −1); von Hand erfasste Termine aktiver
+    wiederkehrender Zahlungen vor ihrer nächsten Fälligkeit werden abgezogen, soweit keine verknüpfte Buchung sie abdeckt
+    (sonst doppelt gezählt). Noch fällige Termine stecken in keiner Summe und werden nicht abgezogen.
+    Verknüpfen bzw. Lösen einer vorhandenen Buchung ändert den Ø daher nicht: verknüpft zählt sie nicht und deckt einen
+    Termin ab, gelöst zählt sie und der Termin wird abgezogen (Test in `liquiditaet.test.ts`).
 - **Anzeige:** Kennzahlen erwartete Eingänge · erwartete Ausgaben · erwarteter Überschuss · **engster Moment** (wenn bis zu
   einem Datum mehr raus- als reingeht: „bis 14.11. gehen 820 € mehr raus als rein – ggf. vorstrecken“), Diagramm (Treppenlinie,
   Punkte für erwartete Zahlungen), Tabelle der erwarteten Zahlungen nach Kalenderwoche.
@@ -1445,7 +1536,8 @@ bleiben einzeilig.
 
 Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quittung; gilt auch als Vorauswahl für vorbereitete
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
-PayPal-Adresse, **Firmenlogo**, siehe unten) · **Ein- & Ausgänge** (Kategorien, **Häufige Einträge**, siehe unten) ·
+PayPal-Adresse, **Firmenlogo**, siehe unten) · **Ein- & Ausgänge** (Kategorien, **Häufige Einträge**, **Wiederkehrende
+Zahlungen**, siehe unten) ·
 **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, EÜR-Zuordnung pro Jahr) · **Nummernkreise**
 (Schalter für die automatische Vergabe, Muster mit Vorschau; Suche findet auch „Belegnummern“. Entscheidung vom 30.11.2026: kurzer Name wie in Lexware Office und sevDesk, „Belegnummern & Nummernkreise“ wurde in der Seitenleiste abgeschnitten) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. kein Tectonic mehr: der Satz mit Typst ist eingebaut, PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
@@ -1454,7 +1546,7 @@ laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der ins
 **Ein- & Ausgänge** (Entscheidung vom 13.12.2026, Bereich `erfassen`, Symbol wie der Menüpunkt, direkt nach Firma): alles,
 was beim Erfassen angeboten wird. Der Nutzer dachte bei Kategorien an Zahlungsarten, nicht an Steuern, und suchte sie dort
 nicht; der Bereich heißt deshalb wie der Menüpunkt und darf später weitere Karten bekommen. Karten: **Kategorien** (vorher
-unter Steuern) und **Häufige Einträge**. Unter **Steuern** bleibt die **EÜR-Zuordnung** pro Jahr (Kategorie → Zeile der
+unter Steuern), **Häufige Einträge** und **Wiederkehrende Zahlungen**. Unter **Steuern** bleibt die **EÜR-Zuordnung** pro Jahr (Kategorie → Zeile der
 Anlage EÜR) mit dem Hinweis „Kategorien anlegen, umbenennen oder ausblenden: Einstellungen › Ein- & Ausgänge“ (Link).
 Alte Sprünge auf eine verschobene Einstellung (`/einstellungen/steuern?feld=kategorien`) leiten in den neuen Bereich um.
 
@@ -1464,11 +1556,36 @@ der Name `posten`): gespeicherte Beschreibungen für Ausgaben und Einnahmen, die
 „Heckenschnitt“). Liste getrennt nach Ausgaben und Einnahmen mit Spalten Beschreibung (Kategorie darunter), Geschäft (nur
 Ausgaben) und Betrag; „+ Häufige Ausgabe“ / „+ Häufige Einnahme“ anlegen, bearbeiten (die Art steht nach dem Anlegen fest),
 löschen (Toast mit „Rückgängig“), mit ↑/↓ umsortieren – die Reihenfolge ist die der Vorschläge bei leerem Feld. Alles im
-Protokoll (§5). Über ⌘K auffindbar (Häufige Einträge, Posten, Vorlage, Beschreibung, wiederkehrend, Textbaustein). Hinweis
+Protokoll (§5). Über ⌘K auffindbar (Häufige Einträge, Posten, Vorlage, Beschreibung, Textbaustein). Hinweis
 in der Karte: „Häufige Einträge sind gespeicherte Beschreibungen für Ausgaben und Einnahmen, die immer wieder vorkommen,
 z. B. „Diesel“ oder „Heckenschnitt“. Beim Erfassen stehen sie im Feld „Beschreibung“ ganz oben und füllen Kategorie,
 Geschäft und Betrag vor, solange diese Felder noch frei sind. Sie buchen nichts automatisch. Ändern oder Löschen betrifft
 nur künftige Einträge.“
+
+**Wiederkehrende Zahlungen** (Entscheidung vom 13.12.2026; vorher „wiederkehrende Kosten“ in der Liquidität, dort jetzt nur
+lesend – Tabelle `wiederkehrend`, Spalten und Commands `wiederkehrend_*` behalten ihren Namen, keine Migration): Zahlungen,
+die regelmäßig anfallen – Handyvertrag, Versicherung, Miete, auch Einnahmen wie ein Pflegevertrag. Dritte Karte nach
+„Häufige Einträge“, Liste getrennt nach **Ausgaben** und **Einnahmen**: Beschreibung (darunter Kategorie · Geschäft bzw.
+Kunde „Name · K-0012“ · Zahlungsweg) · Rhythmus · nächste Fälligkeit (mit „fällig“ bzw. „pausiert“) · Betrag mit
+Vorzeichen · Schalter aktiv/pausiert · ✎ · 🗑. Unter der Beschreibung steht auch die Zahl der **verknüpften Buchungen**
+(„3 Buchungen“, ohne Storno-Gegenbuchungen). Verweist eine Buchung (auch nur eine Gegenbuchung) auf die Zahlung, steht statt
+Schalter und 🗑 ein deutlicher Knopf **„Pausieren“** bzw. „Fortsetzen“ – **Beenden = pausieren oder löschen**, die Buchungen
+ändert beides nie. „+ Wiederkehrende Ausgabe“ / „+ Wiederkehrende Einnahme“. Formular:
+Art (steht nach dem Anlegen fest) · Beschreibung (= Text der Buchung, ≤ 80 Zeichen) · Betrag · Kategorie (optional, zur Art
+passend) · **Geschäft** (Ausgaben, optional) bzw. **Kunde per ID** (Einnahmen, optional, Auswahl „Name · K-0012“) ·
+Zahlungsweg (Bar/Überweisung/PayPal oder „wie beim Erfassen“) · Rhythmus **monatlich · vierteljährlich · halbjährlich ·
+jährlich** · **nächste Fälligkeit** (Tag im Monat daraus; der 31. bleibt, solange man das Datum nicht ändert). Neue sind
+standardmäßig morgen fällig. In `vorlage_json` kommen `lieferant`, `kunde_id`, `zahlungsart` dazu (ältere Zeilen ohne diese
+Schlüssel bleiben gültig, unbekannte Schlüssel bleiben beim Ändern erhalten). Rhythmen sind überall dieselben vier:
+monatlich, vierteljährlich, **halbjährlich** (alle 6 Monate, Pflicht; Rust `rhythmus_monate` 1/3/6/12, bestehende Zeilen
+mit 1/3/12 Monaten unverändert) und jährlich. „Als wiederkehrende Zahlung anlegen“ aus der Erfassen-Schublade bzw. dem
+„⋯“-Menü (gesperrte Buchung, §6.4) öffnet dieses Formular vorbelegt (Router-State `wkVorschlag`). **Löschen** nur, solange keine Buchung auf
+die Zahlung verweist (Toast mit „Rückgängig“); sonst lehnt Rust ab und rät zum **Pausieren** (pausierte werden nicht fällig
+und zählen nicht in der Liquidität). Alles in Rust mit Transaktion und Protokoll (`liquiditaet.rs`). Über ⌘K auffindbar
+(Wiederkehrende Zahlungen, Dauerauftrag, Abo, monatlich, vierteljährlich, halbjährlich, jährlich, wiederkehrend, Fixkosten,
+Vertrag, wiederholen, zuordnen). Fällige stehen in
+Ein- & Ausgänge › „Fällig“ (§6.3), der Menüpunkt zeigt „N Zahlungen fällig“ (§6.1). Hinweis in der Karte: gebucht wird nie
+automatisch; „Buchen“ öffnet das Erfassen ausgefüllt, „Überspringen“ lässt einen Termin aus.
 
 **Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
 automatisch gespeichert“ (Entscheidung vom 30.11.2026).
@@ -2731,7 +2848,8 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
      Annahmen (Schalter + Regler wirken sofort, gespeichert als `einstellungen['liquiditaet_annahmen']`, Regler
      entprellt). Planposten und wiederkehrende Kosten anlegen/ändern/löschen über `src-tauri/src/liquiditaet.rs`
      (`planposten_*`, `wiederkehrend_*`, je eine Transaktion mit Protokoll; Löschen mit Rückgängig; wiederkehrende
-     Posten erzeugen keine Buchungen, Löschen nur ohne verknüpfte Buchungen – das kommt mit Phase 7). `vorlage_json`
+     Posten erzeugen keine Buchungen, Löschen nur ohne verknüpfte Buchungen – das kommt mit Phase 7; seit 13.12.2026
+     „Wiederkehrende Zahlungen“, gepflegt in Einstellungen › Ein- & Ausgänge, in der Liquidität nur lesend, siehe unten). `vorlage_json`
      Version 1 ist in `lib/liquiditaet.ts` beschrieben. Überblick: Pille „Nächste 90 Tage“ (erwarteter Überschuss mit
      ▲/▼, führt zur Liquidität). Demo-Daten mit drei Planposten und den drei festen Kosten. Keine Migration nötig
   4. Suche/Befehlspalette ⌘K (§6.2) – **erledigt (Branch `phase-2-suche`)**: Daten-Quellen Ein- & Ausgänge (ohne
@@ -3059,6 +3177,48 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
   einfrieren (Bereich NULL ⇒ Bereich der Kategorie eintragen), sonst wirkt eine spätere Änderung am EÜR-Bereich einer
   Kategorie auch auf alte Jahre. AfA und Homeoffice sind für das Anlagen- bzw. Pauschalen-Modul gedacht (`art` 'afa' bzw.
   'pauschale'); eingeblendet lassen sie sich bis dahin auch für normale Zahlungen wählen.
+- **Wiederkehrende Zahlungen** (§6.1, §6.3, §6.4, §6.9.2, §6.10, Entscheidung vom 13.12.2026; Phase-7-Punkt
+  „Wiederkehrende Buchungen“) – **erledigt (Branch `termine-kalender`)**: Die „wiederkehrenden Kosten“ der Liquidität
+  heißen „Wiederkehrende Zahlungen“ und werden nur noch in **Einstellungen › Ein- & Ausgänge** gepflegt (Karte nach
+  „Häufige Einträge“, `src/pages/einstellungen/Wiederkehrend.tsx`, Logik `src/lib/wiederkehrend.ts`); die Liquidität
+  zeigt sie nur noch mit Link „In den Einstellungen bearbeiten“. Neu je Zahlung: Geschäft (Ausgaben), Kunde per ID
+  (Einnahmen), Zahlungsweg, Rhythmus halbjährlich (alles in `vorlage_json`, keine Migration). **Fällig** in
+  Ein- & Ausgänge über der Liste (`faelligeZahlungen` in `lib/liquiditaet.ts`), Hinweis „N Zahlungen fällig“ am Menüpunkt.
+  „Buchen“ = Erfassen-Schublade vorbelegt (`Vorbelegung.wiederkehrend`), `buchung_anlegen` mit `wiederkehrend: { id,
+  faellig }` bucht mit `wiederkehrend_id` und rückt in derselben Transaktion weiter (`liquiditaet::buchbar_pruefen` vor
+  der Buchung, `gebucht_in` danach; veraltete Fälligkeit ⇒ Ablehnung, keine Nummer verbraucht). „Überspringen“ /
+  „Rückgängig“: `wiederkehrend_ueberspringen`, `wiederkehrend_zuruecksetzen` (nur wenn unverändert). Monatsende gekappt
+  (`naechster_termin` in Rust, `naechsteFaelligkeit` in TS). Storno ändert die Zahlung nicht; die Gegenbuchung trägt jetzt
+  dieselbe `wiederkehrend_id` (Ø der Liquidität zählt sie −1); der Ø zieht nur Termine vor der nächsten Fälligkeit ab.
+  Tests: `liquiditaet.rs` (Buchen + Weiterrücken, Idempotenz, 31. ⇒ 28.2. ⇒ 31.3., halbjährlich 31.8. ⇒ 28.2. ⇒ 31.8.,
+  Überspringen/Rückgängig, Storno, Löschsperre), `wiederkehrend.test.ts`, `liquiditaet.test.ts`.
+  **Vorhandene Buchungen** (Erweiterung, gleiche Entscheidung): „Wiederholen“ in der Erfassen-Schublade (neu bzw.
+  Bearbeiten nicht festgeschriebener Zahlungen: nie · monatlich · vierteljährlich · halbjährlich · jährlich oder „Zu
+  vorhandener zuordnen“, Fenster ± halber Schritt), „Gehört zu …“ mit „Verknüpfung lösen“, „Schon gebucht? Zuordnen“ in
+  „Fällig“ (±10 Tage), Wiederholen-Symbol in der Liste, Zahl der Buchungen und „Pausieren“ in der Karte. Rust:
+  `liquiditaet::wiederholen_in` (in `buchungen::anlegen_in`/`aendern_in`, dieselbe Transaktion), `wk_zuordnen`,
+  `verknuepfung_loesen`, `im_fenster`; Commands `wiederkehrend_zuordnen`, `buchung_wiederkehrend_loesen`. Festgeschriebene
+  Buchungen: Verknüpfung unveränderlich (Trigger aus 0004), nur „Als wiederkehrende Zahlung anlegen“ (Formular
+  vorbelegt). Keine Migration. Liquidität: Zuordnen/Lösen ändert den Ø nicht (Test). Dazu Ein- & Ausgänge:
+  Zeilenaktionen über **„⋯“** (`lib/buchung-menue.ts`, gemeinsames Menü `components/ui/MehrMenue.tsx` auch für Termine).
+  Übergang: Zahlungen aus
+  der Zeit davor mit einem Anker in der Vergangenheit erscheinen einmal als fällig mit „+N weitere“ – überspringen oder
+  das Datum in den Einstellungen setzen.
+  **Auf dem Mac prüfen:** Einstellungen › Ein- & Ausgänge › „+ Wiederkehrende Ausgabe“ „Handyvertrag“ 29,99 €, Geschäft,
+  monatlich, nächste Fälligkeit heute ⇒ Ein- & Ausgänge zeigt „Fällig“ und der Menüpunkt „1 Zahlung fällig“; „Buchen“ ⇒
+  Schublade ausgefüllt mit Hinweis, Speichern ⇒ Buchung in der Liste, „Fällig“ verschwindet, Toast nennt die nächste
+  Fälligkeit; „Rückgängig“ ⇒ Buchung storniert, wieder fällig; „Überspringen“ ⇒ weg, „Rückgängig“ ⇒ wieder da; Datum auf
+  den 31. eines Vormonats ⇒ „+N weitere fällig“; Löschen nach einer Buchung ⇒ Meldung „pausieren“; Schalter pausiert ⇒
+  nicht mehr fällig; Einnahme mit Kunde „Name · K-0012“; Liquidität zeigt die Liste nur lesend, Link springt zur Karte;
+  ⌘K „Dauerauftrag“ / „Abo“ / „halbjährlich“ findet die Karte; Protokoll zeigt die Änderungen der Fälligkeit.
+  Vorhandene Buchungen: eine Ausgabe vom 31.01. bearbeiten, „Wiederholen: monatlich“ ⇒ Toast „… nächste Fälligkeit
+  28.02.“, Karte zeigt „1 Buchung“ und „Pausieren“ statt 🗑, Zeile trägt das Wiederholen-Symbol; Schublade erneut ⇒
+  „Gehört zu …“, „Verknüpfung lösen“ ⇒ Symbol weg, Zahlung bleibt; Handy von Hand erfassen, dann in „Fällig“ „Schon
+  gebucht?“ ⇒ die Buchung steht oben, „Zuordnen“ ⇒ weitergerückt, „Rückgängig“ ⇒ wieder fällig; „Zu vorhandener
+  zuordnen“ mit Datum weit weg von der Fälligkeit ⇒ Hinweis „Nur verknüpft“; festgeschriebene Buchung ⇒ nur „Als
+  wiederkehrende Zahlung anlegen“ ⇒ Einstellungen mit vorbelegtem Formular, Rhythmus halbjährlich ⇒ Datum wandert mit.
+  „⋯“ in der Liste: Hover/Tab zeigt den Knopf, Enter öffnet, ↑/↓, Esc zurück zum Knopf; gesperrte Zeile ⇒ Infozeile mit
+  Grund; stornierte Zeile ⇒ nur „Löschen …“; schmales Fenster ⇒ nichts überdeckt den Betrag.
 - **Updater überarbeitet** (eigener kleiner PR): Laden und Neustart getrennt, „Später“ ⇒ beim nächsten Start aktiv,
   im Dev nie installieren (Details §3.2 Punkt 5). v1.0.1 veröffentlicht (15.10.2026), Update von 1.0.0 aus getestet
   (noch mit dem alten Ablauf der 1.0.0); den neuen Ablauf zeigt erst das nächste Update ab 1.0.1.
@@ -3098,6 +3258,8 @@ Filter stimmen · Nummern lückenlos · Änderungen erscheinen im Protokoll · K
 > (Modell `prognose()` wie im Prototyp: kumulierter Überschuss ab heute, Prognosediagramm, Annahmen-Regler, Planposten,
 > Tabelle der erwarteten Zahlungen je Kalenderwoche, einfache Pflege der wiederkehrenden Kosten als Liste in den Annahmen –
 > Name, Betrag, Rhythmus, Tag); Reiter Kennzahlen und Steuer & Export vorerst als Platzhalter.
+> (Seit 13.12.2026 werden die wiederkehrenden Zahlungen in Einstellungen › Ein- & Ausgänge gepflegt, die Liquidität zeigt
+> sie nur noch, §6.9.2, §6.10.)
 > Globale Suche/Befehlspalette (⌘K, §6.2).
 > Orientiere dich an `referenz/prototyp` (#/auswertung und #/liquiditaet).
 
@@ -3166,8 +3328,9 @@ Installationsbefehl aus dem `README.md` installiert die neue Version.
 - **DATEV-Export** (§2.9) für den Steuerberater: Buchungsstapel-CSV + Belege als ZIP, Kontenzuordnung je Kategorie
 - **Bank-CSV-Import** mit Zuordnungsregeln („Verwendungszweck enthält ‚Telekom‘ ⇒ Sonstige Kosten“) und Dubletten-Erkennung;
   nur die geschäftlichen Zahlungen werden übernommen (das Konto ist meist zugleich das Privatkonto)
-- **Wiederkehrende Buchungen** (Handy, Versicherungen) monatlich automatisch als Ausgabe vorschlagen (die Liste selbst
-  gibt es seit Phase 2)
+- ~~**Wiederkehrende Buchungen** (Handy, Versicherungen) monatlich automatisch als Ausgabe vorschlagen~~ – **erledigt**
+  (13.12.2026) als „Wiederkehrende Zahlungen“: gepflegt in Einstellungen › Ein- & Ausgänge, fällige in Ein- & Ausgänge ›
+  „Fällig“ mit „Buchen“ (Erfassen-Schublade vorbelegt) und „Überspringen“; gebucht wird nie automatisch (§6.3, §6.10)
 - **E-Rechnung empfangen:** XRechnung (XML) und ZUGFeRD (PDF mit eingebettetem XML) importieren ⇒ Ausgabe vorausgefüllt,
   XML im Original archiviert, lesbare Ansicht
 - **Texterkennung für Scans/Fotos** über das macOS-Vision-Framework (kleines Swift-Hilfsprogramm als Sidecar), ergänzt die PDF-Text-Erkennung aus Phase 3

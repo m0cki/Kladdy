@@ -3266,6 +3266,8 @@ mod tests {
                         betrag_cent: 2_500,
                     },
                 ]),
+                wiederkehrend: None,
+                wiederholen: None,
             };
             let b = buchungen::anlegen(&mut c, ohne, &einnahme, JETZT)
                 .await
@@ -3394,6 +3396,8 @@ mod tests {
             termin_id: None,
             papier: None,
             positionen: None,
+            wiederkehrend: None,
+            wiederholen: None,
         }
     }
 

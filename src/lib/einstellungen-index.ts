@@ -114,7 +114,8 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
   { id: 'firma-bic', label: 'BIC', bereich: 'firma', keywords: ['Bankverbindung', 'SWIFT'] },
   { id: 'firma-paypal', label: 'PayPal-Adresse', bereich: 'firma', keywords: ['PayPal', 'Zahlung'] },
   { id: 'firmenlogo', label: 'Firmenlogo', bereich: 'firma', keywords: ['Logo', 'Bild'] },
-  /* Ein- & Ausgänge (§6.10, Entscheidung vom 13.12.2026): Kategorien und häufige Einträge (Tabelle posten) */
+  /* Ein- & Ausgänge (§6.10, Entscheidungen vom 13.12.2026): Kategorien, häufige Einträge (Tabelle posten) und
+   * wiederkehrende Zahlungen (Tabelle wiederkehrend) */
   {
     id: 'kategorien',
     label: 'Kategorien',
@@ -132,13 +133,25 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
     id: 'posten',
     label: 'Häufige Einträge (Vorschläge für die Beschreibung)',
     bereich: 'erfassen',
-    keywords: ['Posten', 'Vorlage', 'Beschreibung', 'häufig', 'wiederkehrend', 'merken', 'Textbaustein', 'Standardbetrag', 'Positionen', 'Vorschläge'],
+    keywords: ['Posten', 'Vorlage', 'Beschreibung', 'häufig', 'merken', 'Textbaustein', 'Standardbetrag', 'Positionen', 'Vorschläge'],
   },
   {
     id: 'posten-neu',
     label: 'Häufigen Eintrag hinzufügen',
     bereich: 'erfassen',
     keywords: ['Häufige Ausgabe', 'Häufige Einnahme', 'neuer Posten', 'Posten', 'anlegen', 'Vorlage', 'Textbaustein'],
+  },
+  {
+    id: 'wiederkehrend',
+    label: 'Wiederkehrende Zahlungen',
+    bereich: 'erfassen',
+    keywords: ['Dauerauftrag', 'Abo', 'monatlich', 'vierteljährlich', 'halbjährlich', 'jährlich', 'wiederkehrend', 'Fixkosten', 'Vertrag', 'Lastschrift', 'fällig', 'pausieren', 'Liquidität', 'wiederholen', 'zuordnen'],
+  },
+  {
+    id: 'wiederkehrend-neu',
+    label: 'Wiederkehrende Zahlung hinzufügen',
+    bereich: 'erfassen',
+    keywords: ['Dauerauftrag', 'Abo', 'monatlich', 'vierteljährlich', 'halbjährlich', 'jährlich', 'wiederkehrend', 'Fixkosten', 'Vertrag', 'anlegen'],
   },
   /* Steuern (§2.6, §6.10) */
   { id: 'steuermodus', label: 'Kleinunternehmer / Regelbesteuerung', bereich: 'steuern', keywords: ['Steuern', 'KU', '§ 19', 'Umsatzsteuer', 'Regelmodus'] },

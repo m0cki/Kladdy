@@ -21,7 +21,15 @@
  * Buchung bearbeiten einer Einnahme ohne eigenen Beleg (belegNachholbar): „Beleg erstellen“ stellt Quittung bzw. bezahlte
  * Rechnung nachträglich aus und verknüpft sie mit DIESER Einnahme (beleg_zu_buchung, eine Transaktion; geänderte Angaben
  * oben laufen vorher über den normalen Änderungsweg). Die Positionen müssen den Betrag genau ergeben (summenAbweichung).
- * „In der Maske ergänzen“ nimmt das ganze Formular mit (maskenZustand: Positionen, Leistungsdatum, Zahlungsziel …). */
+ * „In der Maske ergänzen“ nimmt das ganze Formular mit (maskenZustand: Positionen, Leistungsdatum, Zahlungsziel …).
+ * „Wiederholen“ (WiederholenBereich, §6.4): aus der Buchung eine wiederkehrende Zahlung machen bzw. einer vorhandenen
+ * zuordnen (geht als `wiederholen` mit buchung_anlegen/buchung_aendern), verknüpfte zeigen „Gehört zu …“ mit
+ * „Verknüpfung lösen“, festgeschriebene nur „Als wiederkehrende Zahlung anlegen“ (Formular in den Einstellungen).
+ * Fällige wiederkehrende Zahlung (Vorbelegung `wiederkehrend`, Ein- & Ausgänge › Fällig › „Buchen“, §6.3): oben eine
+ * Hinweiszeile, Einnahmen immer „Ohne eigenen Beleg“ (kein Beleg-Kasten; Beleg danach an der Zeile); Speichern übergibt
+ * `wiederkehrend` an buchung_anlegen – Rust bucht und rückt die Fälligkeit in derselben Transaktion weiter. Betrag, Datum
+ * usw. lassen sich für diese eine Buchung ändern, die Vorlage bleibt. „Rückgängig“ storniert und setzt die Fälligkeit
+ * zurück (nur wenn sie seitdem unverändert ist). */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
@@ -38,6 +46,7 @@ import {
   Paperclip,
   Pencil,
   Plus,
+  Repeat,
   Sparkles,
   Trash2,
   TriangleAlert,
@@ -128,6 +137,9 @@ import { ladeTermin } from '../../lib/queries/termine';
 import { belegName, formularAusEntwurf, type BelegZeile as RechnungsZeile, type PositionFormular } from '../../lib/rechnungen';
 import { istAusgestellt, nummerText } from '../../lib/numbering';
 import { storniere, storniereMitNachfrage } from '../../lib/storno';
+import { buchungWiederkehrendLoesen, ladeWiederkehrend, wiederkehrendLoeschen, wiederkehrendZuruecksetzen } from '../../lib/queries/liquiditaet';
+import type { Wiederkehrend } from '../../lib/liquiditaet';
+import { WIEDERHOLEN_NIE, wiederholenDaten, wiederholenToast, type WiederholenWahl } from '../../lib/wiederkehrend';
 import { ART_LABEL, erfassenHinweis, ertragAusEntwurf, ertragBezug, vorbelegungMitBezug, type ErfassenBezug } from '../../lib/termine';
 import { heute, imZeitraum, istDatum, zeitraum } from '../../lib/zeitraum';
 import { useUi, type Toast, type ToastAction } from '../../store/ui';
@@ -145,6 +157,7 @@ import { TypstVorschau } from '../belege/TypstVorschau';
 import { PositionenEditor } from '../belege/PositionenEditor';
 import { BelegAnschrift, BelegDatumFelder, BelegPositionen, BelegZumErtrag } from './BelegZumErtrag';
 import { useBelegErkennung, type ErkennungAnsicht } from './BelegErkennung';
+import { WiederholenBereich } from './WiederholenBereich';
 
 interface Stamm {
   kategorien: KategorieWahl[];
@@ -225,10 +238,12 @@ function wackeln(el: Element | null): void {
 function leeresFormular(stamm: Stamm, v: Vorbelegung): Formular {
   const typ: BuchungTyp = v.typ ?? (v.kunde != null || v.beleg ? 'einnahme' : 'ausgabe');
   const kunde = v.kunde != null ? stamm.kunden.find((k) => k.id === v.kunde) : undefined;
+  // vorgewählte Kategorie nur, wenn sie wählbar ist und zum Typ passt
+  const kategorie = v.kategorie != null ? stamm.kategorien.find((k) => k.id === v.kategorie && k.typ === typ) : undefined;
   return {
     typ,
     betrag: v.betrag && v.betrag > 0 ? betragAlsEingabe(v.betrag) : '',
-    kategorieId: standardKategorie(stamm.kategorien, typ),
+    kategorieId: kategorie?.id ?? standardKategorie(stamm.kategorien, typ),
     zahlungsdatum: v.datum ?? heute(),
     belegnummer: v.belegnummer ?? '',
     beschreibung: v.text ?? '',
@@ -321,6 +336,11 @@ export function ErfassenSchublade() {
   const [stamm, setStamm] = useState<Stamm | null>(null);
   // Termin bzw. vorbereiteter Beleg (nur neue Einnahmen aus Termine bzw. der Maske eines vorbereiteten Belegs)
   const [bezug, setBezug] = useState<ErfassenBezug | null>(null);
+  // fällige wiederkehrende Zahlung, die mit dieser neuen Buchung gebucht wird (Ein- & Ausgänge › Fällig)
+  const [wk, setWk] = useState<Vorbelegung['wiederkehrend'] | null>(null);
+  // „Wiederholen“ (§6.4): aus dieser Buchung eine wiederkehrende Zahlung machen bzw. einer vorhandenen zuordnen
+  const [wied, setWied] = useState<WiederholenWahl>(WIEDERHOLEN_NIE);
+  const [wkListe, setWkListe] = useState<Wiederkehrend[]>([]);
   const [zeile, setZeile] = useState<BuchungZeile | null>(null);
   const [form, setForm] = useState<Formular | null>(null);
   const [start, setStart] = useState('');
@@ -361,10 +381,12 @@ export function ErfassenSchublade() {
       // Belege zum Ertrag für neue Einträge und Einnahmen ohne eigenen Beleg (nachträglich); scheitert das Laden,
       // bleibt „Ohne eigenen Beleg“
       const nachholbar = z !== null && belegNachholbar(z);
-      const [s, es, b] = await Promise.all([
+      const [s, es, b, wl] = await Promise.all([
         ladeStamm(z?.kategorie_id ?? null),
         neu || nachholbar ? ladeErtragStamm().then((x): ErtragStamm | string => x, (e: unknown) => fehlerText(e)) : Promise.resolve(null),
         neu ? ladeBezug(auftrag.vorbelegung, heute()) : Promise.resolve(null),
+        // nur für „Wiederholen“ – scheitert das Laden, gibt es eben nichts zum Zuordnen
+        ladeWiederkehrend().catch((): Wiederkehrend[] => []),
       ]);
       // was der Aufrufer nicht vorgibt, kommt aus Termin bzw. Entwurf (Kunde, Betrag, Leistung, Art)
       const v: Vorbelegung = auftrag.art === 'neu' ? vorbelegungMitBezug(auftrag.vorbelegung, b) : {};
@@ -389,6 +411,9 @@ export function ErfassenSchublade() {
       const f: Formular = summe > 0 ? { ...f0, betrag: betragAlsEingabe(summe) } : f0;
       setStamm(s);
       setBezug(b);
+      setWk(auftrag.art === 'neu' ? (auftrag.vorbelegung.wiederkehrend ?? null) : null);
+      setWied(WIEDERHOLEN_NIE);
+      setWkListe(wl);
       setZeile(z);
       setForm(f);
       setStart(formularSchluessel(f));
@@ -399,6 +424,14 @@ export function ErfassenSchublade() {
       setErtragFehler(undefined);
       setGeladenN(auftrag.n);
       setLaden({ status: 'ok' });
+      // „Als wiederkehrend anlegen …“ aus dem Zeilenmenü: gleich zu „Wiederholen“
+      if (auftrag.art === 'bearbeiten' && auftrag.wiederholen) {
+        setTimeout(() => {
+          const el = document.getElementById('bf-wiederholen');
+          el?.scrollIntoView({ block: 'center' });
+          el?.focus({ preventScroll: true });
+        }, 60);
+      }
     })().catch((e: unknown) => {
       if (aktiv) setLaden({ status: 'fehler', fehler: fehlerText(e) });
     });
@@ -417,12 +450,17 @@ export function ErfassenSchublade() {
   const nimmtBelege = aktuell ? !gegenbuchung && sp !== 'storniert' : laden.status === 'laden' || laden.status === 'ok';
   // Beleg zum Ertrag: bei neuen Einnahmen und nachträglich zu einer Einnahme ohne eigenen Beleg, sonst wie „Ohne eigenen Beleg“
   const nachtraeglich = bearbeitung && zeile !== null && belegNachholbar(zeile) && form?.typ === 'einnahme';
-  const ertragAktiv = form?.typ === 'einnahme' && (!bearbeitung || nachtraeglich);
+  // zur wiederkehrenden Zahlung immer „Ohne eigenen Beleg“ (gebucht wird über buchung_anlegen mit Bezug)
+  const ertragAktiv = form?.typ === 'einnahme' && (!bearbeitung || nachtraeglich) && !wk;
   const weg: Ertragsweg = ertragAktiv ? ertrag.weg : 'ohne';
+  // „Wiederholen“ geht mit dem Speichern über buchung_anlegen bzw. buchung_aendern – nicht beim eigenen Beleg, nicht
+  // zur fälligen Zahlung („Buchen“ verknüpft schon), nicht an gesperrten oder schon verknüpften Buchungen
+  const wiederholenFrei = !nurLesen && !wk && weg === 'ohne' && !gegenbuchung && (zeile?.wiederkehrend_id ?? null) == null;
+  const wiederholenAktiv = wiederholenFrei && wied.art !== 'nie';
   const dirty =
     laden.status === 'ok' &&
     !!form &&
-    ((!nurLesen && formularSchluessel(form) !== start) || (nimmtBelege && belege.length > 0) || (ertragAktiv && ertragSchluessel(ertrag) !== ertragStartWert));
+    ((!nurLesen && formularSchluessel(form) !== start) || (nimmtBelege && belege.length > 0) || (ertragAktiv && ertragSchluessel(ertrag) !== ertragStartWert) || wiederholenAktiv);
 
   useEffect(() => {
     if (!open) return;
@@ -589,6 +627,9 @@ export function ErfassenSchublade() {
         };
         setStamm(s);
         setBezug(null); // der nächste Eintrag gehört zu keinem Termin mehr
+        setWk(null); // … und zu keiner wiederkehrenden Zahlung
+        setWied(WIEDERHOLEN_NIE);
+        void ladeWiederkehrend().then(setWkListe, () => undefined);
         setForm(f);
         setStart(formularSchluessel(f));
         setErtragStamm(es);
@@ -847,13 +888,20 @@ export function ErfassenSchublade() {
       const papier = !zeile && r.daten.typ === 'einnahme' && weg === 'ohne' && papierGewaehlt(ertrag, form.zahlungsart) && !r.daten.belegnummer && !belege.length;
       const basis = papier ? { ...r.daten, belegnummer: PAPIER_BELEG } : r.daten;
       const mitDateien = belege.length ? { ...basis, belege: belege.map((b) => b.pfad) } : basis;
-      const daten = terminId != null ? { ...mitDateien, termin_id: terminId } : mitDateien;
+      const mitTermin = terminId != null ? { ...mitDateien, termin_id: terminId } : mitDateien;
+      // fällige wiederkehrende Zahlung: Rust bucht und rückt ihre Fälligkeit in derselben Transaktion weiter
+      const mitWk = wk && !zeile ? { ...mitTermin, wiederkehrend: { id: wk.id, faellig: wk.faellig } } : mitTermin;
+      // „Wiederholen“: Rust legt die Zahlung an bzw. ordnet zu – in derselben Transaktion wie das Speichern
+      const wiederholen = wiederholenAktiv ? wiederholenDaten(wied) : undefined;
+      const daten = wiederholen ? { ...mitWk, wiederholen } : mitWk;
+      // für „Rückgängig“: die Fälligkeit der zugeordneten Zahlung vor dem Speichern
+      const vorherFaellig = wiederholen?.art === 'zuordnen' ? (wkListe.find((x) => x.id === wiederholen.id)?.naechstes_datum ?? null) : null;
       setSpeichert(true);
       try {
         if (zeile) {
           const res = await buchungAendern(zeile.id, daten);
           ui.datenGeaendert();
-          ui.showToast({ text: `Änderung gespeichert (im Protokoll) · ${zeile.nummer}${belegZusatz(res.belege_neu)}`, icon: 'check' });
+          ui.showToast({ text: `Änderung gespeichert (im Protokoll) · ${zeile.nummer}${belegZusatz(res.belege_neu)}${wiederholenToast(res.wiederholen)}`, icon: 'check' });
           erfassenFertig();
           return;
         }
@@ -864,8 +912,28 @@ export function ErfassenSchublade() {
         const extra = `${res.kunde_neu && res.kunde_nummer ? ` · neuer Kunde ${res.kunde_nummer}` : ''}${imZeitraum(z, r.daten.zahlungsdatum) ? '' : ` · liegt außerhalb von ${z.label}`}`;
         const zumTermin = terminId != null ? terminText(bezug, 'ohne Beleg abgeschlossen') : '';
         const ziel = { id: res.id, nummer: res.nummer, typ: r.daten.typ };
-        toastMit({ text: `${typName(r.daten.typ)} gespeichert · ${res.nummer}${belegZusatz(res.belege_neu)}${extra}${zumTermin}`, icon: 'check' }, [
-          { label: 'Rückgängig', run: () => void storniere(ziel, undefined, `${typName(r.daten.typ)} ${res.nummer} zurückgenommen · storniert (im Protokoll)`) },
+        const gebucht = wk && !zeile ? wk : null;
+        const zurWk = gebucht ? ` · „${gebucht.name}“ als nächstes am ${datumKurz(gebucht.naechste)} fällig` : wiederholenToast(res.wiederholen);
+        const wv = res.wiederholen;
+        toastMit({ text: `${typName(r.daten.typ)} gespeichert · ${res.nummer}${belegZusatz(res.belege_neu)}${extra}${zumTermin}${zurWk}`, icon: 'check' }, [
+          {
+            label: 'Rückgängig',
+            run: () =>
+              void wiederholenZurueck(res.id, wv, vorherFaellig).then((zurueck) =>
+                storniere(ziel, undefined, `${typName(r.daten.typ)} ${res.nummer} zurückgenommen · storniert (im Protokoll)${gebucht ? ` · „${gebucht.name}“ wieder fällig` : zurueck}`),
+              ).then(
+                async (ok) => {
+                  if (!ok || !gebucht) return;
+                  // die Fälligkeit zurück (nur wenn sie seitdem unverändert ist); ein Storno allein ändert sie nicht
+                  try {
+                    await wiederkehrendZuruecksetzen(gebucht.id, gebucht.faellig, gebucht.naechste);
+                    useUi.getState().datenGeaendert();
+                  } catch (e) {
+                    useUi.getState().showToast({ text: `Fälligkeit nicht zurückgesetzt: ${fehlerText(e)}`, icon: 'warn', sticky: true });
+                  }
+                },
+              ),
+          },
         ]);
         await danach();
       } catch (e) {
@@ -874,7 +942,7 @@ export function ErfassenSchublade() {
         setSpeichert(false);
       }
     },
-    [form, stamm, zeile, nurLesen, speichert, belege, weg, ertrag, ertragStamm, ertragAktiv, nachtraeglich, start, navigate, erkannt.belegdatum, bezug],
+    [form, stamm, zeile, nurLesen, speichert, belege, weg, ertrag, ertragStamm, ertragAktiv, nachtraeglich, start, navigate, erkannt.belegdatum, bezug, wk, wied, wiederholenAktiv, wkListe],
   );
 
   // ⌘↩ speichern, ⇧⌘↩ speichern & neu
@@ -1196,8 +1264,24 @@ export function ErfassenSchublade() {
             onEigenbeleg={eigenbeleg}
             onPapierSofort={nurLesen ? (p) => void papierSofort(p) : null}
             papierSpeichert={papierSpeichert}
+            wiederholenBereich={
+              wk || weg !== 'ohne' ? null : (
+                <WiederholenBereich
+                  typ={form.typ}
+                  datum={form.zahlungsdatum}
+                  zeile={zeile}
+                  gesperrt={nurLesen}
+                  zahlungen={wkListe}
+                  wahl={wiederholenFrei ? wied : WIEDERHOLEN_NIE}
+                  onWahl={setWied}
+                  onGeloest={(id) => setZeile((z) => (z && z.id === id ? { ...z, wiederkehrend_id: null, wiederkehrend_name: null } : z))}
+                />
+              )
+            }
             terminHinweis={
-              bezug && form.typ === 'einnahme' && !bearbeitung ? (
+              wk && !bearbeitung ? (
+                <WiederkehrendHinweis wk={wk} />
+              ) : bezug && form.typ === 'einnahme' && !bearbeitung ? (
                 <TerminHinweis bezug={bezug} weg={weg} art={ertrag.art} />
               ) : null
             }
@@ -1225,6 +1309,8 @@ export function ErfassenSchublade() {
               setKatVonPosten(false);
               setWerVonPosten(null);
               setFehler({});
+              // zugeordnet wird nur eine Zahlung derselben Art
+              setWied((w) => (w.art === 'zuordnen' ? WIEDERHOLEN_NIE : w));
             }}
             onKategorie={(id) => {
               set('kategorieId', id);
@@ -1247,6 +1333,29 @@ export function ErfassenSchublade() {
       </>
     </Drawer>
   );
+}
+
+/** „Rückgängig“ nach dem Anlegen mit „Wiederholen“ – vor dem Storno (eine stornierte Buchung behält ihre Verknüpfung):
+ *  neu angelegt ⇒ Verknüpfung lösen und die Zahlung wieder löschen; zugeordnet ⇒ lösen und, falls sie dabei
+ *  weitergerückt ist, die Fälligkeit zurück. Liefert den Zusatz für den Toast; Fehler nur als Hinweis. */
+async function wiederholenZurueck(
+  buchungId: number,
+  v: { id: number; name: string; naechstes_datum: string; neu: boolean; weitergerueckt: boolean } | undefined,
+  vorher: string | null,
+): Promise<string> {
+  if (!v) return '';
+  try {
+    await buchungWiederkehrendLoesen(buchungId);
+    if (v.neu) {
+      await wiederkehrendLoeschen(v.id);
+      return ` · „${v.name}“ wieder entfernt`;
+    }
+    if (v.weitergerueckt && vorher) await wiederkehrendZuruecksetzen(v.id, vorher, v.naechstes_datum);
+    return v.weitergerueckt ? ` · „${v.name}“ wieder fällig` : '';
+  } catch (e) {
+    useUi.getState().showToast({ text: `„${v.name}“ nicht zurückgesetzt: ${fehlerText(e)}`, icon: 'warn', sticky: true });
+    return '';
+  }
 }
 
 /* ================= Formular ================= */
@@ -1302,6 +1411,8 @@ interface InhaltProps {
   /** gesperrte Buchung: „Papierbeleg abgeheftet“ sofort speichern (papierbeleg_setzen); null = mit dem Formular speichern */
   onPapierSofort: ((papier: boolean) => void) | null;
   papierSpeichert: boolean;
+  /** Abschnitt „Wiederholen“ (WiederholenBereich), rechte Spalte unter „Bezahlt per“ */
+  wiederholenBereich: ReactNode;
 }
 
 const Fehler = ({ text }: { text?: string }) =>
@@ -1319,7 +1430,7 @@ const TIP_NR = 'Bei Ausgaben die Rechnungs- oder Bonnummer des Geschäfts. Bei E
 function FormularInhalt(props: InhaltProps) {
   const { form, stamm, zeile, sp, belege, nimmtBelege, fehler, katVorschlag, erkannt, set, fehlerWeg, onTyp, onKategorie, vorschlagen } = props;
   const { weg, belegArt, offenRechnung, ertragBereich, onEigenbeleg, terminHinweis, nachtraeglich, positionenBereich, anschriftBereich, datumZusatz, vorschauSpalte } = props;
-  const { onPapierSofort, papierSpeichert, onPosten, onPostenMerken, onAufteilen, onZusammenfassen, onBuchungsPositionen } = props;
+  const { onPapierSofort, papierSpeichert, onPosten, onPostenMerken, onAufteilen, onZusammenfassen, onBuchungsPositionen, wiederholenBereich } = props;
   const { pathname } = useLocation();
   const seiteZeitraum = useUi((s) => s.zeitraum);
   const ro = sp !== null;
@@ -1769,6 +1880,8 @@ function FormularInhalt(props: InhaltProps) {
         </section>
       )}
 
+      {wiederholenBereich}
+
       <section>
         <h3>{ausgabe ? 'Beleg' : 'Beleg zur Einnahme'}</h3>
         {ausgabe ? null : ertragBereich}
@@ -1853,6 +1966,20 @@ function TerminHinweis({ bezug, weg, art }: { bezug: ErfassenBezug; weg: Ertrags
     <div className="bu-link bu-termin" role="note">
       <CalendarDays />
       <span>{teile.map((t, i) => (t.fett ? <b key={i}>{t.text}</b> : <span key={i}>{t.text}</span>))}</span>
+    </div>
+  );
+}
+
+/* ---------- Oben: fällige wiederkehrende Zahlung (Ein- & Ausgänge › Fällig › „Buchen“) ---------- */
+
+function WiederkehrendHinweis({ wk }: { wk: NonNullable<Vorbelegung['wiederkehrend']> }) {
+  return (
+    <div className="bu-link bu-termin" role="note">
+      <Repeat />
+      <span>
+        Wiederkehrende Zahlung <b>{wk.name}</b>, fällig am {datumKurz(wk.faellig)}
+        <small>Speichern bucht sie und stellt die nächste Fälligkeit auf {datumKurz(wk.naechste)}. Betrag und Datum gelten nur für diese Buchung.</small>
+      </span>
     </div>
   );
 }

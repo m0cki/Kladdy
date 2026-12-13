@@ -1,25 +1,23 @@
-/* Auswertung › Liquidität: Planposten (einmalige erwartete Zahlungen) und wiederkehrende Kosten (§6.9.2).
- * Anlegen, Ändern, Löschen über Rust (je eine Transaktion mit Protokolleintrag), danach lädt die Seite neu
- * (datenGeaendert). Löschen mit „Rückgängig“ im Toast (legt den Posten neu an). Wiederkehrende Kosten erzeugen hier
- * keine Buchungen – sie fließen nur in die Vorschau ein (Buchungen daraus kommen in Phase 7).
+/* Auswertung › Liquidität: Planposten (einmalige erwartete Zahlungen) und die wiederkehrenden Zahlungen (§6.9.2).
+ * Planposten: Anlegen, Ändern, Löschen über Rust (je eine Transaktion mit Protokolleintrag), danach lädt die Seite neu
+ * (datenGeaendert). Löschen mit „Rückgängig“ im Toast (legt den Posten neu an). Die wiederkehrenden Zahlungen stehen hier
+ * nur zum Lesen – gepflegt werden sie in Einstellungen › Ein- & Ausgänge (Entscheidung vom 13.12.2026), gebucht über
+ * Ein- & Ausgänge › „Fällig“.
  * Optik wie referenz/prototyp/js/pages/liquiditaet.js (Planposten-Liste und -Formular). */
 import { useState, type FormEvent } from 'react';
-import { Pencil, Plus, Repeat, Trash2, X } from 'lucide-react';
-import type { BuchungTyp, KategorieWahl } from '../../lib/buchungen';
+import { Link } from 'react-router-dom';
+import { Pencil, Plus, Repeat, Trash2 } from 'lucide-react';
+import type { BuchungTyp } from '../../lib/buchungen';
+import { bereichPfad } from '../../lib/einstellungen-index';
 import { fehlerText } from '../../lib/fehler';
 import { vorText } from '../../lib/kunden';
-import { RHYTHMEN, datumKurz, naechsterTermin, type Planposten, type Rhythmus, type Wiederkehrend } from '../../lib/liquiditaet';
+import { RHYTHMEN, datumKurz, type Planposten, type Rhythmus, type Wiederkehrend } from '../../lib/liquiditaet';
 import { betragAlsEingabe, formatBetrag, parseBetrag } from '../../lib/money';
 import {
   planpostenAendern,
   planpostenAnlegen,
   planpostenLoeschen,
-  wiederkehrendAendern,
-  wiederkehrendAktiv,
-  wiederkehrendAnlegen,
-  wiederkehrendLoeschen,
   type PlanpostenDaten,
-  type WiederkehrendDaten,
 } from '../../lib/queries/liquiditaet';
 import { plusTage } from '../../lib/zeitraum';
 import { useUi } from '../../store/ui';
@@ -210,233 +208,46 @@ export async function planVerschieben(p: Planposten, heute: string) {
   }
 }
 
-/* ================= Wiederkehrende Kosten ================= */
+/* ================= Wiederkehrende Zahlungen (nur lesen) ================= */
 
-interface WkForm {
-  id: number | null;
-  typ: BuchungTyp;
-  name: string;
-  betrag: string;
-  rhythmus: Rhythmus;
-  datum: string;
-  kategorie: string;
-  /** beim Ändern: ursprünglicher Tag und das dazu gezeigte Datum (bleibt erhalten, solange das Datum gleich bleibt) */
-  tag: number | null;
-  datumAlt: string | null;
-  aktiv: boolean;
-}
-
-const leeresWk = (heute: string): WkForm => ({
-  id: null,
-  typ: 'ausgabe',
-  name: '',
-  betrag: '',
-  rhythmus: 'monatlich',
-  datum: plusTage(heute, 1),
-  kategorie: '',
-  tag: null,
-  datumAlt: null,
-  aktiv: true,
-});
-
-export function WiederkehrendListe({ wiederkehrend, kategorien, heute }: { wiederkehrend: readonly Wiederkehrend[]; kategorien: readonly KategorieWahl[]; heute: string }) {
-  const [form, setForm] = useState<WkForm | null>(null);
-  const [fehler, setFehler] = useState<{ text: string; felder: (keyof WkForm)[] } | null>(null);
-  const [laeuft, setLaeuft] = useState(false);
-
-  const setze = (teil: Partial<WkForm>) => {
-    setForm((f) => (f ? { ...f, ...teil } : f));
-    setFehler(null);
-  };
-
-  const bearbeiten = (w: Wiederkehrend) => {
-    const datum = naechsterTermin(w, heute) ?? w.naechstes_datum;
-    setForm({
-      id: w.id,
-      typ: w.vorlage.typ,
-      name: w.vorlage.name,
-      betrag: betragAlsEingabe(w.vorlage.betrag_cent),
-      rhythmus: w.rhythmus,
-      datum,
-      kategorie: w.vorlage.kategorie_id == null ? '' : String(w.vorlage.kategorie_id),
-      tag: w.vorlage.tag,
-      datumAlt: datum,
-      aktiv: w.aktiv,
-    });
-    setFehler(null);
-  };
-
-  const daten = (f: WkForm, cent: number): WiederkehrendDaten => ({
-    name: f.name.trim(),
-    betrag_cent: cent,
-    typ: f.typ,
-    kategorie_id: f.kategorie ? Number(f.kategorie) : null,
-    rhythmus: f.rhythmus,
-    naechstes_datum: f.datum,
-    tag: f.datum === f.datumAlt ? f.tag : null,
-    aktiv: f.aktiv,
-  });
-
-  const absenden = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!form) return;
-    const cent = parseBetrag(form.betrag);
-    const felder: (keyof WkForm)[] = [];
-    const teile: string[] = [];
-    if (!form.name.trim()) {
-      felder.push('name');
-      teile.push('einen Namen');
-    }
-    if (cent == null || cent <= 0) {
-      felder.push('betrag');
-      teile.push('einen Betrag über 0');
-    }
-    if (!form.datum) {
-      felder.push('datum');
-      teile.push('die nächste Zahlung');
-    }
-    if (felder.length || cent == null) {
-      setFehler({ text: `Bitte ${teile.join(', ')} angeben.`, felder });
-      return;
-    }
-    const d = daten(form, cent);
-    setLaeuft(true);
-    try {
-      if (form.id == null) await wiederkehrendAnlegen(d);
-      else await wiederkehrendAendern(form.id, d);
-      useUi.getState().toast(`„${d.name}“ ${form.id == null ? 'angelegt' : 'gespeichert'}`);
-      setForm(null);
-      geaendert();
-    } catch (err) {
-      setFehler({ text: fehlerText(err), felder: [] });
-    } finally {
-      setLaeuft(false);
-    }
-  };
-
-  const umschalten = async (w: Wiederkehrend) => {
-    try {
-      await wiederkehrendAktiv(w.id, !w.aktiv);
-      geaendert();
-    } catch (err) {
-      fehlerToast(err);
-    }
-  };
-
-  const loeschen = async (w: Wiederkehrend) => {
-    try {
-      await wiederkehrendLoeschen(w.id);
-      if (form?.id === w.id) setForm(null);
-      geaendert();
-      const d: WiederkehrendDaten = { ...w.vorlage, rhythmus: w.rhythmus, naechstes_datum: w.naechstes_datum, tag: w.vorlage.tag, aktiv: w.aktiv };
-      rueckgaengig(`„${w.vorlage.name}“ gelöscht`, () => wiederkehrendAnlegen(d));
-    } catch (err) {
-      fehlerToast(err);
-    }
-  };
-
-  const ungueltig = (f: keyof WkForm) => (fehler?.felder.includes(f) ? 'invalid' : '');
-  const passend = form ? kategorien.filter((k) => k.typ === form.typ) : [];
-
+/** Die wiederkehrenden Zahlungen, mit denen die Vorschau rechnet – gepflegt nur in Einstellungen › Ein- & Ausgänge. */
+export function WiederkehrendListe({ wiederkehrend, heute }: { wiederkehrend: readonly Wiederkehrend[]; heute: string }) {
   return (
     <div className="liq-wk">
       <div className="liq-wk-head">
         <span>
-          Wiederkehrende Kosten
-          <small>Termine für die Vorschau – es entstehen keine Buchungen.</small>
+          Wiederkehrende Zahlungen
+          <small>Gebucht wird über Ein- &amp; Ausgänge › „Fällig“, nie automatisch.</small>
         </span>
-        {form ? null : (
-          <button type="button" className="btn subtle liq-reset" onClick={() => setForm(leeresWk(heute))}>
-            <Plus />
-            Hinzufügen
-          </button>
-        )}
+        <Link to={bereichPfad('erfassen', 'wiederkehrend')} className="liq-linkbtn">
+          In den Einstellungen bearbeiten
+        </Link>
       </div>
       {wiederkehrend.length ? (
         <ul className="liq-wk-list">
           {wiederkehrend.map((w) => {
-            const naechster = naechsterTermin(w, heute);
+            const faellig = w.naechstes_datum <= heute;
             const betrag = (w.vorlage.typ === 'einnahme' ? 1 : -1) * w.vorlage.betrag_cent;
             return (
-              <li key={w.id} className={`${w.aktiv ? '' : 'out'} ${form?.id === w.id ? 'edit' : ''}`}>
-                <span className="switch" title={w.aktiv ? 'Pausieren' : 'Wieder einrechnen'}>
-                  <input type="checkbox" checked={w.aktiv} onChange={() => void umschalten(w)} aria-label={`„${w.vorlage.name}“ in der Vorschau einrechnen`} />
-                  <span />
-                </span>
+              <li key={w.id} className={w.aktiv ? '' : 'out'}>
                 <span className="liq-wk-t">
                   <b>{w.vorlage.name}</b>
                   <small>
                     {rhythmusText(w.rhythmus)}
-                    {w.aktiv ? (naechster ? ` · nächste ${datumKurz(naechster)}` : '') : ' · pausiert'}
+                    {w.aktiv ? (faellig ? ` · fällig seit ${datumKurz(w.naechstes_datum)}` : ` · nächste ${datumKurz(w.naechstes_datum)}`) : ' · pausiert'}
                   </small>
                 </span>
                 <b className={`num ${betrag > 0 ? 'pos-t' : ''}`}>{formatBetrag(betrag, { vorzeichen: 'immer' })}</b>
-                <span className="liq-plan-a">
-                  <button type="button" className="icon-btn sm" title="Ändern" aria-label={`„${w.vorlage.name}“ ändern`} onClick={() => bearbeiten(w)}>
-                    <Pencil />
-                  </button>
-                  <button type="button" className="icon-btn sm loeschen" title="Löschen" aria-label={`„${w.vorlage.name}“ löschen`} onClick={() => void loeschen(w)}>
-                    <Trash2 />
-                  </button>
-                </span>
               </li>
             );
           })}
         </ul>
-      ) : form ? null : (
+      ) : (
         <p className="liq-plan-empty">
           <Repeat />
-          Noch keine wiederkehrenden Kosten – z. B. Handyvertrag, Versicherung, Miete.
+          Noch keine wiederkehrenden Zahlungen – z. B. Handyvertrag, Versicherung, Miete.
         </p>
       )}
-      {form ? (
-        <form className="liq-pf" noValidate autoComplete="off" onSubmit={(e) => void absenden(e)}>
-          <div className="liq-pf-titel">
-            {form.id == null ? 'Wiederkehrende Zahlung anlegen' : 'Wiederkehrende Zahlung ändern'}
-            <button type="button" className="icon-btn sm" title="Schließen" aria-label="Formular schließen" onClick={() => setForm(null)}>
-              <X />
-            </button>
-          </div>
-          <div className="liq-pf-row">
-            <Seg options={TYPEN} value={form.typ} onChange={(typ) => setze({ typ, kategorie: '' })} className="full" ariaLabel="Art der Zahlung" />
-          </div>
-          <div className="liq-pf-row two wide">
-            <input className={`input sm ${ungueltig('name')}`} placeholder="Name, z. B. Handyvertrag" maxLength={80} value={form.name} onChange={(e) => setze({ name: e.target.value })} aria-label="Name" />
-            <div className="input-wrap liq-pf-betrag">
-              <input className={`input sm money ${ungueltig('betrag')}`} inputMode="decimal" placeholder="0,00" value={form.betrag} onChange={(e) => setze({ betrag: e.target.value })} aria-label="Betrag" />
-              <span className="suffix">€</span>
-            </div>
-          </div>
-          <div className="liq-pf-row two">
-            <select className="select sm" value={form.rhythmus} onChange={(e) => setze({ rhythmus: e.target.value as Rhythmus })} aria-label="Rhythmus">
-              {RHYTHMEN.map((r) => (
-                <option key={r.value} value={r.value}>
-                  {r.label}
-                </option>
-              ))}
-            </select>
-            <input type="date" className={`input sm ${ungueltig('datum')}`} value={form.datum} onChange={(e) => setze({ datum: e.target.value })} aria-label="Nächste Zahlung" title="Nächste Zahlung" />
-          </div>
-          <div className="liq-pf-row two wide">
-            <select className="select sm" value={form.kategorie} onChange={(e) => setze({ kategorie: e.target.value })} aria-label="Kategorie">
-              <option value="">Ohne Kategorie</option>
-              {passend.map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.name}
-                </option>
-              ))}
-            </select>
-            <button type="submit" className="btn-primary sm" disabled={laeuft}>
-              {form.id == null ? 'Anlegen' : 'Speichern'}
-            </button>
-          </div>
-          {fehler ? (
-            <p className="hint neg" role="alert">
-              {fehler.text}
-            </p>
-          ) : null}
-        </form>
-      ) : null}
     </div>
   );
 }

@@ -135,22 +135,7 @@ a.tm-chip:hover .ic { color: var(--accent-text); }
 .tm-leer-row { justify-content: center; }
 .tm-leer .btn { color: var(--text); }
 
-/* ============ „⋯“-Menü ============ */
-.tm-menu {
-  position: fixed; z-index: 60; width: 300px; max-width: calc(100vw - 24px); padding: 6px; border-radius: 16px;
-  background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow-lg); color: var(--text); animation: tmPop .18s var(--ease);
-}
-@keyframes tmPop { from { opacity: 0; transform: translateY(-4px) scale(.985); } }
-:root[data-motion="off"] .tm-menu { animation: none; }
-.tm-mi { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 11px; width: 100%; padding: 8px 10px; border-radius: 11px; text-align: left; color: var(--text); transition: background .15s; }
-.tm-mi > .ic { width: 18px; height: 18px; color: var(--accent-text); }
-.tm-mi span { display: flex; flex-direction: column; min-width: 0; }
-.tm-mi b { font-size: .86rem; font-weight: 650; }
-.tm-mi small { font-size: .72rem; line-height: 1.35; color: var(--muted); }
-.tm-mi:hover, .tm-mi:focus-visible { background: var(--accent-soft); outline: none; }
-.tm-mi.neg b, .tm-mi.neg > .ic { color: var(--neg); }
-.tm-mi.neg:hover, .tm-mi.neg:focus-visible { background: color-mix(in oklab, var(--neg) 10%, transparent); }
-.tm-mi-sep { height: 1px; margin: 4px 8px; background: var(--border); }
+/* „⋯“-Menü: .mehr-menue in components.css (components/ui/MehrMenue.tsx) */
 
 /* ============ Schublade ============ */
 .tm-fuss { display: contents; }

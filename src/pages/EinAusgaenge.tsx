@@ -3,18 +3,27 @@
  * mit „Stornierte anzeigen“, Chips, „N ohne Beleg“), Tabelle neueste zuerst, darunter Anzahl und Summenzeile. Ändern über die Erfassen-Schublade, Entfernen = Storno
  * (oder vor der Festschreibung und ohne ausgestellten Beleg: Löschen).
  * Filter und Zeitraum lassen sich per Adresse vorgeben (Sprung aus der Auswertung, lib/buchungen.ts → listenVorgabe).
- * Büroklammer öffnet den Beleg (mehrere: Menü), „Beleg anhängen …“ im Zeilenmenü (nicht bei Gegenbuchungen).
+ * Büroklammer öffnet den Beleg (mehrere: Menü), „Beleg anhängen …“ im „⋯“-Menü der Zeile (nicht bei Gegenbuchungen).
  * „Löschen …“ im Zeilenmenü (auch an stornierten Zeilen: Buchung und Storno gemeinsam) öffnet den Dialog „Eintrag löschen?“.
+ * Über der Liste „Fällig“ (Entscheidung vom 13.12.2026, nur wenn etwas fällig ist): je fälliger wiederkehrender Zahlung
+ * eine Zeile mit der ältesten offenen Fälligkeit („+N weitere fällig“). „Buchen“ öffnet die eine Erfassen-Schublade
+ * vorbelegt (Rust bucht und rückt die Fälligkeit in derselben Transaktion weiter), „Überspringen“ rückt ohne Buchung
+ * weiter (mit „Rückgängig“), „Schon gebucht?“ ordnet eine schon erfasste Buchung (±10 Tage, gleiche Art, frei, nicht
+ * festgeschrieben; nächster Betrag zuerst) der Fälligkeit zu und rückt sie weiter. Gepflegt werden die Zahlungen in
+ * Einstellungen › Ein- & Ausgänge. Verknüpfte Buchungen tragen in der Liste ein Wiederholen-Symbol (Tooltip: Name).
+ * Zeilenaktionen über „⋯“ am Zeilenende (Entscheidung vom 13.12.2026): welche Einträge, sagt lib/buchung-menue.ts,
+ * das Menü selbst ist components/ui/MehrMenue.tsx (wie auf „Termine“).
  * Optik und Verhalten wie referenz/prototyp/js/pages/buchungen.js; Logik in lib/buchungen.ts, Daten in lib/queries/buchungen.ts. */
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PAPIER_BELEG } from '../lib/ertrag';
 import {
   ArrowLeftRight,
   Ban,
   CalendarDays,
   ChevronRight,
+  Ellipsis,
   Eye,
   FileText,
   FileUp,
@@ -24,27 +33,28 @@ import {
   Pencil,
   Plus,
   ReceiptText,
+  Repeat,
   RotateCcw,
   Search,
   Trash2,
   TriangleAlert,
+  Unlink,
+  type LucideIcon,
 } from 'lucide-react';
 import {
   LEERER_FILTER,
-  SPERR_TEXT,
   ZAHLUNGSWEGE,
   anzahlErweitert,
   anzahlText,
   betragAnzeige,
+  datumKurz,
   datumTagMonat,
   fehltBeleg,
   filtere,
   gegenueber,
-  kannStornieren,
   listenSummen,
   listenVorgabe,
   markiere,
-  belegNachholbar,
   nurStornierte,
   ohneErweitert,
   sperre,
@@ -57,16 +67,30 @@ import {
 import { belegAnhaengenDialog } from '../lib/belegablage';
 import { positionAnzeige, positionenAnzahl } from '../lib/buchungspositionen';
 import { bearbeiten, erfassen } from '../lib/erfassen';
+import { fehlerText } from '../lib/fehler';
+import { faelligeZahlungen, type Faellig } from '../lib/liquiditaet';
 import { ladeBuchungen, ladeKategorienWahl } from '../lib/queries/buchungen';
-import { vielleichtLoeschbar } from '../lib/loeschen';
+import { ladeKategorien } from '../lib/queries/kategorien';
+import {
+  buchungWiederkehrendLoesen,
+  ladeWiederkehrend,
+  ladeZuordenbare,
+  wiederkehrendUeberspringen,
+  wiederkehrendZuordnen,
+  wiederkehrendZuruecksetzen,
+} from '../lib/queries/liquiditaet';
+import { ZUORDNEN_TAGE, weitereText, wkFormularAusBuchung, wkVorbelegung, zuordenbarSortiert, type WkVorschlag, type ZuordenbareBuchung } from '../lib/wiederkehrend';
+import { buchungMenue, type BuchungAktion } from '../lib/buchung-menue';
+import { bereichPfad } from '../lib/einstellungen-index';
 import { storniereMitNachfrage } from '../lib/storno';
 import { ausgeblendetText, stornierteAnzeigenLaden, stornierteAnzeigenMerken } from '../lib/stornierte';
 import { teile } from '../lib/suche';
 import { formatBetrag } from '../lib/money';
 import { nummerText } from '../lib/numbering';
-import { zeitraum } from '../lib/zeitraum';
+import { heute as heuteIso, plusTage as plusTageAnzeige, zeitraum } from '../lib/zeitraum';
 import { useUi } from '../store/ui';
 import { EmptyState } from '../components/ui/EmptyState';
+import { MehrMenue, type MehrEintrag } from '../components/ui/MehrMenue';
 import { AktiveFilter, FilterAbschnitt, FilterHaken, FilterKnopf, FilterSchalter, FilterWahl, type AktiverFilter } from '../components/ui/Filter';
 import { reveal } from '../components/ui/PageHead';
 import { Seg } from '../components/ui/Seg';
@@ -92,7 +116,14 @@ function Hl({ text, q }: { text: string; q: string }) {
   );
 }
 
-type Daten = { zeilen: BuchungZeile[]; kategorien: KategorieWahl[] };
+type Daten = {
+  zeilen: BuchungZeile[];
+  kategorien: KategorieWahl[];
+  /** fällige wiederkehrende Zahlungen (unabhängig vom Zeitraum) */
+  faellig: Faellig[];
+  /** Kategorienamen für „Fällig“ (alle, auch ausgeblendete) */
+  katNamen: Map<number, string>;
+};
 
 export default function EinAusgaenge() {
   const { modus, anker } = useUi((s) => s.zeitraum);
@@ -116,8 +147,14 @@ export default function EinAusgaenge() {
     async (): Promise<Daten> => {
       void datenStand; // nach jedem Schreibvorgang neu laden
       // Filter: auch ausgeblendete Kategorien, die Buchungen haben (Einstellungen › Ein- & Ausgänge)
-      const [zeilen, kategorien] = await Promise.all([ladeBuchungen(z.von, z.bis), ladeKategorienWahl({ benutzte: true })]);
-      return { zeilen, kategorien };
+      const [zeilen, kategorien, wiederkehrend, alleKategorien] = await Promise.all([
+        ladeBuchungen(z.von, z.bis),
+        ladeKategorienWahl({ benutzte: true }),
+        ladeWiederkehrend(),
+        ladeKategorien(),
+      ]);
+      const faellig = faelligeZahlungen(wiederkehrend, heuteIso());
+      return { zeilen, kategorien, faellig, katNamen: new Map(alleKategorien.map((k) => [k.id, k.name])) };
     },
     [z.von, z.bis, datenStand],
   );
@@ -141,6 +178,7 @@ export default function EinAusgaenge() {
           </button>
         </div>
       </div>
+      {zustand.status === 'ok' && zustand.daten.faellig.length ? <FaelligListe liste={zustand.daten.faellig} katNamen={zustand.daten.katNamen} /> : null}
       {zustand.status === 'ok' ? (
         <Liste
           key={listenKey}
@@ -151,6 +189,220 @@ export default function EinAusgaenge() {
         />
       ) : (
         <Ladeansicht zustand={zustand} icon={ArrowLeftRight} was="Ein- und Ausgänge" erneut={erneut} />
+      )}
+    </div>
+  );
+}
+
+/* ================= Fällig (wiederkehrende Zahlungen) ================= */
+
+function FaelligListe({ liste, katNamen }: { liste: readonly Faellig[]; katNamen: ReadonlyMap<number, string> }) {
+  const [laeuft, setLaeuft] = useState<number | null>(null);
+  // „Schon gebucht?“ aufgeklappt: Zahlung und ihre Vorschläge (null = lädt)
+  const [suche, setSuche] = useState<{ id: number; faellig: string; liste: ZuordenbareBuchung[] | null } | null>(null);
+  const h = heuteIso();
+
+  const schonGebucht = async (f: Faellig) => {
+    if (suche?.id === f.w.id) return setSuche(null);
+    setSuche({ id: f.w.id, faellig: f.datum, liste: null });
+    try {
+      const l = await ladeZuordenbare(f.w.vorlage.typ, f.datum);
+      setSuche((x) => (x?.id === f.w.id ? { ...x, liste: zuordenbarSortiert(l, f.w.vorlage.betrag_cent, f.datum) } : x));
+    } catch (err) {
+      setSuche(null);
+      useUi.getState().toast(`Buchungen nicht geladen: ${fehlerText(err)}`, 'warn');
+    }
+  };
+
+  const zuordnen = async (f: Faellig, b: ZuordenbareBuchung) => {
+    const ui = useUi.getState();
+    const name = f.w.vorlage.name;
+    setLaeuft(f.w.id);
+    try {
+      const s = await wiederkehrendZuordnen(f.w.id, f.datum, b.id);
+      setSuche(null);
+      ui.datenGeaendert();
+      ui.showToast({
+        text: `${b.nummer} gehört jetzt zu „${name}“ (${datumKurz(s.vorher)}) · als nächstes am ${datumKurz(s.naechstes_datum)} fällig`,
+        icon: 'check',
+        actions: [
+          {
+            label: 'Rückgängig',
+            run: () => {
+              // erst lösen, dann die Fälligkeit zurück (nur wenn sie seitdem unverändert ist)
+              buchungWiederkehrendLoesen(b.id)
+                .then(() => wiederkehrendZuruecksetzen(f.w.id, s.vorher, s.naechstes_datum))
+                .then(
+                  () => useUi.getState().datenGeaendert(),
+                  (err: unknown) => {
+                    useUi.getState().datenGeaendert();
+                    useUi.getState().toast(`Nicht rückgängig gemacht: ${fehlerText(err)}`, 'warn');
+                  },
+                );
+            },
+          },
+        ],
+      });
+    } catch (err) {
+      ui.toast(`Nicht zugeordnet: ${fehlerText(err)}`, 'warn');
+      ui.datenGeaendert();
+    } finally {
+      setLaeuft(null);
+    }
+  };
+
+  const ueberspringen = async (f: Faellig) => {
+    const ui = useUi.getState();
+    const name = f.w.vorlage.name;
+    setLaeuft(f.w.id);
+    try {
+      const s = await wiederkehrendUeberspringen(f.w.id, f.datum);
+      ui.datenGeaendert();
+      ui.showToast({
+        text: `„${name}“ für ${datumKurz(s.vorher)} übersprungen · als nächstes am ${datumKurz(s.naechstes_datum)} fällig`,
+        icon: 'check',
+        actions: [
+          {
+            label: 'Rückgängig',
+            run: () => {
+              wiederkehrendZuruecksetzen(f.w.id, s.vorher, s.naechstes_datum).then(
+                () => useUi.getState().datenGeaendert(),
+                (err: unknown) => useUi.getState().toast(`Nicht rückgängig gemacht: ${fehlerText(err)}`, 'warn'),
+              );
+            },
+          },
+        ],
+      });
+    } catch (err) {
+      ui.toast(`Nicht übersprungen: ${fehlerText(err)}`, 'warn');
+      ui.datenGeaendert(); // Stand neu laden (z. B. inzwischen gebucht)
+    } finally {
+      setLaeuft(null);
+    }
+  };
+
+  return (
+    <section className="bu-faellig reveal" style={reveal(1)} aria-labelledby="bu-faellig-h">
+      <h2 className="bu-faellig-h" id="bu-faellig-h">
+        <Repeat />
+        <b>Fällig</b>
+        <span>· {anzahlText(liste.length, 'wiederkehrende Zahlung', 'wiederkehrende Zahlungen')} · gebucht wird erst mit „Buchen“</span>
+      </h2>
+      <ul className="bu-faellig-list">
+        {liste.map((f) => {
+          const v = f.w.vorlage;
+          const betrag = (v.typ === 'einnahme' ? 1 : -1) * v.betrag_cent;
+          const kat = v.kategorie_id != null ? (katNamen.get(v.kategorie_id) ?? null) : null;
+          const weitere = weitereText(f.weitere);
+          const offen = suche?.id === f.w.id;
+          return (
+            <li key={f.w.id} className="bu-faellig-item">
+              <span className="bu-faellig-dat">
+                <small>{f.datum === h ? 'heute fällig' : 'fällig seit'}</small>
+                <b className="num">{datumKurz(f.datum)}</b>
+              </span>
+              <span className="bu-faellig-t">
+                <b>{v.name}</b>
+                <small>
+                  {kat ?? 'ohne Kategorie'}
+                  {weitere ? <em> · {weitere}</em> : null}
+                </small>
+              </span>
+              <span className={`bu-amt num ${betrag > 0 ? 'ein' : 'aus'}`}>{formatBetrag(betrag, { vorzeichen: 'immer' })}</span>
+              <span className="bu-faellig-a">
+                <button
+                  type="button"
+                  className={`btn ghost bu-faellig-btn ${offen ? 'open' : ''}`}
+                  disabled={laeuft === f.w.id}
+                  aria-expanded={offen}
+                  aria-controls={`bu-zuo-${f.w.id}`}
+                  title={`Schon von Hand erfasst? Eine Buchung (±${ZUORDNEN_TAGE} Tage) dieser Fälligkeit zuordnen`}
+                  onClick={() => void schonGebucht(f)}
+                >
+                  Schon gebucht?
+                </button>
+                <button
+                  type="button"
+                  className="btn ghost bu-faellig-btn"
+                  disabled={laeuft === f.w.id}
+                  title="Diesen Termin auslassen, ohne zu buchen"
+                  aria-label={`„${v.name}“ für ${datumKurz(f.datum)} überspringen`}
+                  onClick={() => void ueberspringen(f)}
+                >
+                  Überspringen
+                </button>
+                <button
+                  type="button"
+                  className="btn-primary sm bu-faellig-btn"
+                  disabled={laeuft === f.w.id}
+                  title="Erfassen öffnen, schon ausgefüllt"
+                  aria-label={`„${v.name}“ für ${datumKurz(f.datum)} buchen`}
+                  onClick={() => erfassen(wkVorbelegung(f))}
+                >
+                  Buchen
+                </button>
+              </span>
+              {offen ? <Zuordenbare id={`bu-zuo-${f.w.id}`} f={f} liste={suche.liste} laeuft={laeuft === f.w.id} onZuordnen={(b) => void zuordnen(f, b)} /> : null}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+/** „Schon gebucht?“: passende Buchungen unter der Fälligkeit, nächster Betrag zuerst. */
+function Zuordenbare({
+  id,
+  f,
+  liste,
+  laeuft,
+  onZuordnen,
+}: {
+  id: string;
+  f: Faellig;
+  liste: readonly ZuordenbareBuchung[] | null;
+  laeuft: boolean;
+  onZuordnen: (b: ZuordenbareBuchung) => void;
+}) {
+  const typ = f.w.vorlage.typ;
+  const art = typ === 'einnahme' ? 'Einnahme' : 'Ausgabe';
+  return (
+    <div className="bu-zuo" id={id}>
+      {liste === null ? (
+        <p className="hint">Suche passende Buchungen …</p>
+      ) : liste.length ? (
+        <>
+          <p className="hint">
+            {art} ±{ZUORDNEN_TAGE} Tage um den {datumKurz(f.datum)}, noch zu keiner wiederkehrenden Zahlung – Zuordnen rückt die Fälligkeit weiter, die Buchung bleibt, wie sie ist.
+          </p>
+          <ul className="bu-zuo-list">
+            {liste.map((b) => {
+              const betrag = (typ === 'einnahme' ? 1 : -1) * b.betrag_cent;
+              const wer = typ === 'einnahme' ? b.kunde_name : b.lieferant;
+              return (
+                <li key={b.id}>
+                  <span className="bu-zuo-dat num">{datumKurz(b.zahlungsdatum)}</span>
+                  <span className="bu-zuo-t">
+                    <b>{b.beschreibung}</b>
+                    <small>
+                      Nr. {b.nummer}
+                      {wer ? ` · ${wer}` : ''}
+                    </small>
+                  </span>
+                  <span className={`bu-amt num ${betrag > 0 ? 'ein' : 'aus'}`}>{formatBetrag(betrag, { vorzeichen: 'immer' })}</span>
+                  <button type="button" className="btn ghost bu-faellig-btn" disabled={laeuft} aria-label={`${b.nummer} der Fälligkeit ${datumKurz(f.datum)} zuordnen`} onClick={() => onZuordnen(b)}>
+                    Zuordnen
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      ) : (
+        <p className="hint">
+          Keine passende {art} zwischen {datumKurz(plusTageAnzeige(f.datum, -ZUORDNEN_TAGE))} und {datumKurz(plusTageAnzeige(f.datum, ZUORDNEN_TAGE))} – nur freie, nicht stornierte und nicht festgeschriebene Buchungen lassen sich zuordnen.
+        </p>
       )}
     </div>
   );
@@ -476,6 +728,55 @@ function Liste({
 
 /* ---------- eine Tabellenzeile ---------- */
 
+const AKTION_ICON: Readonly<Record<BuchungAktion, LucideIcon>> = {
+  bearbeiten: Pencil,
+  ansehen: Eye,
+  anhaengen: FileUp,
+  beleg: ReceiptText,
+  'wk-anlegen': Repeat,
+  'wk-loesen': Unlink,
+  stornieren: Ban,
+  loeschen: Trash2,
+};
+
+const mitSymbol = (l: ReturnType<typeof buchungMenue>): MehrEintrag<BuchungAktion>[] =>
+  l.map((p) => ('aktion' in p ? { ...p, icon: AKTION_ICON[p.aktion] } : p));
+
+/** Eintrag aus dem „⋯“-Menü einer Zeile ausführen. */
+function zeilenAktion(a: BuchungAktion, b: BuchungZeile, navigate: ReturnType<typeof useNavigate>): void {
+  switch (a) {
+    case 'bearbeiten':
+    case 'ansehen':
+      return bearbeiten(b.id);
+    case 'anhaengen':
+      return void belegAnhaengenDialog({ id: b.id, nummer: b.nummer, typ: b.typ });
+    case 'beleg':
+      return bearbeiten(b.id, { beleg: 'quittung' });
+    case 'wk-anlegen': {
+      // änderbar: in der Schublade unter „Wiederholen“ (verknüpft in derselben Transaktion); gesperrt: nur ein
+      // vorbelegtes Formular in den Einstellungen, die Buchung bleibt ohne Verknüpfung
+      if (!sperre(b)) return bearbeiten(b.id, { wiederholen: true });
+      const vorschlag: WkVorschlag = { formular: wkFormularAusBuchung(b), basis: b.zahlungsdatum };
+      return void navigate(bereichPfad('erfassen', 'wiederkehrend-neu'), { state: { wkVorschlag: vorschlag } });
+    }
+    case 'wk-loesen': {
+      const name = b.wiederkehrend_name ?? 'der wiederkehrenden Zahlung';
+      buchungWiederkehrendLoesen(b.id).then(
+        () => {
+          useUi.getState().datenGeaendert();
+          useUi.getState().toast(`${b.nummer} gehört nicht mehr zu „${name}“ (im Protokoll) – die Zahlung bleibt, wie sie ist`);
+        },
+        (err: unknown) => useUi.getState().toast(`Nicht gelöst: ${fehlerText(err)}`, 'warn'),
+      );
+      return;
+    }
+    case 'stornieren':
+      return storniereMitNachfrage(b);
+    case 'loeschen':
+      return loeschDialog(b);
+  }
+}
+
 function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
   const s = sperre(b);
   const storniert = s === 'storniert';
@@ -494,18 +795,15 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
       oeffnen();
     }
   };
-  // Endgültig löschen (nur vor der Festschreibung, ohne ausgestellten Beleg; bei Storno beide) – Dialog fragt Rust
-  const loeschKnopf = vielleichtLoeschbar(b) ? (
-    <button
-      type="button"
-      className="icon-btn sm bu-del"
-      title={storniert ? 'Löschen … (Buchung und Storno-Buchung gemeinsam)' : 'Löschen …'}
-      aria-label="Löschen"
-      onClick={() => loeschDialog(b)}
-    >
-      <Trash2 />
-    </button>
-  ) : null;
+  // „⋯“-Menü (lib/buchung-menue.ts): ohne Einträge kein Knopf
+  const punkte = buchungMenue(b);
+  const [menueAnker, setMenueAnker] = useState<HTMLElement | null>(null);
+  const menueZu = useCallback(() => setMenueAnker(null), []);
+  const navigate = useNavigate();
+  const aktion = (a: BuchungAktion) => {
+    setMenueAnker(null);
+    zeilenAktion(a, b, navigate);
+  };
   let text = b.beschreibung;
   if (wer && text.endsWith(` · ${wer}`)) text = text.slice(0, -(wer.length + 3)); // Name steht in der zweiten Zeile
   // aufgeteilt in Positionen (nur Zahlungen ohne eigenen Beleg): die Zeile zeigt den Gesamtbetrag, aufklappbar
@@ -519,7 +817,8 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
         className={`row bu-${b.typ} ${storniert ? 'bu-storniert' : ''}`}
         tabIndex={storniert ? undefined : 0}
         onClick={(e) => {
-          if (!(e.target as Element).closest('a, button')) oeffnen();
+          // Klicks im „⋯“-Menü (Portal am <body>) kommen über React auch hier an – nur echte Klicks in die Zeile
+          if (e.currentTarget.contains(e.target as Node) && !(e.target as Element).closest('a, button')) oeffnen();
         }}
         onKeyDown={onKey}
       >
@@ -592,6 +891,11 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
                 {positionenAnzahl(positionen.length)}
               </button>
             ) : null}
+            {b.wiederkehrend_id != null ? (
+              <span className="bu-wk-ic" title={`Wiederkehrende Zahlung „${b.wiederkehrend_name ?? 'gelöscht'}“`} aria-label={`Wiederkehrende Zahlung „${b.wiederkehrend_name ?? 'gelöscht'}“`} role="img">
+                <Repeat />
+              </span>
+            ) : null}
             {storniert ? <span className="badge storniert">storniert</span> : null}
           </div>
         </td>
@@ -612,60 +916,6 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
         </td>
         <td className="num bu-amt-td">
           <div className="bu-amt-w">
-            {storniert ? (
-              loeschKnopf ? <span className="bu-acts">{loeschKnopf}</span> : null
-            ) : (
-              <span className="bu-acts">
-                <button
-                  type="button"
-                  className="icon-btn sm"
-                  title={s ? 'Ansehen' : 'Bearbeiten (mit Protokoll)'}
-                  aria-label={s ? 'Ansehen' : 'Bearbeiten'}
-                  onClick={() => bearbeiten(b.id)}
-                >
-                  {s ? <Eye /> : <Pencil />}
-                </button>
-                {b.storno_von_id == null ? (
-                  <button
-                    type="button"
-                    className="icon-btn sm"
-                    title="Beleg anhängen …"
-                    aria-label="Beleg anhängen"
-                    onClick={() => void belegAnhaengenDialog({ id: b.id, nummer: b.nummer, typ: b.typ })}
-                  >
-                    <FileUp />
-                  </button>
-                ) : null}
-                {belegNachholbar(b) ? (
-                  <button
-                    type="button"
-                    className="icon-btn sm"
-                    title={`Beleg aus Kladdy zu ${b.nummer} erstellen (verknüpft diese Einnahme, bucht nichts doppelt)`}
-                    aria-label="Beleg erstellen"
-                    onClick={() => bearbeiten(b.id, { beleg: 'quittung' })}
-                  >
-                    <ReceiptText />
-                  </button>
-                ) : null}
-                {kannStornieren(b) ? (
-                  <button
-                    type="button"
-                    className="icon-btn sm bu-del"
-                    title="Stornieren (Gegenbuchung statt Löschen, GoBD)"
-                    aria-label="Stornieren"
-                    onClick={() => storniereMitNachfrage(b)}
-                  >
-                    <Ban />
-                  </button>
-                ) : null}
-                {loeschKnopf}
-                {s === 'beleg' || s === 'festgeschrieben' || s === 'modul' ? (
-                  <span className="icon-btn sm bu-lock" tabIndex={0} title={s === 'beleg' && b.rechnung_id != null ? `Gehört zu ${b.rechnung_nummer || 'einem Beleg ohne Nr.'}. ${SPERR_TEXT.beleg}` : SPERR_TEXT[s]}>
-                    <Lock />
-                  </span>
-                ) : null}
-              </span>
-            )}
             {s === 'beleg' ? (
               <span className="bu-lock-ic" title="nur per Storno des Belegs änderbar">
                 <Lock />
@@ -674,6 +924,25 @@ function Zeile({ b, q }: { b: BuchungZeile; q: string }) {
             <span className={`bu-amt ${b.typ === 'einnahme' ? 'ein' : 'aus'}`} title={storniert ? 'storniert – zählt nicht mehr' : undefined}>
               {betragAnzeige(b)}
             </span>
+            {punkte.length ? (
+              <button
+                type="button"
+                className={`icon-btn sm bu-mehr ${menueAnker ? 'open' : ''}`}
+                aria-haspopup="menu"
+                aria-expanded={!!menueAnker}
+                title="Aktionen"
+                aria-label={`Aktionen zu ${b.nummer}`}
+                onClick={(e) => {
+                  const ziel = e.currentTarget;
+                  setMenueAnker((x) => (x ? null : ziel));
+                }}
+              >
+                <Ellipsis />
+              </button>
+            ) : (
+              <span className="bu-mehr-platz" aria-hidden="true" />
+            )}
+            {menueAnker ? <MehrMenue anker={menueAnker} punkte={mitSymbol(punkte)} titel={`Aktionen zu ${b.nummer}`} onZu={menueZu} onWahl={aktion} /> : null}
           </div>
         </td>
       </tr>

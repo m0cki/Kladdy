@@ -4,6 +4,7 @@
  * Formular-Prüfung ⇒ `daten` für die Rust-Commands buchung_anlegen / buchung_aendern.
  * Geld nur in Cent (money.ts). Mit Vitest getestet (buchungen.test.ts). */
 import { beschreibungAus, positionenPruefen, positionenSchluessel, type BuchungsPosition } from './buchungspositionen';
+import type { Rhythmus } from './liquiditaet';
 import { anteil, formatBetrag, parseBetrag } from './money';
 import type { PositionFormular } from './rechnungen';
 import { istStornoPaar } from './stornierte';
@@ -68,6 +69,9 @@ export interface BuchungZeile {
   /** Aufteilung in Positionen (Tabelle buchungspositionen, nur Zahlungen ohne eigenen Beleg), in ihrer Reihenfolge;
    *  fehlt = keine (lib/buchungspositionen.ts) */
   positionen?: BuchungsPosition[];
+  /** wiederkehrende Zahlung, zu der die Buchung gehört (über „Buchen“, „Wiederholen“ oder „Zuordnen“), und ihr Name */
+  wiederkehrend_id?: number | null;
+  wiederkehrend_name?: string | null;
 }
 
 /* ================= Regeln ================= */
@@ -438,6 +442,13 @@ export interface BuchungDaten {
   /** Aufteilung in Positionen (src-tauri/src/buchungspositionen.rs): leer = keine bzw. vorhandene entfernen, sonst
    *  mindestens zwei, Summe = betrag_cent. Fehlt = beim Ändern unverändert. Nicht beim Beleg zur Buchung. */
   positionen?: BuchungsPosition[];
+  /** nur beim Anlegen: fällige wiederkehrende Zahlung, die damit gebucht wird – Rust setzt wiederkehrend_id und rückt
+   *  in derselben Transaktion ihre Fälligkeit weiter (nur wenn `faellig` noch ihre nächste ist) */
+  wiederkehrend?: { id: number; faellig: string };
+  /** „Wiederholen“ (Anlegen und Ändern einer nicht festgeschriebenen Zahlung ohne Verknüpfung): aus der Buchung eine
+   *  neue wiederkehrende Zahlung machen bzw. sie einer vorhandenen zuordnen – Rust in derselben Transaktion
+   *  (liquiditaet::wiederholen_in) */
+  wiederholen?: { art: 'neu'; rhythmus: Rhythmus } | { art: 'zuordnen'; id: number };
 }
 
 export type FormFeld = 'betrag' | 'kategorie' | 'zahlungsdatum' | 'beschreibung' | 'wer' | 'privat';

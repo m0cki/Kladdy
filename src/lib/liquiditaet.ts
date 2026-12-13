@@ -5,15 +5,21 @@
  * heute (Start 0) aus erwarteten Zahlungen, alle NACH heute und bis heute + Horizont (30/60/90 Tage):
  * - offene Rechnungen am Fälligkeitstag + Ø Zahlungsverzug (aus der Historie, per Regler änderbar); landet der Tag auf
  *   heute oder davor, frühestens heute + 3 Tage. Überfällige (Fälligkeit vor heute) lassen sich ausschalten.
- * - wiederkehrende Kosten (Tabelle wiederkehrend, nur aktive) nach Rhythmus und Tag, Monatsende wird gekappt (31. ⇒ 28./29.2.)
+ * - wiederkehrende Zahlungen (Tabelle wiederkehrend, nur aktive; gepflegt in Einstellungen › Ein- & Ausgänge) ab ihrer
+ *   nächsten Fälligkeit nach Rhythmus und Tag, Monatsende wird gekappt (31. ⇒ 28./29.2.). Fällige, noch nicht gebuchte
+ *   (Fälligkeit ≤ heute) zählen hier nicht – die Kurve beginnt heute; sie stehen in Ein- & Ausgänge › „Fällig“.
  * - Planposten (Tabelle planposten, negativ = Ausgabe)
  * - Ø variable Ein- und Ausgänge der letzten 90 Tage, wöchentlich gebündelt (heute + 7, + 14 …), als „Ø“ markiert.
  *   Ohne Buchungen ohne Geldfluss (AfA/Pauschale, §5), ohne Zahlungen zu Rechnungen (stehen einzeln oben) und ohne
- *   wiederkehrende Zahlungen. Weil heute noch keine Buchung auf ihre Vorlage verweist (buchungen.wiederkehrend_id kommt
- *   mit Phase 7), werden die Termine der aktiven wiederkehrenden Posten im Rückblick abgezogen, soweit keine verknüpfte
- *   Buchung sie abdeckt – sonst zählten Handy & Co. doppelt (einzeln und im Durchschnitt).
+ *   wiederkehrende Zahlungen. Über „Buchen“ (Ein- & Ausgänge › Fällig) entstandene Buchungen verweisen auf ihre Vorlage
+ *   (buchungen.wiederkehrend_id, die Storno-Gegenbuchung ebenso) und zählen nicht im Ø; Handy & Co. von Hand erfasst
+ *   (ohne Verweis, z. B. vor Dezember 2026) stecken dagegen in den Buchungen. Deshalb werden die Termine der aktiven
+ *   wiederkehrenden Zahlungen im Rückblick abgezogen, soweit keine verknüpfte Buchung sie abdeckt – sonst zählten sie
+ *   doppelt (einzeln in der Vorschau und im Durchschnitt). Abgezogen werden nur Termine vor der nächsten Fälligkeit
+ *   (erledigt: gebucht oder übersprungen); noch fällige (≥ naechstes_datum) sind nicht gebucht und stecken in keiner
+ *   Summe. Ein übersprungener Termin wird mit abgezogen (meist wurde er von Hand gebucht); nie unter 0.
  * Gerundet wird nur an zwei Stellen: Ø Zahlungsverzug auf ganze Tage, Wochen-Ø auf ganze Cent. */
-import type { BuchungTyp } from './buchungen';
+import type { BuchungTyp, Zahlungsart } from './buchungen';
 import { tageZwischen } from './kunden';
 import { plusTage } from './zeitraum';
 
@@ -29,7 +35,7 @@ export interface LiqBuchung {
   storno_von_id: number | null;
   /** Art des Belegs, zu dem die Zahlung gehört ('rechnung', 'quittung' …), sonst null */
   rechnung_art: string | null;
-  /** Vorlage aus wiederkehrend (ab Phase 7) */
+  /** wiederkehrende Zahlung, über die gebucht wurde (Ein- & Ausgänge › Fällig › „Buchen“) */
   wiederkehrend_id: number | null;
 }
 
@@ -60,11 +66,13 @@ export interface Planposten {
 
 /* ---------- Wiederkehrende Zahlungen (Tabelle wiederkehrend) ---------- */
 
-export type Rhythmus = 'monatlich' | 'vierteljaehrlich' | 'jaehrlich';
+export type Rhythmus = 'monatlich' | 'vierteljaehrlich' | 'halbjaehrlich' | 'jaehrlich';
 
+/** Wie RHYTHMEN/rhythmus_monate in src-tauri/src/liquiditaet.rs. */
 export const RHYTHMEN: readonly { value: Rhythmus; label: string; monate: number }[] = [
   { value: 'monatlich', label: 'Monatlich', monate: 1 },
   { value: 'vierteljaehrlich', label: 'Vierteljährlich', monate: 3 },
+  { value: 'halbjaehrlich', label: 'Halbjährlich', monate: 6 },
   { value: 'jaehrlich', label: 'Jährlich', monate: 12 },
 ];
 
@@ -72,14 +80,17 @@ export const istRhythmus = (v: unknown): v is Rhythmus => RHYTHMEN.some((r) => r
 const schrittMonate = (r: Rhythmus): number => RHYTHMEN.find((x) => x.value === r)!.monate;
 
 /**
- * Inhalt von wiederkehrend.vorlage_json (Version 1, geschrieben von src-tauri/src/liquiditaet.rs, dort ebenso geprüft):
- *   { "name": "Handyvertrag", "betrag_cent": 2999, "typ": "ausgabe", "kategorie_id": 4, "tag": 20 }
- * - name: 1–80 Zeichen · betrag_cent: ganze Cent > 0 (Richtung über typ) · typ: 'einnahme' | 'ausgabe'
- * - kategorie_id: optional (null), sonst eine Kategorie mit passendem typ
- * - tag: 1–31, Tag im Monat; in kürzeren Monaten der letzte Tag (31. ⇒ 30.4., 28./29.2.)
- * Rhythmus und nächster Termin stehen in eigenen Spalten (rhythmus, naechstes_datum = Anker: ab da alle 1/3/12 Monate).
- * Phase 7 („wiederkehrende Buchungen“) darf weitere Felder ergänzen (z. B. zahlungsart, lieferant, beschreibung);
- * unbekannte Felder werden hier ignoriert und beim Ändern in Rust erhalten.
+ * Inhalt von wiederkehrend.vorlage_json (geschrieben von src-tauri/src/liquiditaet.rs, dort ebenso geprüft):
+ *   { "name": "Handyvertrag", "betrag_cent": 2999, "typ": "ausgabe", "kategorie_id": 4, "tag": 20,
+ *     "lieferant": "Telekom", "kunde_id": null, "zahlungsart": "bank" }
+ * - name: 1–80 Zeichen (= Beschreibung der Buchung) · betrag_cent: ganze Cent > 0 (Richtung über typ)
+ * - typ: 'einnahme' | 'ausgabe' · kategorie_id: optional (null), sonst eine Kategorie mit passendem typ
+ * - tag: 1–31, Tag im Monat; in kürzeren Monaten der letzte (31. ⇒ 30.4., 28./29.2.)
+ * - seit den wiederkehrenden Zahlungen (Entscheidung vom 13.12.2026), alle optional – ältere Zeilen haben sie nicht:
+ *   lieferant (Geschäft, nur Ausgaben), kunde_id (nur Einnahmen, immer per ID), zahlungsart ('bar' | 'bank' | 'paypal').
+ *   Fehlt eins oder ist es ungültig, gilt null (die Zahlung bleibt nutzbar).
+ * Rhythmus und nächste Fälligkeit stehen in eigenen Spalten (rhythmus, naechstes_datum: ab da alle 1/3/6/12 Monate).
+ * Unbekannte Felder werden hier ignoriert und beim Ändern in Rust erhalten.
  */
 export interface WiederkehrendVorlage {
   name: string;
@@ -87,13 +98,16 @@ export interface WiederkehrendVorlage {
   typ: BuchungTyp;
   kategorie_id: number | null;
   tag: number;
+  lieferant: string | null;
+  kunde_id: number | null;
+  zahlungsart: Zahlungsart | null;
 }
 
 export interface Wiederkehrend {
   id: number;
   vorlage: WiederkehrendVorlage;
   rhythmus: Rhythmus;
-  /** Anker 'YYYY-MM-DD' */
+  /** nächste Fälligkeit 'YYYY-MM-DD' (Anker der Termine; rückt beim Buchen bzw. Überspringen weiter) */
   naechstes_datum: string;
   aktiv: boolean;
 }
@@ -121,7 +135,10 @@ export function vorlageLesen(v: unknown): WiederkehrendVorlage | null {
   if (typ !== 'einnahme' && typ !== 'ausgabe') return null;
   if (kategorie_id !== null && (!Number.isSafeInteger(kategorie_id) || (kategorie_id as number) < 1)) return null;
   if (!Number.isInteger(tag) || (tag as number) < 1 || (tag as number) > 31) return null;
-  return { name, betrag_cent: betrag_cent as number, typ, kategorie_id: kategorie_id as number | null, tag: tag as number };
+  const lieferant = typ === 'ausgabe' && typeof o.lieferant === 'string' && o.lieferant.trim() ? o.lieferant.trim() : null;
+  const kunde_id = typ === 'einnahme' && Number.isSafeInteger(o.kunde_id) && (o.kunde_id as number) > 0 ? (o.kunde_id as number) : null;
+  const zahlungsart = o.zahlungsart === 'bar' || o.zahlungsart === 'bank' || o.zahlungsart === 'paypal' ? o.zahlungsart : null;
+  return { name, betrag_cent: betrag_cent as number, typ, kategorie_id: kategorie_id as number | null, tag: tag as number, lieferant, kunde_id, zahlungsart };
 }
 
 /** Datenbankzeile ⇒ Wiederkehrend; null bei unlesbarer Vorlage oder unbekanntem Rhythmus (wird dann übergangen). */
@@ -251,7 +268,8 @@ export interface VariablerSchnitt {
 
 /**
  * Ø variable Ein- und Ausgänge je Woche aus den letzten 90 Tagen (heute − 90 < Zahlungsdatum ≤ heute), siehe Kopf.
- * Je Typ summiert (Storno zieht ab), abzüglich nicht verknüpfter Termine aktiver wiederkehrender Posten, nie unter 0.
+ * Je Typ summiert (Storno zieht ab), abzüglich nicht verknüpfter erledigter Termine (vor der nächsten Fälligkeit)
+ * aktiver wiederkehrender Zahlungen, nie unter 0.
  */
 export function variablerSchnitt(buchungen: readonly LiqBuchung[], wiederkehrend: readonly Wiederkehrend[], heute: string): VariablerSchnitt {
   const von = plusTage(heute, -RUECKBLICK_TAGE);
@@ -271,7 +289,9 @@ export function variablerSchnitt(buchungen: readonly LiqBuchung[], wiederkehrend
   }
   for (const w of wiederkehrend) {
     if (!w.aktiv) continue;
-    const offen = Math.max(0, wiederkehrTermine(w, von, heute, true).length - (verknuepft.get(w.id) ?? 0));
+    // erledigte Termine im Rückblick (vor der nächsten Fälligkeit), soweit keine verknüpfte Buchung sie abdeckt
+    const erledigt = wiederkehrTermine(w, von, heute, true).filter((t) => t < w.naechstes_datum).length;
+    const offen = Math.max(0, erledigt - (verknuepft.get(w.id) ?? 0));
     if (w.vorlage.typ === 'einnahme') ein -= offen * w.vorlage.betrag_cent;
     else aus -= offen * w.vorlage.betrag_cent;
   }
@@ -492,3 +512,30 @@ export function nachWochen(zahlungen: readonly Zahlung[]): Woche[] {
 /** Nächster Termin eines wiederkehrenden Postens ab morgen (für die Liste), null wenn keiner im nächsten Jahr. */
 export const naechsterTermin = (w: Pick<Wiederkehrend, 'vorlage' | 'rhythmus' | 'naechstes_datum'>, heute: string): string | null =>
   wiederkehrTermine(w, heute, plusTage(heute, 400))[0] ?? null;
+
+/* ================= Fällig (Ein- & Ausgänge › „Fällig“, §6.3) ================= */
+
+/** Fälligkeit nach `datum`: ein Schritt weiter am Tag `tag`, Monatsende gekappt (wie naechster_termin in Rust). */
+export function naechsteFaelligkeit(datum: string, rhythmus: Rhythmus, tag: number): string {
+  const i = Number(datum.slice(0, 4)) * 12 + Number(datum.slice(5, 7)) - 1 + schrittMonate(rhythmus);
+  return datumIn(Math.floor(i / 12), (i % 12) + 1, tag);
+}
+
+export interface Faellig {
+  w: Wiederkehrend;
+  /** älteste offene Fälligkeit (= naechstes_datum) */
+  datum: string;
+  /** weitere bis heute fällige Termine danach („+N weitere fällig“) */
+  weitere: number;
+}
+
+/**
+ * Fällige wiederkehrende Zahlungen: aktiv und nächste Fälligkeit ≤ heute. Je Zahlung nur die älteste Fälligkeit, dazu
+ * die Zahl der weiteren bis heute; nach Buchen bzw. Überspringen kommt die nächste. Sortiert nach Datum, dann Name.
+ */
+export function faelligeZahlungen(liste: readonly Wiederkehrend[], heute: string): Faellig[] {
+  return liste
+    .filter((w) => w.aktiv && w.naechstes_datum <= heute)
+    .map((w) => ({ w, datum: w.naechstes_datum, weitere: wiederkehrTermine(w, w.naechstes_datum, heute).length }))
+    .sort((a, b) => (a.datum < b.datum ? -1 : a.datum > b.datum ? 1 : a.w.vorlage.name.localeCompare(b.w.vorlage.name, 'de')));
+}

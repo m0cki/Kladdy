@@ -2,12 +2,12 @@
  * Es gibt keinen Kontostand – die Kurve startet heute bei 0 € und zeigt den erwarteten Überschuss ab heute.
  * Aufbau wie referenz/prototyp/js/pages/liquiditaet.js: Kennzahlen (erwartete Eingänge, Ausgaben, Überschuss, engster
  * Moment), Treppen-Diagramm mit Hinweis bei Engpass, erwartete Zahlungen je Kalenderwoche, Annahmen (wirken sofort,
- * gespeichert als Einstellung 'liquiditaet_annahmen'), wiederkehrende Kosten und Planposten.
+ * gespeichert als Einstellung 'liquiditaet_annahmen'), wiederkehrende Zahlungen (nur lesen, gepflegt in Einstellungen ›
+ * Ein- & Ausgänge) und Planposten.
  * Zeitraum in der Adresse (?tage=30|60|90). Rechnen in lib/liquiditaet.ts, Daten in lib/queries/{auswertung,liquiditaet}.ts. */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CalendarDays, Check, FileText, Filter, Info, List, RotateCcw, Repeat, Sigma, TriangleAlert, Waves } from 'lucide-react';
-import type { KategorieWahl } from '../../lib/buchungen';
 import {
   ANNAHMEN_STANDARD,
   HORIZONTE,
@@ -24,7 +24,6 @@ import {
 } from '../../lib/liquiditaet';
 import { formatBetrag } from '../../lib/money';
 import { ladeLiquiditaet, type LiquiditaetDaten } from '../../lib/queries/auswertung';
-import { ladeKategorienWahl } from '../../lib/queries/buchungen';
 import { speichereAnnahmen } from '../../lib/queries/liquiditaet';
 import { fehlerText } from '../../lib/fehler';
 import { heute as heuteIso } from '../../lib/zeitraum';
@@ -38,7 +37,7 @@ import { AuswertungKopf } from './AuswertungKopf';
 import { PlanpostenKarte, WiederkehrendListe, planVerschieben } from './LiqPosten';
 import { useHochzaehlen } from './useHochzaehlen';
 
-type Daten = LiquiditaetDaten & { kategorien: KategorieWahl[] };
+type Daten = LiquiditaetDaten;
 
 const euro0 = (c: number, vorzeichen = false) => formatBetrag(c, { nachkomma: 0, vorzeichen: vorzeichen ? 'immer' : 'auto' });
 const datumLang = (iso: string) => `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
@@ -55,8 +54,7 @@ export default function Liquiditaet() {
 
   const laden = useCallback(async (): Promise<Daten> => {
     void datenStand; // nach jedem Schreibvorgang neu laden
-    const [d, kategorien] = await Promise.all([ladeLiquiditaet(), ladeKategorienWahl()]);
-    return { ...d, kategorien };
+    return ladeLiquiditaet();
   }, [datenStand]);
   const { zustand, erneut } = useLaden(laden);
 
@@ -219,7 +217,7 @@ function Inhalt({ d, tage }: { d: Daten; tage: number }) {
               </button>
             </div>
             <AnnahmenSchalter d={d} v={v} a={a} h={h} schalte={schalte} setA={setA} />
-            <WiederkehrendListe wiederkehrend={d.wiederkehrend} kategorien={d.kategorien} heute={h} />
+            <WiederkehrendListe wiederkehrend={d.wiederkehrend} heute={h} />
           </section>
           <section className="card reveal" style={reveal(10)}>
             <div className="card-head">
@@ -507,7 +505,7 @@ function AnnahmenSchalter({ d, v, a, h, schalte, setA }: SchalterProps) {
           ueber.length ? `${plural(ueber.length, 'Rechnung', 'Rechnungen')} · ${euro0(summe(ueber))} · frühestens in 3 Tagen` : 'derzeit keine überfällig',
           `sub ${a.offene ? '' : 'off'}`,
         )}
-        {schalter('wiederkehrend', 'Feste Kosten', aktiv.length ? `${plural(aktiv.length, 'wiederkehrender Posten', 'wiederkehrende Posten')} · ${namen}` : 'noch keine eingetragen')}
+        {schalter('wiederkehrend', 'Wiederkehrende Zahlungen', aktiv.length ? `${plural(aktiv.length, 'aktive Zahlung', 'aktive Zahlungen')} · ${namen}` : 'noch keine eingetragen')}
         {schalter('plan', 'Planposten', plan.length ? `${plural(plan.length, 'Posten', 'Posten')} · ${euro0(plan.reduce((s, p) => s + p.betrag_cent, 0), true)}` : 'noch keine eingetragen')}
         {schalter('variabel', 'Ø übrige Einnahmen und Ausgaben', `${euro0(v.schnitt.ein, true)} / ${euro0(-v.schnitt.aus, true)} pro Woche · Quittungen, Sprit, Material … der letzten 90 Tage`)}
       </div>

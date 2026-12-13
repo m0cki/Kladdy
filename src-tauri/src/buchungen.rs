@@ -28,6 +28,7 @@ use crate::belege;
 use crate::buchungspositionen::{self, BuchungsPosition};
 use crate::datenbank::{self, db_fehler};
 use crate::kunden;
+use crate::liquiditaet;
 use crate::nummern;
 use crate::papierbelege;
 use crate::termine;
@@ -74,6 +75,14 @@ pub struct BuchungEingabe {
     /// entfernen; sonst mindestens zwei, Summe genau `betrag_cent`.
     #[serde(default)]
     pub positionen: Option<Vec<BuchungsPosition>>,
+    /// nur beim Anlegen: fällige wiederkehrende Zahlung, die damit gebucht wird (Ein- & Ausgänge › Fällig › „Buchen“).
+    /// Setzt `wiederkehrend_id` und rückt in derselben Transaktion ihre Fälligkeit weiter (liquiditaet::gebucht_in).
+    #[serde(default)]
+    pub wiederkehrend: Option<liquiditaet::WiederkehrendBezug>,
+    /// „Wiederholen“ (Anlegen und Ändern): aus dieser Buchung eine wiederkehrende Zahlung anlegen oder sie einer
+    /// vorhandenen zuordnen – in derselben Transaktion nach dem Speichern (liquiditaet::wiederholen_in).
+    #[serde(default)]
+    pub wiederholen: Option<liquiditaet::Wiederholen>,
 }
 
 /// Antwort an das Frontend.
@@ -91,6 +100,9 @@ pub struct BuchungErgebnis {
     pub kunde_neu: bool,
     /// Anzahl der in diesem Vorgang angelegten Zeilen in `belege`
     pub belege_neu: i64,
+    /// nur bei „Wiederholen“: die wiederkehrende Zahlung, zu der die Buchung jetzt gehört
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wiederholen: Option<liquiditaet::WkVerknuepfung>,
 }
 
 /* ---------- Prüfen ohne Datenbank ---------- */
@@ -116,6 +128,8 @@ struct Geprueft {
     papier: Option<bool>,
     /// geprüft (buchungspositionen::pruefen): leer = keine
     positionen: Option<Vec<BuchungsPosition>>,
+    wiederkehrend: Option<liquiditaet::WiederkehrendBezug>,
+    wiederholen: Option<liquiditaet::Wiederholen>,
 }
 
 /// Getrimmter Text, leer ⇒ None.
@@ -214,6 +228,23 @@ fn pruefen(d: &BuchungEingabe) -> Result<Geprueft, String> {
         Some(l) => Some(buchungspositionen::pruefen(l, d.betrag_cent)?),
         None => None,
     };
+    if let Some(w) = &d.wiederkehrend {
+        datum_lesen("Fälligkeit", &w.faellig)?;
+        if d.termin_id.is_some() {
+            return Err(
+                "Eine Buchung gehört entweder zu einem Termin oder zu einer wiederkehrenden Zahlung.".into(),
+            );
+        }
+    }
+    if let Some(w) = &d.wiederholen {
+        liquiditaet::wiederholen_pruefen(w)?;
+        if d.wiederkehrend.is_some() {
+            return Err(
+                "Eine fällige Zahlung wird gebucht – „Wiederholen“ ist dabei schon festgelegt."
+                    .into(),
+            );
+        }
+    }
     Ok(Geprueft {
         typ: d.typ.clone(),
         zahlungsdatum: d.zahlungsdatum.clone(),
@@ -232,6 +263,8 @@ fn pruefen(d: &BuchungEingabe) -> Result<Geprueft, String> {
         termin_id: d.termin_id,
         papier: d.papier,
         positionen,
+        wiederkehrend: d.wiederkehrend.clone(),
+        wiederholen: d.wiederholen.clone(),
     })
 }
 
@@ -441,13 +474,16 @@ async fn anlegen_in(
     if let Some(t) = g.termin_id {
         termine::abschluss_pruefen(tx, t).await?;
     }
+    if let Some(w) = &g.wiederkehrend {
+        liquiditaet::buchbar_pruefen(tx, w, &g.typ).await?;
+    }
     let (kunde_id, kunde_nummer, kunde_neu) = kunde_bestimmen(tx, g, zeitpunkt).await?;
     let nummer = nummern::vergeben_fortlaufend(tx, "buchung", g.jahr_heute).await?;
     let id = sqlx::query(
         "INSERT INTO buchungen (nummer, typ, zahlungsdatum, belegdatum, betrag_cent, privatanteil_prozent,
-           kategorie_id, kunde_id, lieferant, art, zahlungsart, belegnummer, beschreibung, termin_id, erstellt_am,
-           geaendert_am)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'zahlung', ?, ?, ?, ?, ?, ?)",
+           kategorie_id, kunde_id, lieferant, art, zahlungsart, belegnummer, beschreibung, termin_id, wiederkehrend_id,
+           erstellt_am, geaendert_am)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'zahlung', ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&nummer)
     .bind(&g.typ)
@@ -462,6 +498,7 @@ async fn anlegen_in(
     .bind(&g.belegnummer)
     .bind(&g.beschreibung)
     .bind(g.termin_id)
+    .bind(g.wiederkehrend.as_ref().map(|w| w.id))
     .bind(zeitpunkt)
     .bind(zeitpunkt)
     .execute(&mut *tx)
@@ -487,6 +524,15 @@ async fn anlegen_in(
     if let Some(t) = g.termin_id {
         termine::abschliessen_in(tx, t, true, zeitpunkt).await?;
     }
+    // fällige wiederkehrende Zahlung: eine Fälligkeit weiter (nur wenn sie noch fällig ist, sonst alles zurück)
+    if let Some(w) = &g.wiederkehrend {
+        liquiditaet::gebucht_in(tx, w, id, zeitpunkt).await?;
+    }
+    // „Wiederholen“: neue wiederkehrende Zahlung aus dieser Buchung bzw. einer vorhandenen zuordnen
+    let wiederholen = match &g.wiederholen {
+        Some(w) => Some(liquiditaet::wiederholen_in(tx, id, w, zeitpunkt).await?),
+        None => None,
+    };
     let belege = belege::belege_ablegen(
         tx,
         ablage,
@@ -504,6 +550,7 @@ async fn anlegen_in(
         kunde_nummer,
         kunde_neu,
         belege_neu: belege.len() as i64,
+        wiederholen,
     })
 }
 
@@ -562,6 +609,11 @@ pub async fn aendern(
     if g.termin_id.is_some() {
         return Err("Einen Termin verknüpft nur das Erfassen einer neuen Einnahme.".into());
     }
+    if g.wiederkehrend.is_some() {
+        return Err(
+            "Eine wiederkehrende Zahlung verknüpft nur das Erfassen einer neuen Buchung.".into(),
+        );
+    }
     belege::in_transaktion_mit_ablage(conn, ablage, async |tx, neue| {
         aendern_in(tx, ablage, id, &g, zeitpunkt, neue).await
     })
@@ -579,6 +631,14 @@ pub(crate) async fn aendern_ohne_dateien_in(
     let g = pruefen(daten)?;
     if g.termin_id.is_some() {
         return Err("Einen Termin verknüpft nur das Erfassen einer neuen Einnahme.".into());
+    }
+    if g.wiederkehrend.is_some() {
+        return Err(
+            "Eine wiederkehrende Zahlung verknüpft nur das Erfassen einer neuen Buchung.".into(),
+        );
+    }
+    if g.wiederholen.is_some() {
+        return Err("„Wiederholen“ gibt es hier nicht.".into());
     }
     if !g.belege.is_empty() {
         return Err("Dateien gehören hier an den Beleg, nicht an die Buchung.".into());
@@ -604,6 +664,13 @@ async fn aendern_in(
     let alt_datum = feld_text(&alt, "zahlungsdatum").unwrap_or_default();
     if ist_festgeschrieben(&bis, &alt_datum) || ist_festgeschrieben(&bis, &g.zahlungsdatum) {
         return Err(festgeschrieben_meldung(&bis));
+    }
+    if feld_i64(&alt, "wiederkehrend_id").is_some()
+        && feld_text(&alt, "typ").as_deref() != Some(g.typ.as_str())
+    {
+        return Err(format!(
+            "Die Buchung {nummer} gehört zu einer wiederkehrenden Zahlung – Einnahme/Ausgabe erst nach „Verknüpfung lösen“ ändern."
+        ));
     }
     kategorie_pruefen(tx, g.kategorie_id, &g.typ, feld_i64(&alt, "kategorie_id")).await?;
     let (kunde_id, kunde_nummer, kunde_neu) = kunde_bestimmen(tx, g, zeitpunkt).await?;
@@ -694,6 +761,10 @@ async fn aendern_in(
     if let Some(p) = papier {
         papierbelege::angleichen_in(tx, id, p, zeitpunkt).await?;
     }
+    let wiederholen = match &g.wiederholen {
+        Some(w) => Some(liquiditaet::wiederholen_in(tx, id, w, zeitpunkt).await?),
+        None => None,
+    };
     let belege = belege::belege_ablegen(
         tx,
         ablage,
@@ -711,6 +782,7 @@ async fn aendern_in(
         kunde_nummer,
         kunde_neu,
         belege_neu: belege.len() as i64,
+        wiederholen,
     })
 }
 
@@ -754,6 +826,7 @@ async fn stornieren_in(
         kunde_nummer,
         kunde_neu: false,
         belege_neu: 0,
+        wiederholen: None,
     })
 }
 
@@ -780,13 +853,15 @@ pub(crate) async fn gegenbuchung_in(
     }
     let nummer = nummern::vergeben_fortlaufend(tx, "buchung", jahr_heute).await?;
     // Übernommen wird alles, was die Wirkung der Buchung bestimmt (auch USt und Anlage), damit sich beide aufheben.
+    // Auch wiederkehrend_id: die Liquidität zählt die Gegenbuchung gegen (lib/liquiditaet.ts), die Zahlung selbst bleibt
+    // unverändert (ihre Fälligkeit rückt durch ein Storno nicht zurück).
     let storno_id = sqlx::query(
         "INSERT INTO buchungen (nummer, typ, zahlungsdatum, betrag_cent, ust_satz, ust_cent, privatanteil_prozent,
            kategorie_id, kunde_id, lieferant, art, zahlungsart, belegnummer, beschreibung, anlage_id, storno_von_id,
-           erstellt_am, geaendert_am)
+           wiederkehrend_id, erstellt_am, geaendert_am)
          SELECT ?, typ, ?, betrag_cent, ust_satz, ust_cent, privatanteil_prozent,
            kategorie_id, kunde_id, lieferant, art, zahlungsart, nummer, 'Storno von ' || nummer || ': ' || beschreibung,
-           anlage_id, id, ?, ?
+           anlage_id, id, wiederkehrend_id, ?, ?
          FROM buchungen WHERE id = ?",
     )
     .bind(&nummer)
@@ -1280,6 +1355,8 @@ mod tests {
             termin_id: None,
             papier: None,
             positionen: None,
+            wiederkehrend: None,
+            wiederholen: None,
         }
     }
 
@@ -1389,7 +1466,8 @@ mod tests {
                     kunde_id: None,
                     kunde_nummer: None,
                     kunde_neu: false,
-                    belege_neu: 0
+                    belege_neu: 0,
+                    wiederholen: None,
                 }
             );
 
@@ -2095,6 +2173,7 @@ mod tests {
             kunde_nummer: Some("K-0001".into()),
             kunde_neu: true,
             belege_neu: 2,
+            wiederholen: None,
         })
         .unwrap();
         assert_eq!(
