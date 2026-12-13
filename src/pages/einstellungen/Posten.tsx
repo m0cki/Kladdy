@@ -1,4 +1,5 @@
-/* Einstellungen › Steuern: Posten (ANLEITUNG §6.10, Entscheidung vom 11.12.2026). Hinterlegte Beschreibungen für
+/* Einstellungen › Ein- & Ausgänge: Karte „Häufige Einträge“ (ANLEITUNG §6.10, Entscheidungen vom 11. und 13.12.2026;
+ * im Code und in der Datenbank weiter „Posten“, Tabelle posten). Hinterlegte Beschreibungen für
  * wiederkehrende Ausgaben und Einnahmen, damit gleiche Kosten und Leistungen immer gleich heißen. Je Posten: Text, optional
  * Kategorie, bei Ausgaben Geschäft und ein Standardbetrag. Die Erfassen-Schublade schlägt sie im Feld „Beschreibung“ zuerst
  * vor (Positionen eines Belegs: die Einnahmen). Reine Eingabehilfe – Buchungen verweisen nicht darauf, daher anlegen,
@@ -90,10 +91,10 @@ export function PostenKarte({
     try {
       if (form.id === null) {
         await postenAnlegen(form.werte);
-        toast(`Posten „${r.daten.text}“ angelegt – wird beim Erfassen vorgeschlagen`);
+        toast(`„${r.daten.text}“ angelegt – wird beim Erfassen vorgeschlagen`);
       } else {
         const geaendert = await postenAendern(form.id, form.werte);
-        toast(geaendert ? `Posten „${r.daten.text}“ gespeichert (im Protokoll)` : 'Nichts geändert', geaendert ? 'check' : 'info');
+        toast(geaendert ? `„${r.daten.text}“ gespeichert (im Protokoll)` : 'Nichts geändert', geaendert ? 'check' : 'info');
       }
       schliessen();
       datenGeaendert();
@@ -113,7 +114,7 @@ export function PostenKarte({
       datenGeaendert();
       await neuLaden();
       useUi.getState().showToast({
-        text: `Posten „${p.text}“ gelöscht (im Protokoll) – vorhandene Einträge behalten ihre Beschreibung`,
+        text: `„${p.text}“ gelöscht (im Protokoll) – vorhandene Einträge behalten ihre Beschreibung`,
         icon: 'check',
         actions: [
           {
@@ -194,13 +195,13 @@ export function PostenKarte({
   );
 
   return (
-    <SetCard title="Posten" i={i}>
+    <SetCard title="Häufige Einträge" i={i}>
       <div className="set-row" data-setting="posten">
         <div className="table-wrap">
           <table className="fin-table kat-table posten-table">
             <thead>
               <tr>
-                <th className="l">Posten</th>
+                <th className="l">Beschreibung</th>
                 <th className="l">Geschäft</th>
                 <th>Betrag</th>
                 <th>
@@ -223,7 +224,7 @@ export function PostenKarte({
                     ) : (
                       <tr>
                         <td className="l wrap muted" colSpan={4}>
-                          Noch keine – hier anlegen oder beim Erfassen „als Posten merken“ wählen.
+                          Noch keine – hier anlegen oder beim Erfassen in der Beschreibung „als häufigen Eintrag merken“ wählen.
                         </td>
                       </tr>
                     )}
@@ -234,9 +235,10 @@ export function PostenKarte({
           </table>
         </div>
         <p className="hint">
-          Posten sind feste Beschreibungen für wiederkehrende Ausgaben und Einnahmen, z. B. „Diesel“ oder „Heckenschnitt“. Beim
-          Erfassen stehen sie im Feld „Beschreibung“ ganz oben und füllen Kategorie, Geschäft und Betrag vor, solange diese Felder
-          noch frei sind. Ändern oder Löschen betrifft nur künftige Einträge.
+          Häufige Einträge sind gespeicherte Beschreibungen für Ausgaben und Einnahmen, die immer wieder vorkommen, z. B. „Diesel“
+          oder „Heckenschnitt“. Beim Erfassen stehen sie im Feld „Beschreibung“ ganz oben und füllen Kategorie, Geschäft und Betrag
+          vor, solange diese Felder noch frei sind. Sie buchen nichts automatisch. Ändern oder Löschen betrifft nur künftige
+          Einträge.
         </p>
       </div>
 
@@ -254,11 +256,11 @@ export function PostenKarte({
         <div className="row wrap" data-setting="posten-neu">
           <button type="button" className="btn ghost" onClick={() => oeffnen(null, 'ausgabe')}>
             <Plus />
-            Posten für Ausgaben
+            Häufige Ausgabe
           </button>
           <button type="button" className="btn ghost" onClick={() => oeffnen(null, 'einnahme')}>
             <Plus />
-            Posten für Einnahmen
+            Häufige Einnahme
           </button>
         </div>
       )}
@@ -301,7 +303,7 @@ function PostenForm({ form, kategorien, fehler, laeuft, setze, schliessen, absen
   return (
     <form id="posten-form" className="kat-form" noValidate autoComplete="off" onSubmit={absenden} onKeyDown={onKey}>
       <div className="kat-form-titel">
-        <span>{neu ? 'Neuer Posten' : `„${f.text}“ bearbeiten`}</span>
+        <span>{neu ? (ausgabe ? 'Neue häufige Ausgabe' : 'Neue häufige Einnahme') : `„${f.text}“ bearbeiten`}</span>
         <button type="button" className="icon-btn sm" title="Schließen" aria-label="Formular schließen" onClick={schliessen}>
           <X />
         </button>
@@ -314,7 +316,7 @@ function PostenForm({ form, kategorien, fehler, laeuft, setze, schliessen, absen
               options={TYPEN}
               value={f.typ}
               onChange={(typ) => setze({ typ, kategorieId: '', lieferant: typ === 'ausgabe' ? f.lieferant : '' })}
-              ariaLabel="Art des Postens"
+              ariaLabel="Art des Eintrags"
             />
           ) : (
             <p className="hint">{typName(f.typ)} – die Art lässt sich nach dem Anlegen nicht mehr ändern.</p>

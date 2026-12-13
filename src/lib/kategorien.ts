@@ -1,6 +1,6 @@
 /* Kategorien (ANLEITUNG §2.8, §5 Tabelle kategorien; Standardset aus Migration 0002, Katalog und EÜR-Zuordnung aus der
  * Migration „kategorien“). Reine Logik ohne Datenbank – Speichern in queries/kategorien.ts, Oberfläche in
- * Einstellungen › Steuern (pages/einstellungen/Kategorien.tsx):
+ * Einstellungen › Ein- & Ausgänge (pages/einstellungen/Kategorien.tsx):
  * - Formular prüfen ⇒ Spaltenwerte: Name je Art eindeutig, EÜR-Bereich Pflicht, abziehbarer Anteil nur bei Ausgaben,
  *   „zählt zum Kleinunternehmer-Umsatz“ nur bei Einnahmen, „Wareneingangsbuch“ nur bei Ausgaben, Stichworte klein und
  *   kommagetrennt (Vorschlag beim Erfassen, kategorieAusText in lib/buchungen.ts).

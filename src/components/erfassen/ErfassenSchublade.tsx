@@ -504,7 +504,7 @@ export function ErfassenSchublade() {
     [form, stamm, katGewaehlt, bearbeitung, werVonPosten],
   );
 
-  // „„…“ als Posten merken“: Text mit der aktuellen Kategorie (und bei Ausgaben dem Geschäft), ohne Betrag
+  // „„…“ als häufigen Eintrag merken“ (Tabelle posten): Text mit der aktuellen Kategorie (und bei Ausgaben dem Geschäft), ohne Betrag
   const postenMerken = useCallback(
     async (text: string) => {
       if (!form || !stamm) return;
@@ -515,7 +515,7 @@ export function ErfassenSchublade() {
         await postenAnlegen({ typ: form.typ, text, kategorieId: kat ? String(kat.id) : '', lieferant: wer.length <= LIEFERANT_MAX ? wer : '', betrag: '' });
         const posten = await ladePosten().catch(() => null);
         if (posten) setStamm((s) => (s ? { ...s, posten } : s));
-        ui.showToast({ text: `„${postenText(text)}“ als Posten gemerkt (im Protokoll) · ändern unter Einstellungen › Steuern`, icon: 'check' });
+        ui.showToast({ text: `„${postenText(text)}“ als häufigen Eintrag gemerkt (im Protokoll) · ändern unter Einstellungen › Ein- & Ausgänge`, icon: 'check' });
       } catch (e) {
         ui.showToast({ text: fehlerText(e), icon: 'warn', sticky: true });
       }
@@ -1270,7 +1270,7 @@ interface InhaltProps {
   onKategorie: (id: number) => void;
   /** Posten aus den Vorschlägen der Beschreibung gewählt */
   onPosten: (p: Posten) => void;
-  /** „„…“ als Posten merken“ */
+  /** „„…“ als häufigen Eintrag merken“ */
   onPostenMerken: (text: string) => void;
   /** „In Positionen aufteilen“ bzw. „Zu einem Betrag zusammenfassen“ (Positionen der Buchung) */
   onAufteilen: () => void;
@@ -1379,7 +1379,7 @@ function FormularInhalt(props: InhaltProps) {
 
   const kundenOptionen = useMemo(() => stamm.kunden.map((k) => ({ value: kundenLabel(k), label: k.ort || 'ohne Adresse' })), [stamm.kunden]);
   const katName = useMemo(() => new Map(stamm.kategorien.map((k) => [k.id, k.name])), [stamm.kategorien]);
-  // Beschreibung: Posten zuerst, dann frühere Beschreibungen, am Ende „als Posten merken“ (lib/posten.ts)
+  // Beschreibung: Posten zuerst, dann frühere Beschreibungen, am Ende „als häufigen Eintrag merken“ (lib/posten.ts)
   const beschreibungsListe = useMemo(
     (): Vorschlag[] =>
       beschreibungsVorschlaege(form.beschreibung, typ, stamm.posten, stamm.frueher, { merken: true }).map((v): Vorschlag => {
@@ -1525,7 +1525,7 @@ function FormularInhalt(props: InhaltProps) {
             {zuordnen && !ro ? <p className="hint">Betrag der gewählten Rechnung – gebucht wird die Rechnungssumme.</p> : null}
             {weg === 'beleg' && nachtraeglich && !ro && !fehler.betrag ? <p className="hint">Betrag der Einnahme – die Positionen darunter müssen ihn genau ergeben.</p> : null}
             {aufteilbar ? (
-              <button type="button" className="link bu-bpos-link" title="Mehrere Posten auf einem Bon oder einer Zahlung – gebucht wird der Gesamtbetrag" onClick={onAufteilen}>
+              <button type="button" className="link bu-bpos-link" title="Mehrere Positionen auf einem Bon oder einer Zahlung – gebucht wird der Gesamtbetrag" onClick={onAufteilen}>
                 In Positionen aufteilen
               </button>
             ) : null}

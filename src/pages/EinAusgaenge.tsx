@@ -115,7 +115,7 @@ export default function EinAusgaenge() {
   const laden = useCallback(
     async (): Promise<Daten> => {
       void datenStand; // nach jedem Schreibvorgang neu laden
-      // Filter: auch ausgeblendete Kategorien, die Buchungen haben (Einstellungen › Steuern)
+      // Filter: auch ausgeblendete Kategorien, die Buchungen haben (Einstellungen › Ein- & Ausgänge)
       const [zeilen, kategorien] = await Promise.all([ladeBuchungen(z.von, z.bis), ladeKategorienWahl({ benutzte: true })]);
       return { zeilen, kategorien };
     },

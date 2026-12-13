@@ -2,6 +2,7 @@
  * Jede Einstellung trägt im DOM `data-setting="<id>"`; die Suche springt dorthin und hebt sie kurz hervor.
  * Neue Felder hier eintragen – noch nicht gebaute Bereiche zeigen auf den Bereich selbst. */
 import {
+  ArrowLeftRight,
   Building2,
   Database,
   FileText,
@@ -18,6 +19,7 @@ import { KENNWERTE } from './steuer-kennwerte';
 export type BereichId =
   | 'darstellung'
   | 'firma'
+  | 'erfassen'
   | 'belege'
   | 'steuern'
   | 'nummernkreise'
@@ -53,6 +55,8 @@ export const bereichPfad = (id: BereichId, feld?: string) =>
 
 export const BEREICHE: readonly Bereich[] = [
   { id: 'firma', label: 'Firma', icon: Building2, gruppe: 'buchhaltung' },
+  /* Kategorien und häufige Einträge: Name wie der Menüpunkt, damit man sie dort sucht (Entscheidung vom 13.12.2026) */
+  { id: 'erfassen', label: 'Ein- & Ausgänge', icon: ArrowLeftRight, gruppe: 'buchhaltung' },
   { id: 'belege', label: 'Belege', icon: FileText, gruppe: 'buchhaltung' },
   { id: 'steuern', label: 'Steuern', icon: Landmark, gruppe: 'buchhaltung' },
   { id: 'nummernkreise', label: 'Nummernkreise', icon: Hash, gruppe: 'buchhaltung' },
@@ -110,31 +114,37 @@ export const EINSTELLUNGEN: readonly EinstellungsEintrag[] = [
   { id: 'firma-bic', label: 'BIC', bereich: 'firma', keywords: ['Bankverbindung', 'SWIFT'] },
   { id: 'firma-paypal', label: 'PayPal-Adresse', bereich: 'firma', keywords: ['PayPal', 'Zahlung'] },
   { id: 'firmenlogo', label: 'Firmenlogo', bereich: 'firma', keywords: ['Logo', 'Bild'] },
+  /* Ein- & Ausgänge (§6.10, Entscheidung vom 13.12.2026): Kategorien und häufige Einträge (Tabelle posten) */
+  {
+    id: 'kategorien',
+    label: 'Kategorien',
+    bereich: 'erfassen',
+    keywords: ['Kategorie', 'umbenennen', 'bearbeiten', 'Stichworte', 'abziehbar', 'Wareneingangsbuch', 'Kleinunternehmer-Umsatz', 'EÜR-Bereich'],
+  },
+  { id: 'kategorie-neu', label: 'Kategorie hinzufügen', bereich: 'erfassen', keywords: ['neue Kategorie', 'anlegen'] },
+  {
+    id: 'kategorien-ausgeblendet',
+    label: 'Ausgeblendete Kategorien',
+    bereich: 'erfassen',
+    keywords: ['archivieren', 'archiviert', 'einblenden', 'ausblenden', 'optional', 'AfA', 'Abschreibung', 'Bewirtung', 'Geschenke', 'Homeoffice'],
+  },
+  {
+    id: 'posten',
+    label: 'Häufige Einträge (Vorschläge für die Beschreibung)',
+    bereich: 'erfassen',
+    keywords: ['Posten', 'Vorlage', 'Beschreibung', 'häufig', 'wiederkehrend', 'merken', 'Textbaustein', 'Standardbetrag', 'Positionen', 'Vorschläge'],
+  },
+  {
+    id: 'posten-neu',
+    label: 'Häufigen Eintrag hinzufügen',
+    bereich: 'erfassen',
+    keywords: ['Häufige Ausgabe', 'Häufige Einnahme', 'neuer Posten', 'Posten', 'anlegen', 'Vorlage', 'Textbaustein'],
+  },
   /* Steuern (§2.6, §6.10) */
   { id: 'steuermodus', label: 'Kleinunternehmer / Regelbesteuerung', bereich: 'steuern', keywords: ['Steuern', 'KU', '§ 19', 'Umsatzsteuer', 'Regelmodus'] },
   { id: 'kennwerte', label: 'Steuer-Kennwerte pro Jahr', bereich: 'steuern', keywords: ['Kennwerte', 'Grenzen', 'Pauschalen', 'Parameter'] },
   { id: 'kennwerte-jahr', label: 'Steuer-Kennwerte: Jahr anlegen', bereich: 'steuern', keywords: ['neues Jahr', 'Kennwerte', 'kopieren'] },
   ...KENNWERTE.map((k) => ({ id: `kw-${k.schluessel}`, label: k.label, bereich: 'steuern' as const, keywords: ['Kennwert', ...(k.hinweis ? [k.hinweis] : [])] })),
-  {
-    id: 'kategorien',
-    label: 'Kategorien',
-    bereich: 'steuern',
-    keywords: ['Kategorie', 'umbenennen', 'bearbeiten', 'Stichworte', 'abziehbar', 'Wareneingangsbuch', 'Kleinunternehmer-Umsatz', 'EÜR-Bereich'],
-  },
-  { id: 'kategorie-neu', label: 'Kategorie hinzufügen', bereich: 'steuern', keywords: ['neue Kategorie', 'anlegen'] },
-  {
-    id: 'kategorien-ausgeblendet',
-    label: 'Ausgeblendete Kategorien',
-    bereich: 'steuern',
-    keywords: ['archivieren', 'archiviert', 'einblenden', 'ausblenden', 'optional', 'AfA', 'Abschreibung', 'Bewirtung', 'Geschenke', 'Homeoffice'],
-  },
-  {
-    id: 'posten',
-    label: 'Posten (Vorlagen für Beschreibungen)',
-    bereich: 'steuern',
-    keywords: ['Posten', 'Vorlage', 'Beschreibung', 'wiederkehrend', 'Textbaustein', 'Standardbetrag', 'Positionen'],
-  },
-  { id: 'posten-neu', label: 'Posten hinzufügen', bereich: 'steuern', keywords: ['neuer Posten', 'anlegen', 'Vorlage', 'Textbaustein'] },
   { id: 'euer-zuordnung', label: 'EÜR-Zuordnung pro Jahr', bereich: 'steuern', keywords: ['EÜR', 'Anlage EÜR', 'Zeile', 'Zeilennummer', 'ELSTER'] },
   { id: 'euer-jahr', label: 'EÜR-Zuordnung: Jahr anlegen', bereich: 'steuern', keywords: ['neues Jahr', 'EÜR', 'kopieren'] },
   /* Nummernkreise (§5, §6.10) */

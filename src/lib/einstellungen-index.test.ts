@@ -49,6 +49,19 @@ describe('Gruppen der Seitenleiste', () => {
   it('Buchhaltung kommt zuerst und ⚙ öffnet Firma', () => {
     expect(GRUPPEN[0].id).toBe('buchhaltung');
     expect(BEREICHE[0].id).toBe('firma');
-    expect(BEREICHE.filter((b) => b.gruppe === 'buchhaltung').map((b) => b.label)).toEqual(['Firma', 'Belege', 'Steuern', 'Nummernkreise']);
+    expect(BEREICHE.filter((b) => b.gruppe === 'buchhaltung').map((b) => b.label)).toEqual(['Firma', 'Ein- & Ausgänge', 'Belege', 'Steuern', 'Nummernkreise']);
+  });
+
+  it('Kategorien und häufige Einträge stehen unter Ein- & Ausgänge, die EÜR-Zuordnung bleibt bei Steuern', () => {
+    const bereichVon = (id: string) => EINSTELLUNGEN.find((e) => e.id === id)?.bereich;
+    for (const id of ['kategorien', 'kategorie-neu', 'kategorien-ausgeblendet', 'posten', 'posten-neu']) expect(bereichVon(id)).toBe('erfassen');
+    for (const id of ['euer-zuordnung', 'euer-jahr']) expect(bereichVon(id)).toBe('steuern');
+    expect(bereichPfad('erfassen', 'posten')).toBe('/einstellungen/erfassen?feld=posten');
+  });
+
+  it('der alte Begriff „Posten“ findet die häufigen Einträge weiter', () => {
+    const posten = EINSTELLUNGEN.find((e) => e.id === 'posten');
+    expect(posten?.label).toMatch(/^Häufige Einträge/);
+    expect(posten?.keywords).toContain('Posten');
   });
 });

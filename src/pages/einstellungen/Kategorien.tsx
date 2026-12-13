@@ -1,4 +1,5 @@
-/* Einstellungen › Steuern: Kategorien und EÜR-Zuordnung pro Jahr (ANLEITUNG §2.8, §6.10).
+/* Kategorien (Einstellungen › Ein- & Ausgänge, seit 13.12.2026) und EÜR-Zuordnung pro Jahr (Einstellungen › Steuern)
+ * (ANLEITUNG §2.8, §6.10).
  * - Kategorien: Liste je Art mit Symbol, Stichworten, EÜR-Bereich, abziehbarem Anteil und den Kennzeichen
  *   „Kleinunternehmer-Umsatz“ und „Wareneingangsbuch“; hinzufügen, bearbeiten, aus- und einblenden. Ausgeblendete (auch die
  *   optionalen aus dem Katalog: Abschreibungen, Bewirtung, Geschenke, Homeoffice) bietet die Erfassen-Schublade nicht an,
@@ -7,6 +8,7 @@
  *   „Jahr anlegen“ übernimmt das Vorjahr. Speichert beim Verlassen des Feldes wie die Steuer-Kennwerte.
  * Prüfen in lib/kategorien.ts, Speichern samt Protokoll in lib/queries/kategorien.ts. */
 import { Fragment, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { CalendarPlus, Eye, EyeOff, Info, Pencil, Plus, X } from 'lucide-react';
 import { anzahlText, typName, type BuchungTyp } from '../../lib/buchungen';
 import {
@@ -39,6 +41,7 @@ import {
   speichereEuerZuordnung,
   type EuerWerte,
 } from '../../lib/queries/kategorien';
+import { bereichPfad } from '../../lib/einstellungen-index';
 import { anzeigeJahr, jahrFehler, jahrVorschlag, kopierQuelle } from '../../lib/steuer-kennwerte';
 import { useUi } from '../../store/ui';
 import { farbVar } from '../../components/charts/farbe';
@@ -392,7 +395,7 @@ function KategorieForm({ form, alle, fehler, laeuft, setze, schliessen, absenden
               <option key={b} value={b} />
             ))}
           </datalist>
-          {meldung('euer_bereich') ?? <p className="hint">Gilt in allen Jahren ohne eigene Angabe unter „EÜR-Zuordnung“.</p>}
+          {meldung('euer_bereich') ?? <p className="hint">Gilt in allen Jahren ohne eigene Angabe unter Steuern › EÜR-Zuordnung.</p>}
         </div>
         {ausgabe ? (
           <div className="field">
@@ -622,6 +625,12 @@ export function EuerZuordnungKarte({
         ) : (
           <p className="hint">Noch keine Zuordnung gespeichert – unten ein Jahr anlegen.</p>
         )}
+        <p className="hint">
+          Kategorien anlegen, umbenennen oder ausblenden:{' '}
+          <Link className="link" to={bereichPfad('erfassen', 'kategorien')}>
+            Einstellungen › Ein- &amp; Ausgänge
+          </Link>
+        </p>
       </div>
 
       {jahr !== null ? (

@@ -107,7 +107,7 @@ describe('Posten anlegen', () => {
     expect(protokoll()).toEqual([{ tabelle: 'posten', datensatz_id: 4, aktion: 'neu', alt: null, neu: expect.objectContaining({ text: 'Blumenerde', betrag_cent: 999 }) }]);
   });
   it('Dubletten (Groß/klein) und falsche Kategorie werfen, ohne zu schreiben', async () => {
-    await expect(postenAnlegen({ ...neuesPostenFormular('ausgabe'), text: 'DIESEL' })).rejects.toThrow('„DIESEL“ gibt es schon als Posten.');
+    await expect(postenAnlegen({ ...neuesPostenFormular('ausgabe'), text: 'DIESEL' })).rejects.toThrow('„DIESEL“ gibt es schon als häufigen Eintrag.');
     await expect(postenAnlegen({ ...neuesPostenFormular('ausgabe'), text: 'Öl', kategorieId: '1' })).rejects.toThrow(/Ausgaben/);
     expect(db.sql).toEqual([]);
   });
@@ -128,7 +128,7 @@ describe('Posten ändern', () => {
     expect(db.sql).toEqual([]);
   });
   it('unbekannter Posten wirft', async () => {
-    await expect(postenAendern(9, neuesPostenFormular('ausgabe'))).rejects.toThrow('Diesen Posten gibt es nicht (mehr).');
+    await expect(postenAendern(9, neuesPostenFormular('ausgabe'))).rejects.toThrow('Diesen häufigen Eintrag gibt es nicht (mehr).');
   });
 });
 
@@ -137,7 +137,7 @@ describe('Posten löschen und verschieben', () => {
     await postenLoeschen(1);
     expect(db.posten.map((p) => p.id)).toEqual([2, 3]);
     expect(protokoll()).toEqual([{ tabelle: 'posten', datensatz_id: 1, aktion: 'geloescht', alt: expect.objectContaining({ text: 'Diesel' }), neu: null }]);
-    await expect(postenLoeschen(1)).rejects.toThrow('Diesen Posten gibt es nicht (mehr).');
+    await expect(postenLoeschen(1)).rejects.toThrow('Diesen häufigen Eintrag gibt es nicht (mehr).');
   });
   it('tauscht in einem Befehl und protokolliert je Posten', async () => {
     expect(await postenVerschieben(2, -1)).toBe(true);
@@ -151,6 +151,6 @@ describe('Posten löschen und verschieben', () => {
   it('am Rand nichts', async () => {
     expect(await postenVerschieben(3, 1)).toBe(false);
     expect(db.sql).toEqual([]);
-    await expect(postenVerschieben(9, 1)).rejects.toThrow('Diesen Posten gibt es nicht (mehr).');
+    await expect(postenVerschieben(9, 1)).rejects.toThrow('Diesen häufigen Eintrag gibt es nicht (mehr).');
   });
 });

@@ -787,7 +787,8 @@ Regeln:
   gleich, nur neue Tabellen; Vermerk an festgeschriebener Buchung möglich, die Buchung bleibt gesperrt). 0016 ist noch
   nicht ausgeliefert; die Leiter migriert `kladdy-v0015` (v1.5.0) darüber. Sicherungen (`VACUUM INTO`) und Datenprüfung (alle Tabellen) erfassen die
   Tabelle ohne Änderung.
-- **Posten** (Entscheidung vom 11.12.2026, ebenfalls Migration 0016, Tabelle `posten`): hinterlegte Beschreibungen für
+- **Posten** (Entscheidung vom 11.12.2026, ebenfalls Migration 0016, Tabelle `posten`; in der Oberfläche seit 13.12.2026
+  **„Häufige Einträge“**, §6.10 – Tabelle, Code und Protokoll heißen weiter `posten`): hinterlegte Beschreibungen für
   wiederkehrende Ein- und Ausgaben, damit gleiche Kosten und Leistungen immer gleich heißen (z. B. „Tanken Diesel“,
   „Handyvertrag“, „Heckenschnitt“). Je Posten Art, Text, optional Kategorie (derselben Art), bei Ausgaben Geschäft und ein
   Standardbetrag. **Reine Eingabehilfe:** Buchungen und Positionen verweisen nicht darauf (sie tragen ihren Text selbst),
@@ -1046,12 +1047,13 @@ Nummer ausgestellt statt ein neuer angelegt – im Prototyp heißt der Kunden-Pa
    Namen Nachfrage, §6.8; ein neuer Name legt einen Kunden an), bei Ausgaben **Geschäft** (Freitext mit Vorschlägen aus bisherigen Ausgaben, z. B. „Aral Tankstelle“).
    „Mehr Optionen“: Privatanteil in %.
    **Beschreibung mit Vorschlägen** (Entscheidung vom 11.12.2026, Vorschlagsfeld wie die Liste der Suche, ↑/↓, ↩, Esc schließt
-   nur die Liste): zuerst die passenden **Posten** der Art (§5, markiert, mit Kategorie, Geschäft, Betrag), danach frühere
+   nur die Liste): zuerst die passenden **Posten** der Art (in der Oberfläche „häufige Einträge“, §5, §6.10; markiert mit
+   Lesezeichen und Marke „Häufig“, mit Kategorie, Geschäft, Betrag), danach frühere
    Beschreibungen derselben Art (ohne Dopplungen, häufigste und jüngste zuerst, begrenzt); leeres Feld zeigt beim Fokus alle
    Posten in ihrer Reihenfolge. Ein **Posten** setzt die Beschreibung genau auf seinen Text und füllt – nur wenn er sie hat –
    Kategorie (solange nicht selbst gewählt, beim Bearbeiten nie), Geschäft (leeres Feld oder das eines vorher gewählten
    Postens) und Betrag (nur ein leeres Feld, ein eingetragener Betrag wird nie überschrieben). Eine frühere Beschreibung
-   übernimmt nur den Text (wie Tippen: Stichworte schlagen ggf. die Kategorie vor). Am Ende „„…“ als Posten merken“, solange
+   übernimmt nur den Text (wie Tippen: Stichworte schlagen ggf. die Kategorie vor). Am Ende „„…“ als häufigen Eintrag merken“, solange
    es den Text noch nicht als Posten gibt: legt ihn mit der aktuellen Kategorie und (bei Ausgaben) dem Geschäft ohne Betrag
    an (Toast, im Protokoll). Bei „Beleg erstellen“ schlagen die **Positionstexte** die Einnahme-Posten vor (danach die
    bisherigen Positionstexte); ein Posten setzt den Text und, wenn er einen Betrag hat und der Einzelpreis leer ist, den
@@ -1434,22 +1436,39 @@ Unterreiter (wie im Prototyp): **EÜR · Wareneingangsbuch · Kleinunternehmer �
 
 ### 6.10 Einstellungen (Schublade rechts, wie PowerAnalytic)
 **Seitenleiste** (Entscheidung vom 30.11.2026): flach, mit zwei Überschriften statt Unterpunkten, kein Extra-Klick.
-**Buchhaltung:** Firma · Belege · Steuern · Nummernkreise. **App:** Darstellung · Datensicherung · Daten · Updates.
+**Buchhaltung:** Firma · Ein- & Ausgänge · Belege · Steuern · Nummernkreise. **App:** Darstellung · Datensicherung · Daten · Updates.
 ⚙ öffnet den ersten Bereich (Firma). Reihenfolge und Gruppe stehen in `BEREICHE` (`einstellungen-index.ts`).
+**Breite** (Entscheidung vom 13.12.2026): Der Inhalt der Einstellungen nutzt die volle Breite bis zum rechten Rand (wie die
+übrigen Seiten, Rand über `.content`; vorher höchstens 820 px, die Kategorien-Tabelle scrollte seitlich). Tabellen in den
+Einstellungen kommen ab ca. 1000 px Fensterbreite ohne seitliches Scrollen aus: Texte brechen um, nur Beträge und Aktionen
+bleiben einzeilig.
 
 Abschnitte: **Belege** (Beleg bei Einnahmen: Quittung | Rechnung, Standard Quittung; gilt auch als Vorauswahl für vorbereitete
 Belege bei Terminen) · **Firma** (Name, Inhaber, Adresse, Kontakt, Steuernummer/USt-IdNr./KU-ID, Bankverbindung für Rechnungen/GiroCode,
-PayPal-Adresse, **Firmenlogo**, siehe unten) · **Steuern** (Modus KU/Regel, Kennwerte pro Jahr, Kategorien, **Posten**, EÜR-Zuordnung) · **Nummernkreise**
+PayPal-Adresse, **Firmenlogo**, siehe unten) · **Ein- & Ausgänge** (Kategorien, **Häufige Einträge**, siehe unten) ·
+**Steuern** (Modus KU/Regel, Kennwerte pro Jahr, EÜR-Zuordnung pro Jahr) · **Nummernkreise**
 (Schalter für die automatische Vergabe, Muster mit Vorschau; Suche findet auch „Belegnummern“. Entscheidung vom 30.11.2026: kurzer Name wie in Lexware Office und sevDesk, „Belegnummern & Nummernkreise“ wurde in der Seitenleiste abgeschnitten) · **Darstellung** (Hell/Dunkel, Theme-Presets, Akzentfarbe, Farbton, Radius, Schriftgröße, Dichte, Bewegung, Glas,
 Aurora, Plus/Minus-Farben, Monospace-Zahlen) · **Datensicherung** (siehe unten) · **Daten** (Sicherungen, Belegdateien prüfen. kein Tectonic mehr: der Satz mit Typst ist eingebaut, PDFs prüft man über „PDF“ in den Vorlagen, Entscheidung vom 30.11.2026; Demo-Daten
 laden/entfernen nur in der Entwicklerversion `npm run tauri dev`, nie in der installierten App) · **Updates** (Version, „Nach Updates suchen …“, Haftungs- und Datenhinweis, Lizenzen: §3.2).
 
-**Posten** (Entscheidung vom 11.12.2026; Bereich **Steuern**, eigene Karte direkt nach den Kategorien – kein neuer Bereich,
-die Seitenleiste bleibt wie am 30.11.2026 festgelegt): Liste getrennt nach Ausgaben und Einnahmen mit Text, Kategorie,
-Geschäft (nur Ausgaben) und Betrag; „Posten für Ausgaben“ / „Posten für Einnahmen“ anlegen, bearbeiten (die Art steht nach
-dem Anlegen fest), löschen (Toast mit „Rückgängig“), mit ↑/↓ umsortieren – die Reihenfolge ist die der Vorschläge bei leerem
-Feld. Alles im Protokoll (§5). Über ⌘K auffindbar (Posten, Vorlage, Beschreibung, wiederkehrend, Textbaustein). Hinweis in der
-Karte: Ändern oder Löschen betrifft nur künftige Einträge.
+**Ein- & Ausgänge** (Entscheidung vom 13.12.2026, Bereich `erfassen`, Symbol wie der Menüpunkt, direkt nach Firma): alles,
+was beim Erfassen angeboten wird. Der Nutzer dachte bei Kategorien an Zahlungsarten, nicht an Steuern, und suchte sie dort
+nicht; der Bereich heißt deshalb wie der Menüpunkt und darf später weitere Karten bekommen. Karten: **Kategorien** (vorher
+unter Steuern) und **Häufige Einträge**. Unter **Steuern** bleibt die **EÜR-Zuordnung** pro Jahr (Kategorie → Zeile der
+Anlage EÜR) mit dem Hinweis „Kategorien anlegen, umbenennen oder ausblenden: Einstellungen › Ein- & Ausgänge“ (Link).
+Alte Sprünge auf eine verschobene Einstellung (`/einstellungen/steuern?feld=kategorien`) leiten in den neuen Bereich um.
+
+**Häufige Einträge** (Entscheidung vom 11.12.2026 als „Posten“; am 13.12.2026 umbenannt, weil der Nutzer „Posten“ nicht
+verstand und an automatische Zahlungen dachte – im Code, in der Tabelle `posten`, im Protokoll und in Migration 0016 bleibt
+der Name `posten`): gespeicherte Beschreibungen für Ausgaben und Einnahmen, die immer wieder vorkommen („Diesel“,
+„Heckenschnitt“). Liste getrennt nach Ausgaben und Einnahmen mit Spalten Beschreibung (Kategorie darunter), Geschäft (nur
+Ausgaben) und Betrag; „+ Häufige Ausgabe“ / „+ Häufige Einnahme“ anlegen, bearbeiten (die Art steht nach dem Anlegen fest),
+löschen (Toast mit „Rückgängig“), mit ↑/↓ umsortieren – die Reihenfolge ist die der Vorschläge bei leerem Feld. Alles im
+Protokoll (§5). Über ⌘K auffindbar (Häufige Einträge, Posten, Vorlage, Beschreibung, wiederkehrend, Textbaustein). Hinweis
+in der Karte: „Häufige Einträge sind gespeicherte Beschreibungen für Ausgaben und Einnahmen, die immer wieder vorkommen,
+z. B. „Diesel“ oder „Heckenschnitt“. Beim Erfassen stehen sie im Feld „Beschreibung“ ganz oben und füllen Kategorie,
+Geschäft und Betrag vor, solange diese Felder noch frei sind. Sie buchen nichts automatisch. Ändern oder Löschen betrifft
+nur künftige Einträge.“
 
 **Seitenkopf der Einstellungen:** Titel ist der Name des Bereichs mit seinem Symbol, Untertitel nur „Änderungen werden
 automatisch gespeichert“ (Entscheidung vom 30.11.2026).
@@ -3027,8 +3046,8 @@ Jede Phase: Prompt in Claude Code einfügen → Claude setzt um, testet und nenn
   ausgeblendet = `archiviert = 1` wie vom Nutzer Ausgeblendetes, kein eigenes Katalog-Kennzeichen; Tabelle
   `euer_zuordnung (jahr, kategorie_id, euer_bereich, euer_zeile)` mit Startwerten 2026: Bereich NULL = wie die Kategorie,
   Zeilen leer, bis sie im Formular des Jahres geprüft sind; Trigger: je Art bleibt eine Kategorie sichtbar, die Art einer
-  benutzten Kategorie steht fest; Index `buchungen_kategorie_id`). Einstellungen › Steuern
-  (`src/pages/einstellungen/Kategorien.tsx`): Kategorien je Art mit Symbol, Stichworten, EÜR-Bereich, abziehbar %,
+  benutzten Kategorie steht fest; Index `buchungen_kategorie_id`). Einstellungen › Steuern, seit 13.12.2026 die Kategorien
+  unter Einstellungen › Ein- & Ausgänge (`src/pages/einstellungen/Kategorien.tsx`): Kategorien je Art mit Symbol, Stichworten, EÜR-Bereich, abziehbar %,
   KU-Umsatz und Wareneingangsbuch; hinzufügen, bearbeiten (die Art steht nach dem Anlegen fest), aus- und einblenden mit
   Rückgängig, nie löschen. EÜR-Zuordnung je Jahr (Zeile der Anlage EÜR, bei Bedarf eigener Bereich; Speichern beim
   Verlassen wie die Kennwerte; „Jahr anlegen“ kopiert das Vorjahr; ein Jahr ohne Zuordnung nimmt die des nächstälteren).
