@@ -4,8 +4,12 @@
  * Leistung, Adresse (Apple Karten), Betrag („ca.“ geschätzt bzw. laut Beleg), Beleg-Chip und Aktionen – „✓ Erledigt“ (nur
  * heute und Vergangenes), „Quittung ausstellen“ (die eine Erfassen-Schublade), „⋯“ (Bearbeiten, Quittung vorbereiten,
  * Absagen, Ohne Beleg abschließen, Doch nicht erledigt). Keine Statistik. Klick auf die Zeile öffnet die Termin-Schublade.
- * Adresse: ?t=<id> öffnet den Termin (Suche ⌘K, Beleg-Maske), ?neu=1[&kunde=<id>][&datum=…] einen neuen (Befehlspalette);
- * danach wird sie geleert. Logik in lib/termine.ts, Aktionen in lib/termin-aktionen.ts. */
+ * Ansicht-Umschalter Liste | Kalender links neben „+ Termin eintragen“ (Entscheidung vom 13.12.2026), je Gerät gemerkt
+ * (localStorage `kladdy.termine.ansicht`); der Kalender (Monat, components/termine/TermineKalender.tsx) ersetzt in
+ * derselben Karte Reiter und Agenda, sein Monat überlebt den Seitenwechsel wie der Filter.
+ * Adresse: ?t=<id> öffnet den Termin (Suche ⌘K, Beleg-Maske; im Kalender springt der Monat mit), ?neu=1[&kunde=<id>]
+ * [&datum=…] einen neuen (Befehlspalette); danach wird sie geleert. Logik in lib/termine.ts und lib/termine-kalender.ts,
+ * Aktionen in lib/termin-aktionen.ts. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
@@ -16,6 +20,7 @@ import {
   Check,
   Ellipsis,
   FileText,
+  List,
   MapPin,
   Pencil,
   Plus,
@@ -62,9 +67,11 @@ import {
   type TerminAktion,
   type TerminFilter,
 } from '../lib/termine';
+import { ANSICHTEN, ansichtLaden, ansichtMerken, lokalerSpeicher, monatAnker, type TerminAnsicht } from '../lib/termine-kalender';
 import { heute } from '../lib/zeitraum';
 import { useUi } from '../store/ui';
 import { Monogramm } from '../components/kunden/Monogramm';
+import { TermineKalender } from '../components/termine/TermineKalender';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PageHead, reveal } from '../components/ui/PageHead';
 import { Seg } from '../components/ui/Seg';
@@ -74,6 +81,10 @@ type Einstellungen = Pick<TerminStamm, 'belegArt' | 'zielTage' | 'vorlagen'>;
 
 // Filter überlebt den Seitenwechsel (wie im Prototyp)
 let gemerkt: TerminFilter = 'anstehend';
+// Monat des Kalenders ebenso (beim Start der App: der aktuelle)
+let gemerkterMonat: string | null = null;
+
+const ANSICHT_ICON: Readonly<Record<TerminAnsicht, LucideIcon>> = { liste: List, kalender: CalendarDays };
 
 const zahlParam = (v: string | null): number | undefined => (v && /^\d+$/.test(v) ? Number(v) : undefined);
 
@@ -91,6 +102,17 @@ export default function Termine() {
   const setFilter = useCallback((f: TerminFilter) => {
     gemerkt = f;
     setFilterWert(f);
+  }, []);
+  // Liste | Kalender: zuletzt gewählte Ansicht zuerst (je Gerät)
+  const [ansicht, setAnsichtWert] = useState<TerminAnsicht>(() => ansichtLaden(lokalerSpeicher()));
+  const setAnsicht = useCallback((a: TerminAnsicht) => {
+    ansichtMerken(lokalerSpeicher(), a);
+    setAnsichtWert(a);
+  }, []);
+  const [monat, setMonatWert] = useState<string>(() => gemerkterMonat ?? monatAnker(heute()));
+  const setMonat = useCallback((m: string) => {
+    gemerkterMonat = m;
+    setMonatWert(m);
   }, []);
 
   // Direktlinks ?t=<id> bzw. ?neu=1 – erst nach dem Laden (sonst schließt der Seitenwechsel die Schublade gleich wieder)
@@ -114,6 +136,7 @@ export default function Termine() {
       return;
     }
     if (!sichtbar(ziel, filter, heute())) setFilter('alle');
+    if (ansicht === 'kalender') setMonat(monatAnker(ziel.datum));
     terminOeffnen(t);
     terminFlash(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- nur bei neuer Adresse bzw. nach dem Laden
@@ -126,13 +149,35 @@ export default function Termine() {
         title="Termine"
         sub="Kundentermine – auf Wunsch mit vorbereiteter Quittung"
         actions={
-          <button type="button" className="btn-primary head-add" onClick={() => terminNeu()}>
-            <Plus />
-            Termin eintragen
-          </button>
+          <>
+            <Seg<TerminAnsicht>
+              className="tm-ansicht"
+              ariaLabel="Ansicht"
+              value={ansicht}
+              onChange={setAnsicht}
+              options={ANSICHTEN.map((a) => {
+                const Icon = ANSICHT_ICON[a.value];
+                return {
+                  value: a.value,
+                  label: (
+                    <>
+                      <Icon />
+                      {a.label}
+                    </>
+                  ),
+                };
+              })}
+            />
+            <button type="button" className="btn-primary head-add" onClick={() => terminNeu()}>
+              <Plus />
+              Termin eintragen
+            </button>
+          </>
         }
       />
-      {daten ? (
+      {daten && ansicht === 'kalender' ? (
+        <TermineKalender termine={daten.termine} monat={monat} onMonat={setMonat} />
+      ) : daten ? (
         <Agenda termine={daten.termine} einstellungen={daten.einstellungen} filter={filter} setFilter={setFilter} />
       ) : (
         <Ladeansicht zustand={zustand} icon={CalendarDays} was="Termine" erneut={erneut} />

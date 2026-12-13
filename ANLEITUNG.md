@@ -1163,6 +1163,26 @@ Kundentermine planen und dazu auf Wunsch schon die **Quittung (oder Rechnung) vo
 - **Kopf:** Titel, rechts der Primärknopf **„+ Termin eintragen“** (wie „+ Erfassen“ eingefärbt; öffnet die eine Termin-Schublade; dieselbe öffnen auch Kundenseite und
   Befehlspalette, ggf. vorbelegt). Filter **Heute & kommend ·
   Erledigt · Alle**; optional ein schmaler Wochenstreifen (diese/nächste Woche, Punkte je Termin).
+- **Ansicht Liste | Kalender** (Entscheidung vom 13.12.2026): Segment-Umschalter (`Seg`, Icons `List`/`CalendarDays`, so
+  hoch wie der Knopf) im Kopf **direkt links neben „+ Termin eintragen“**. Die zuletzt gewählte Ansicht kommt beim
+  nächsten Öffnen zuerst, je Gerät gemerkt (`localStorage` `kladdy.termine.ansicht`, 'liste'/'kalender'; fehlt, ungültig
+  oder Speicher gesperrt ⇒ Liste); jeder Wechsel wird gespeichert. Logik `lib/termine-kalender.ts`, Ansicht
+  `components/termine/TermineKalender.tsx`.
+  - **Kalender = Monat** in derselben Karte; statt der Reiter (ein Listen-Begriff) steht oben **‹ Dezember 2026 ›** und
+    **„Heute“** (aktueller Monat). Raster ab Montag (Mo … So) mit ISO-KW je Zeile, volle Wochen (4–6); Tage des Nachbarmonats
+    gedimmt, heute als gefüllter Kreis um die Zahl (`aria-current="date"`). Gezeigt werden **alle** Termine der sichtbaren
+    Wochen, unabhängig von den Reitern der Liste.
+  - Je Tag die Termine nach Uhrzeit als kompakte Einträge: von-Zeit + Kunde (sonst Leistung). Zustand wie in der Liste
+    (`zeilenStatus`), nie nur über Farbe: erledigt ✓, nachtragen bzw. „Beleg fehlt“ ⚠, abgesagt durchgestrichen und
+    gedimmt; farbige Kante wie die Zeitkante der Liste. Mehr als drei ⇒ zwei Einträge und **„+N weitere“**, das den Tag
+    aufklappt („weniger“ klappt zu).
+  - Klick auf einen Eintrag öffnet die Termin-Schublade (wie die Zeile der Liste); Klick auf freie Fläche des Tages bzw.
+    das „+“ (bei Hover/Fokus) öffnet **dieselbe** Termin-Schublade mit dem Datum vorbelegt. Leerer Monat: Raster bleibt,
+    darunter „Keine Termine im Dezember“.
+  - Der Monat überlebt den Seitenwechsel (wie der Filter), nicht den Neustart (dann der aktuelle Monat). ?t=<id> öffnet
+    auch im Kalender die Schublade und blättert zum Monat des Termins; ein gespeicherter Termin außerhalb der sichtbaren
+    Wochen blättert ebenfalls dorthin. Schmal (Karte ≤ 640 px) werden die Einträge zu Punkten wie im Wochenstreifen
+    (mit Legende), kein waagerechtes Scrollen.
 - **Agenda nach Tagen** (Heute, Morgen, …). Oben, falls vorhanden, **„Nachtragen“**: geplante Termine in der Vergangenheit
   („War der Termin?“). Je Termin: Uhrzeit, Kunde (Link), Leistung, Adresse (Karten-Link), geschätzter Betrag, Notiz, Beleg-Chip
   („Quittung vorbereitet“ bzw. nach dem Termin „QU-2026-096 ✓“).
