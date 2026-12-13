@@ -884,6 +884,8 @@ mod tests {
                     termin_id: None,
                     papier: None,
                     positionen: None,
+                    wiederkehrend: None,
+                    wiederholen: None,
                 },
                 JETZT,
             )
@@ -949,6 +951,8 @@ mod tests {
                 termin_id: None,
                 papier: None,
                 positionen: None,
+                wiederkehrend: None,
+                wiederholen: None,
             },
             JETZT,
         )

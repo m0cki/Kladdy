@@ -713,7 +713,7 @@ pub async fn fuellen(
         }
         for w in &d.wiederkehrend {
             let g = liquiditaet::wiederkehrend_pruefen(w)?;
-            liquiditaet::kategorie_pruefen(tx, &g.vorlage).await?;
+            liquiditaet::bezuege_pruefen(tx, &g.vorlage).await?;
             sqlx::query(
                 "INSERT INTO wiederkehrend (vorlage_json, rhythmus, naechstes_datum, aktiv) VALUES (?, ?, ?, ?)",
             )
@@ -1082,6 +1082,9 @@ mod tests {
                 naechstes_datum: "2026-10-20".into(),
                 tag: None,
                 aktiv: true,
+                lieferant: Some("Telekom".into()),
+                zahlungsart: Some("bank".into()),
+                ..Default::default()
             }],
             posten: vec![
                 DemoPosten {

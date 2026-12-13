@@ -25,11 +25,13 @@ const ZEILE_SQL = `
          ${BELEGE} AS belege_anzahl,
          CASE WHEN ${STORNIERT} THEN 1 ELSE 0 END AS storniert,
          CASE WHEN ${FEST} THEN 1 ELSE 0 END AS festgeschrieben,
-         CASE WHEN ${PAPIER} THEN 1 ELSE 0 END AS papier
+         CASE WHEN ${PAPIER} THEN 1 ELSE 0 END AS papier,
+         b.wiederkehrend_id, json_extract(w.vorlage_json, '$.name') AS wiederkehrend_name
     FROM buchungen b
     JOIN kategorien k ON k.id = b.kategorie_id
     LEFT JOIN kunden ku ON ku.id = b.kunde_id
-    LEFT JOIN rechnungen r ON r.id = b.rechnung_id`;
+    LEFT JOIN rechnungen r ON r.id = b.rechnung_id
+    LEFT JOIN wiederkehrend w ON w.id = b.wiederkehrend_id AND json_valid(w.vorlage_json)`;
 
 const POSITIONEN_SQL = `
   SELECT p.buchung_id, p.text, p.betrag_cent FROM buchungspositionen p JOIN buchungen b ON b.id = p.buchung_id`;
@@ -120,6 +122,20 @@ export interface BuchungErgebnis {
   kunde_neu: boolean;
   /** Anzahl der in diesem Vorgang abgelegten Belegdateien (daten.belege) */
   belege_neu?: number;
+  /** „Wiederholen“: neu angelegte bzw. zugeordnete wiederkehrende Zahlung (liquiditaet.rs → WkVerknuepfung) */
+  wiederholen?: WkVerknuepfung;
+}
+
+/** Wie WkVerknuepfung in liquiditaet.rs. */
+export interface WkVerknuepfung {
+  id: number;
+  name: string;
+  /** nächste Fälligkeit danach */
+  naechstes_datum: string;
+  /** true = aus der Buchung neu angelegt, false = einer vorhandenen zugeordnet */
+  neu: boolean;
+  /** zugeordnet und dabei eine Fälligkeit weiter (Buchung lag im Fenster um die nächste Fälligkeit) */
+  weitergerueckt: boolean;
 }
 
 export const buchungAnlegen = (daten: BuchungDaten): Promise<BuchungErgebnis> => invoke<BuchungErgebnis>('buchung_anlegen', { daten });

@@ -1,5 +1,6 @@
 /* Posten: hinterlegte Beschreibungen für wiederkehrende Einnahmen und Ausgaben (ANLEITUNG §5 Tabelle posten, §6.4,
- * §6.10, Entscheidung vom 11.12.2026). Reine Eingabehilfe: Ein Posten füllt beim Erfassen die Beschreibung und, wenn
+ * §6.10, Entscheidung vom 11.12.2026). In der Oberfläche heißen sie seit 13.12.2026 „Häufige Einträge“ (Einstellungen ›
+ * Ein- & Ausgänge); Code, Tabelle und Protokoll behalten den Namen posten. Reine Eingabehilfe: Ein Posten füllt beim Erfassen die Beschreibung und, wenn
  * hinterlegt und das Feld noch frei ist, Kategorie, Geschäft und Betrag vor. Buchungen verweisen nicht auf Posten, daher
  * dürfen Posten jederzeit geändert und gelöscht werden (Protokoll wie bei Kategorien, queries/posten.ts).
  * Hier nur reine Logik (mit Vitest getestet, posten.test.ts): Normalisieren, Duplikatprüfung, Formularprüfung,
@@ -97,7 +98,7 @@ export function postenPruefen(
   const text = postenText(f.text);
   if (!text) fehler.text = 'Bitte einen Text eingeben.';
   else if (text.length > TEXT_MAX) fehler.text = `Höchstens ${TEXT_MAX} Zeichen.`;
-  else if (postenVorhanden(alle, typ, text, bisher?.id ?? null)) fehler.text = `„${text}“ gibt es schon als Posten.`;
+  else if (postenVorhanden(alle, typ, text, bisher?.id ?? null)) fehler.text = `„${text}“ gibt es schon als häufigen Eintrag.`;
 
   let kategorie_id: number | null = null;
   if (f.kategorieId.trim()) {
@@ -167,7 +168,7 @@ export interface FruehereBeschreibung {
 export type BeschreibungsVorschlag =
   | { art: 'posten'; posten: Posten }
   | { art: 'frueher'; text: string }
-  /** „„…“ als Posten merken“ */
+  /** „„…“ als häufigen Eintrag merken“ */
   | { art: 'merken'; text: string };
 
 export const FRUEHERE_MAX = 6;
@@ -185,7 +186,7 @@ function trefferRang(text: string, q: string): number | null {
  * Vorschläge für das Feld „Beschreibung“: leeres Feld = alle Posten der Art in ihrer Reihenfolge. Sonst zuerst passende
  * Posten (Anfang vor Wortanfang vor irgendwo, dann Reihenfolge), danach frühere Beschreibungen derselben Art, ohne die,
  * die schon als Posten oder genau so im Feld stehen, ohne Dopplungen (Groß/klein), häufigste und jüngste zuerst, höchstens
- * `fruehereMax`. Zuletzt „als Posten merken“, wenn `merken` und es den Text noch nicht als Posten gibt.
+ * `fruehereMax`. Zuletzt „als häufigen Eintrag merken“, wenn `merken` und es den Text noch nicht als Posten gibt.
  */
 export function beschreibungsVorschlaege(
   eingabe: string,

@@ -9,16 +9,35 @@ import { BEREICHE, GRUPPEN, bereichPfad, isEinstellungen } from '../../lib/einst
 import { datenbankVerfuegbar } from '../../lib/db';
 import { NAV, START } from '../../lib/navigation';
 import { } from '../../lib/queries/buchungen';
+import { faelligeZahlungen } from '../../lib/liquiditaet';
+import { ladeWiederkehrend } from '../../lib/queries/liquiditaet';
 import { ladeUeberfaelligAnzahl } from '../../lib/queries/rechnungen';
 import { ladeTerminZaehler } from '../../lib/queries/termine';
+import { faelligZaehlerText } from '../../lib/wiederkehrend';
 import { heute } from '../../lib/zeitraum';
 import { useUi } from '../../store/ui';
 import { Marke } from '../ui/Firmenlogo';
 
 const isActive = (path: string, to: string) => path === to || path.startsWith(to + '/');
 
-/* Kein Zähler an „Ein- & Ausgänge“: Buchungen ohne Datei sind beim Arbeiten mit Papierquittungen normal (Filter „ohne Beleg“
- * in der Liste bleibt). */
+/** Hinweis an „Ein- & Ausgänge“ (§6.1, Entscheidung vom 13.12.2026): fällige wiederkehrende Zahlungen (stehen dort oben
+ * bei „Fällig“). Buchungen ohne Datei zählen hier bewusst nicht – beim Arbeiten mit Papierquittungen sind sie normal
+ * (Filter „ohne Beleg“ in der Liste bleibt). */
+function useFaelligZaehler(): number {
+  const stand = useUi((s) => s.datenStand);
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (!datenbankVerfuegbar()) return;
+    let aktiv = true;
+    ladeWiederkehrend()
+      .then((l) => aktiv && setN(faelligeZahlungen(l, heute()).length))
+      .catch(() => undefined);
+    return () => {
+      aktiv = false;
+    };
+  }, [stand]);
+  return n;
+}
 
 /** Roter Zähler an „Belege“: überfällige Rechnungen (§6.1). */
 function useUeberfaellig(): number {
@@ -57,6 +76,7 @@ function useTermineZaehler(): { heute: number; offen: number } {
 function Hauptmenue({ pathname }: { pathname: string }) {
   const ueberfaellig = useUeberfaellig();
   const termine = useTermineZaehler();
+  const faellig = useFaelligZaehler();
   return (
     <nav className="sb-scroll sb-swap" data-modus="haupt" aria-label="Hauptmenü">
       <div className="sb-section">
@@ -69,6 +89,7 @@ function Hauptmenue({ pathname }: { pathname: string }) {
                   <Icon />
                   <span className="sb-label">
                     {label}
+                    {to === '/ein-ausgaenge' && faellig > 0 ? <small className="sb-hint warn">{faelligZaehlerText(faellig)}</small> : null}
                     {to === '/termine' && termine.offen > 0 ? (
                       <small className="sb-hint warn">{termine.offen === 1 ? '1 Termin nachtragen' : `${termine.offen} Termine nachtragen`}</small>
                     ) : null}

@@ -3,11 +3,13 @@ import {
   ANNAHMEN_STANDARD,
   annahmenAusWert,
   datumIn,
+  faelligeZahlungen,
   geldfluss,
   horizontAusParam,
   isoWoche,
   kwText,
   nachWochen,
+  naechsteFaelligkeit,
   naechsterTermin,
   tagKurz,
   variablerSchnitt,
@@ -54,7 +56,7 @@ function wk(x: Partial<Omit<Wiederkehrend, 'vorlage'>> & { vorlage?: Partial<Wie
     naechstes_datum: '2026-10-20',
     aktiv: true,
     ...rest,
-    vorlage: { name: 'Handyvertrag', betrag_cent: 2_999, typ: 'ausgabe', kategorie_id: 4, tag: 20, ...vorlage },
+    vorlage: { name: 'Handyvertrag', betrag_cent: 2_999, typ: 'ausgabe', kategorie_id: 4, tag: 20, lieferant: null, kunde_id: null, zahlungsart: null, ...vorlage },
   };
 }
 
@@ -109,14 +111,29 @@ describe('Bausteine', () => {
 });
 
 describe('Vorlage wiederkehrender Posten (vorlage_json)', () => {
-  it('liest die dokumentierte Form und ignoriert Zusatzfelder (Phase 7)', () => {
-    expect(vorlageLesen({ name: ' Handy ', betrag_cent: 2999, typ: 'ausgabe', tag: 20, zahlungsart: 'bank' })).toEqual({
+  it('liest die dokumentierte Form und ignoriert unbekannte Felder', () => {
+    expect(vorlageLesen({ name: ' Handy ', betrag_cent: 2999, typ: 'ausgabe', tag: 20, zahlungsart: 'bank', notiz: 'x' })).toEqual({
       name: 'Handy',
       betrag_cent: 2999,
       typ: 'ausgabe',
       kategorie_id: null,
       tag: 20,
+      lieferant: null,
+      kunde_id: null,
+      zahlungsart: 'bank',
     });
+  });
+
+  it('Zusatzfelder (Entscheidung vom 13.12.2026): Geschäft nur bei Ausgaben, Kunde nur bei Einnahmen, Ungültiges ⇒ null', () => {
+    const basis = { name: 'Handy', betrag_cent: 2999, tag: 20 };
+    expect(vorlageLesen({ ...basis, typ: 'ausgabe', lieferant: ' Telekom ', kunde_id: 7, zahlungsart: 'paypal' })).toMatchObject({
+      lieferant: 'Telekom',
+      kunde_id: null,
+      zahlungsart: 'paypal',
+    });
+    expect(vorlageLesen({ ...basis, typ: 'einnahme', lieferant: 'Telekom', kunde_id: 7 })).toMatchObject({ lieferant: null, kunde_id: 7 });
+    expect(vorlageLesen({ ...basis, typ: 'einnahme', kunde_id: 1.5, zahlungsart: 'scheck' })).toMatchObject({ kunde_id: null, zahlungsart: null });
+    expect(vorlageLesen({ ...basis, typ: 'ausgabe', lieferant: '   ' })).toMatchObject({ lieferant: null });
   });
 
   it('lehnt Ungültiges ab', () => {
@@ -226,6 +243,48 @@ describe('Ø variable Ein- und Ausgänge (letzte 90 Tage, je Woche)', () => {
     expect(variablerSchnitt(verknuepft, [wk()], HEUTE)).toEqual({ ein: 0, aus: 700 });
     // nie unter 0
     expect(variablerSchnitt([], [wk()], HEUTE)).toEqual({ ein: 0, aus: 0 });
+  });
+
+  it('wiederkehrende Zahlungen über „Buchen“: verknüpft zählt nicht, Storno hebt die Verknüpfung auf, Fälliges nicht abziehen', () => {
+    // Anker 20.10. ⇒ 20.8. und 20.9. erledigt; beide über „Buchen“ verknüpft ⇒ nichts abzuziehen, nichts im Ø
+    const gebucht = [
+      buchung({ zahlungsdatum: '2026-08-20', typ: 'ausgabe', betrag_cent: 2_999, wiederkehrend_id: 1 }),
+      buchung({ zahlungsdatum: '2026-09-20', typ: 'ausgabe', betrag_cent: 2_999, wiederkehrend_id: 1 }),
+      buchung({ zahlungsdatum: '2026-09-25', typ: 'ausgabe', betrag_cent: 9_000 }),
+    ];
+    expect(variablerSchnitt(gebucht, [wk()], HEUTE)).toEqual({ ein: 0, aus: 700 });
+    // 20.9. storniert (Gegenbuchung trägt wiederkehrend_id, zählt −1): die Fälligkeit bleibt weitergerückt, der Termin
+    // gilt wie ein übersprungener als von Hand gebucht und wird von den übrigen Ausgaben abgezogen (9.000 − 2.999)
+    const storniert = [...gebucht, buchung({ zahlungsdatum: '2026-09-20', typ: 'ausgabe', betrag_cent: 2_999, wiederkehrend_id: 1, storno_von_id: 2 })];
+    expect(variablerSchnitt(storniert, [wk()], HEUTE)).toEqual({ ein: 0, aus: Math.round(((9_000 - 2_999) * 7) / 90) });
+    // noch fällig (Anker 20.9. ≤ heute, nicht gebucht): der 20.9. steckt in keiner Summe und wird nicht abgezogen;
+    // der 20.8. (vor dem Anker, von Hand gebucht) schon
+    const vonHand = [buchung({ zahlungsdatum: '2026-08-20', typ: 'ausgabe', betrag_cent: 2_999 }), gebucht[2]];
+    expect(variablerSchnitt(vonHand, [wk({ naechstes_datum: '2026-09-20' })], HEUTE)).toEqual({ ein: 0, aus: 700 });
+  });
+
+  it('vorhandene Buchung zuordnen bzw. lösen ändert den Ø nicht (kein doppeltes Zählen)', () => {
+    // Handy am 20.9. von Hand erfasst (Anker 20.10.): einmal ohne, einmal mit Verknüpfung – gleiches Ergebnis
+    const frei = [
+      buchung({ zahlungsdatum: '2026-08-20', typ: 'ausgabe', betrag_cent: 2_999 }),
+      buchung({ zahlungsdatum: '2026-09-20', typ: 'ausgabe', betrag_cent: 2_999 }),
+      buchung({ zahlungsdatum: '2026-09-25', typ: 'ausgabe', betrag_cent: 9_000 }),
+    ];
+    const zugeordnet = [frei[0], { ...frei[1], wiederkehrend_id: 1 }, frei[2]];
+    expect(variablerSchnitt(frei, [wk()], HEUTE)).toEqual({ ein: 0, aus: 700 });
+    expect(variablerSchnitt(zugeordnet, [wk()], HEUTE)).toEqual({ ein: 0, aus: 700 });
+    // „Schon gebucht? Zuordnen“ auf die Fälligkeit 20.9. rückt den Anker auf 20.10.: vorher noch fällig – die frei
+    // erfasste Buchung zählt im Ø, der Termin wird nicht abgezogen; nachher verknüpft und erledigt – nur die 90 €
+    expect(variablerSchnitt(frei, [wk({ naechstes_datum: '2026-09-20' })], HEUTE)).toEqual({ ein: 0, aus: Math.round(((9_000 + 2_999) * 7) / 90) });
+    expect(variablerSchnitt(zugeordnet, [wk()], HEUTE)).toEqual({ ein: 0, aus: 700 });
+    // Kurve: nach dem Zuordnen kommt der 20.9. nicht mehr vor, der 20.10. genau einmal
+    const termine = vorschau({ ...nichts, buchungen: zugeordnet, wiederkehrend: [wk()] }, HEUTE, 30, nur({ wiederkehrend: true }))
+      .zahlungen.filter((z) => z.art === 'wiederkehrend')
+      .map((z) => z.datum);
+    expect(termine).toEqual(['2026-10-20']);
+    // Lösen = wieder „frei“: gleiches Ergebnis wie oben, die Fälligkeit bleibt 20.10.
+    const geloest = zugeordnet.map((x) => ({ ...x, wiederkehrend_id: null }));
+    expect(variablerSchnitt(geloest, [wk()], HEUTE)).toEqual(variablerSchnitt(frei, [wk()], HEUTE));
   });
 });
 
@@ -433,5 +492,56 @@ describe('Kalenderwochen', () => {
       ['KW 46 · 09.–15.11.', 1, 7_000, -5_000],
     ]);
     expect(nachWochen([])).toEqual([]);
+  });
+});
+
+describe('Fällig (Ein- & Ausgänge › „Fällig“)', () => {
+  it('naechsteFaelligkeit: ein Rhythmus-Schritt am Tag der Vorlage, Monatsende gekappt', () => {
+    expect(naechsteFaelligkeit('2026-10-20', 'monatlich', 20)).toBe('2026-11-20');
+    expect(naechsteFaelligkeit('2026-12-20', 'monatlich', 20)).toBe('2027-01-20');
+    // 31. ⇒ 28.2. ⇒ wieder 31.3. (der Tag bleibt, nicht das gekappte Datum)
+    expect(naechsteFaelligkeit('2027-01-31', 'monatlich', 31)).toBe('2027-02-28');
+    expect(naechsteFaelligkeit('2027-02-28', 'monatlich', 31)).toBe('2027-03-31');
+    expect(naechsteFaelligkeit('2027-11-30', 'vierteljaehrlich', 30)).toBe('2028-02-29');
+    expect(naechsteFaelligkeit('2026-08-31', 'halbjaehrlich', 31)).toBe('2027-02-28');
+    expect(naechsteFaelligkeit('2028-02-29', 'jaehrlich', 29)).toBe('2029-02-28');
+  });
+
+  it('fällig: aktiv und nächste Fälligkeit bis heute; älteste plus „weitere“, sortiert nach Datum, dann Name', () => {
+    const liste = [
+      wk({ id: 1, naechstes_datum: '2026-10-19' }), // morgen: nicht fällig
+      wk({ id: 2, naechstes_datum: '2026-10-18', vorlage: { name: 'Zeitung', tag: 18 } }), // heute: fällig
+      wk({ id: 3, naechstes_datum: '2026-08-20', vorlage: { name: 'Miete' } }), // 20.8., dazu 20.9. ⇒ +1
+      wk({ id: 4, naechstes_datum: '2026-09-01', aktiv: false, vorlage: { tag: 1 } }), // pausiert
+      wk({ id: 5, naechstes_datum: '2026-10-18', vorlage: { name: 'Abo', tag: 18 } }),
+      wk({ id: 6, rhythmus: 'halbjaehrlich', naechstes_datum: '2026-03-31', vorlage: { name: 'Wartung', tag: 31 } }), // 31.3., 30.9. ⇒ +1
+    ];
+    const f = faelligeZahlungen(liste, HEUTE);
+    expect(f.map((x) => [x.w.id, x.datum, x.weitere])).toEqual([
+      [6, '2026-03-31', 1],
+      [3, '2026-08-20', 1],
+      [5, '2026-10-18', 0],
+      [2, '2026-10-18', 0],
+    ]);
+    expect(faelligeZahlungen([], HEUTE)).toEqual([]);
+  });
+
+  it('nach Buchen bzw. Überspringen (Fälligkeit weitergerückt) ist nichts mehr fällig, die Vorschau rechnet ab dem neuen Termin', () => {
+    const vorher = wk({ naechstes_datum: '2026-09-20' });
+    expect(faelligeZahlungen([vorher], HEUTE).map((x) => x.weitere)).toEqual([0]);
+    // Rust rückt beim Buchen um einen Schritt weiter (naechster_termin) – wie naechsteFaelligkeit
+    const nachher = { ...vorher, naechstes_datum: naechsteFaelligkeit(vorher.naechstes_datum, vorher.rhythmus, vorher.vorlage.tag) };
+    expect(nachher.naechstes_datum).toBe('2026-10-20');
+    expect(faelligeZahlungen([nachher], HEUTE)).toEqual([]);
+    const v = vorschau({ ...nichts, wiederkehrend: [nachher] }, HEUTE, 60, nur({ wiederkehrend: true }));
+    expect(v.zahlungen.map((z) => [z.datum, z.betrag_cent])).toEqual([
+      ['2026-10-20', -2_999],
+      ['2026-11-20', -2_999],
+    ]);
+    // Fälliges vor heute kommt nicht in die Kurve (sie beginnt heute), nur die Termine danach
+    expect(vorschau({ ...nichts, wiederkehrend: [vorher] }, HEUTE, 60, nur({ wiederkehrend: true })).zahlungen.map((z) => z.datum)).toEqual([
+      '2026-10-20',
+      '2026-11-20',
+    ]);
   });
 });

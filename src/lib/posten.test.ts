@@ -78,7 +78,7 @@ describe('Formular prüfen', () => {
     const r = postenPruefen({ typ: 'ausgabe', text: 'diesel', kategorieId: '1', lieferant: 'x'.repeat(81), betrag: '-3' }, POSTEN, KATEGORIEN, null);
     expect(r.ok).toBe(false);
     if (r.ok) return;
-    expect(r.fehler.text).toBe('„diesel“ gibt es schon als Posten.');
+    expect(r.fehler.text).toBe('„diesel“ gibt es schon als häufigen Eintrag.');
     expect(r.fehler.kategorie).toMatch(/Ausgaben/);
     expect(r.fehler.lieferant).toMatch(/80/);
     expect(r.fehler.betrag).toMatch(/über 0/);

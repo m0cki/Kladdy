@@ -8,7 +8,7 @@ import { Bookmark, BookmarkPlus, History } from 'lucide-react';
 export interface Vorschlag {
   /** eindeutig in der Liste */
   schluessel: string;
-  /** posten = hinterlegter Posten (markiert), frueher = frühere Eingabe, merken = Aktion „als Posten merken“ */
+  /** posten = häufiger Eintrag (Tabelle posten, markiert „Häufig“), frueher = frühere Eingabe, merken = Aktion „als häufigen Eintrag merken“ */
   art: 'posten' | 'frueher' | 'merken';
   text: string;
   /** zweite Zeile, z. B. Kategorie · Geschäft */
@@ -124,10 +124,10 @@ export function Vorschlagsfeld({ value, onChange, vorschlaege, onWahl, onKeyDown
               >
                 <Ic size={15} className="ic" aria-hidden />
                 <span className="sd-main">
-                  <span className="sd-name">{v.art === 'merken' ? `„${v.text}“ als Posten merken` : v.text}</span>
+                  <span className="sd-name">{v.art === 'merken' ? `„${v.text}“ als häufigen Eintrag merken` : v.text}</span>
                   {v.sub ? <span className="sd-sub">{v.sub}</span> : null}
                 </span>
-                {v.art === 'posten' ? <span className="vf-marke">Posten</span> : null}
+                {v.art === 'posten' ? <span className="vf-marke">Häufig</span> : null}
                 {v.rechts ? <span className="sd-right">{v.rechts}</span> : null}
               </div>
             );

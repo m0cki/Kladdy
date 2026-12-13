@@ -16,7 +16,7 @@ import {
 } from '../posten';
 import { aenderungen, protokollieren } from './protokoll';
 
-const FEHLT = 'Diesen Posten gibt es nicht (mehr).';
+const FEHLT = 'Diesen häufigen Eintrag gibt es nicht (mehr).';
 
 const POSTEN_SQL = `
   SELECT id, typ, text, kategorie_id, lieferant, betrag_cent, sortierung, erstellt_am, geaendert_am
@@ -56,7 +56,7 @@ export function postenAnlegen(f: PostenFormular): Promise<number> {
        SELECT $1, $2, $3, $4, $5, COALESCE(MAX(sortierung), 0) + 1, $6, $6 FROM posten WHERE typ = $1`,
       [d.typ, d.text, d.kategorie_id, d.lieferant, d.betrag_cent, jetzt],
     );
-    if (id == null) throw new Error('Der Posten wurde nicht angelegt.');
+    if (id == null) throw new Error('Der häufige Eintrag wurde nicht angelegt.');
     const zeile = await eine<Record<string, unknown>>('SELECT * FROM posten WHERE id = $1', [id]);
     await protokollieren({ tabelle: 'posten', datensatzId: id, aktion: 'neu', neu: zeile ?? { ...d } });
     return id;

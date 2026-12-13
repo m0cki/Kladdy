@@ -4,10 +4,13 @@
  * Leistung, Adresse (Apple Karten), Betrag („ca.“ geschätzt bzw. laut Beleg), Beleg-Chip und Aktionen – „✓ Erledigt“ (nur
  * heute und Vergangenes), „Quittung ausstellen“ (die eine Erfassen-Schublade), „⋯“ (Bearbeiten, Quittung vorbereiten,
  * Absagen, Ohne Beleg abschließen, Doch nicht erledigt). Keine Statistik. Klick auf die Zeile öffnet die Termin-Schublade.
- * Adresse: ?t=<id> öffnet den Termin (Suche ⌘K, Beleg-Maske), ?neu=1[&kunde=<id>][&datum=…] einen neuen (Befehlspalette);
- * danach wird sie geleert. Logik in lib/termine.ts, Aktionen in lib/termin-aktionen.ts. */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { createPortal } from 'react-dom';
+ * Ansicht-Umschalter Liste | Kalender links neben „+ Termin eintragen“ (Entscheidung vom 13.12.2026), je Gerät gemerkt
+ * (localStorage `kladdy.termine.ansicht`); der Kalender (Monat, components/termine/TermineKalender.tsx) ersetzt in
+ * derselben Karte Reiter und Agenda, sein Monat überlebt den Seitenwechsel wie der Filter.
+ * Adresse: ?t=<id> öffnet den Termin (Suche ⌘K, Beleg-Maske; im Kalender springt der Monat mit), ?neu=1[&kunde=<id>]
+ * [&datum=…] einen neuen (Befehlspalette); danach wird sie geleert. Logik in lib/termine.ts und lib/termine-kalender.ts,
+ * Aktionen in lib/termin-aktionen.ts. */
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatBetrag } from '../lib/money';
 import {
@@ -16,6 +19,7 @@ import {
   Check,
   Ellipsis,
   FileText,
+  List,
   MapPin,
   Pencil,
   Plus,
@@ -62,11 +66,14 @@ import {
   type TerminAktion,
   type TerminFilter,
 } from '../lib/termine';
+import { ANSICHTEN, ansichtLaden, ansichtMerken, lokalerSpeicher, monatAnker, type TerminAnsicht } from '../lib/termine-kalender';
 import { heute } from '../lib/zeitraum';
 import { useUi } from '../store/ui';
 import { Monogramm } from '../components/kunden/Monogramm';
+import { TermineKalender } from '../components/termine/TermineKalender';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PageHead, reveal } from '../components/ui/PageHead';
+import { MehrMenue, type MehrEintrag } from '../components/ui/MehrMenue';
 import { Seg } from '../components/ui/Seg';
 import { Ladeansicht, useLaden } from './einstellungen/Laden';
 
@@ -74,6 +81,10 @@ type Einstellungen = Pick<TerminStamm, 'belegArt' | 'zielTage' | 'vorlagen'>;
 
 // Filter überlebt den Seitenwechsel (wie im Prototyp)
 let gemerkt: TerminFilter = 'anstehend';
+// Monat des Kalenders ebenso (beim Start der App: der aktuelle)
+let gemerkterMonat: string | null = null;
+
+const ANSICHT_ICON: Readonly<Record<TerminAnsicht, LucideIcon>> = { liste: List, kalender: CalendarDays };
 
 const zahlParam = (v: string | null): number | undefined => (v && /^\d+$/.test(v) ? Number(v) : undefined);
 
@@ -91,6 +102,17 @@ export default function Termine() {
   const setFilter = useCallback((f: TerminFilter) => {
     gemerkt = f;
     setFilterWert(f);
+  }, []);
+  // Liste | Kalender: zuletzt gewählte Ansicht zuerst (je Gerät)
+  const [ansicht, setAnsichtWert] = useState<TerminAnsicht>(() => ansichtLaden(lokalerSpeicher()));
+  const setAnsicht = useCallback((a: TerminAnsicht) => {
+    ansichtMerken(lokalerSpeicher(), a);
+    setAnsichtWert(a);
+  }, []);
+  const [monat, setMonatWert] = useState<string>(() => gemerkterMonat ?? monatAnker(heute()));
+  const setMonat = useCallback((m: string) => {
+    gemerkterMonat = m;
+    setMonatWert(m);
   }, []);
 
   // Direktlinks ?t=<id> bzw. ?neu=1 – erst nach dem Laden (sonst schließt der Seitenwechsel die Schublade gleich wieder)
@@ -114,6 +136,7 @@ export default function Termine() {
       return;
     }
     if (!sichtbar(ziel, filter, heute())) setFilter('alle');
+    if (ansicht === 'kalender') setMonat(monatAnker(ziel.datum));
     terminOeffnen(t);
     terminFlash(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- nur bei neuer Adresse bzw. nach dem Laden
@@ -126,13 +149,35 @@ export default function Termine() {
         title="Termine"
         sub="Kundentermine – auf Wunsch mit vorbereiteter Quittung"
         actions={
-          <button type="button" className="btn-primary head-add" onClick={() => terminNeu()}>
-            <Plus />
-            Termin eintragen
-          </button>
+          <>
+            <Seg<TerminAnsicht>
+              className="tm-ansicht"
+              ariaLabel="Ansicht"
+              value={ansicht}
+              onChange={setAnsicht}
+              options={ANSICHTEN.map((a) => {
+                const Icon = ANSICHT_ICON[a.value];
+                return {
+                  value: a.value,
+                  label: (
+                    <>
+                      <Icon />
+                      {a.label}
+                    </>
+                  ),
+                };
+              })}
+            />
+            <button type="button" className="btn-primary head-add" onClick={() => terminNeu()}>
+              <Plus />
+              Termin eintragen
+            </button>
+          </>
         }
       />
-      {daten ? (
+      {daten && ansicht === 'kalender' ? (
+        <TermineKalender termine={daten.termine} monat={monat} onMonat={setMonat} />
+      ) : daten ? (
         <Agenda termine={daten.termine} einstellungen={daten.einstellungen} filter={filter} setFilter={setFilter} />
       ) : (
         <Ladeansicht zustand={zustand} icon={CalendarDays} was="Termine" erneut={erneut} />
@@ -365,7 +410,7 @@ function Agenda({
       {menueAuf ? (
         <MehrMenue
           anker={menueAuf.anker}
-          punkte={menue(menueAuf.t, h, standard)}
+          punkte={mitSymbol(menue(menueAuf.t, h, standard))}
           titel={`Termin ${menueAuf.t.kunde_name ?? ''}`.trim()}
           onZu={menueZu}
           onWahl={(a) => {
@@ -609,7 +654,7 @@ function BelegChip({ t }: { t: Termin }) {
   }
 }
 
-/* ================= „⋯“-Menü (Popover am <body>, wie das Status-Menü der Belege) ================= */
+/* ================= „⋯“-Menü (components/ui/MehrMenue.tsx, wie in Ein- & Ausgänge) ================= */
 
 const MENUE_ICON: Readonly<Record<TerminAktion, LucideIcon>> = {
   abhaken: Check,
@@ -624,97 +669,5 @@ const MENUE_ICON: Readonly<Record<TerminAktion, LucideIcon>> = {
   einnahme: ArrowLeftRight,
 };
 
-function MehrMenue({
-  anker,
-  punkte,
-  titel,
-  onZu,
-  onWahl,
-}: {
-  anker: HTMLElement;
-  punkte: MenueEintrag[];
-  titel: string;
-  onZu: () => void;
-  onWahl: (a: TerminAktion) => void;
-}) {
-  const pop = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
-
-  const platzieren = useCallback(() => {
-    const b = anker.getBoundingClientRect();
-    const p = pop.current;
-    if (!p) return;
-    if (!anker.isConnected || b.bottom < 0 || b.top > innerHeight) return onZu();
-    const w = p.offsetWidth;
-    const hoehe = p.offsetHeight;
-    let top = b.bottom + 6;
-    if (top + hoehe > innerHeight - 12) top = Math.max(12, b.top - hoehe - 6);
-    const left = Math.round(Math.min(innerWidth - w - 12, Math.max(12, b.right - w)));
-    const oben = Math.round(top);
-    setPos((alt) => (alt && alt.left === left && alt.top === oben ? alt : { left, top: oben }));
-  }, [anker, onZu]);
-
-  useLayoutEffect(() => {
-    platzieren();
-  }, [platzieren]);
-
-  useEffect(() => {
-    pop.current?.querySelector<HTMLButtonElement>('.tm-mi')?.focus({ preventScroll: true });
-    const maus = (e: MouseEvent) => {
-      const t = e.target as Node;
-      if (!pop.current?.contains(t) && !anker.contains(t)) onZu();
-    };
-    const taste = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onZu();
-        anker.focus({ preventScroll: true });
-      }
-    };
-    document.addEventListener('mousedown', maus);
-    window.addEventListener('keydown', taste, true);
-    window.addEventListener('scroll', platzieren, true);
-    window.addEventListener('resize', platzieren);
-    return () => {
-      document.removeEventListener('mousedown', maus);
-      window.removeEventListener('keydown', taste, true);
-      window.removeEventListener('scroll', platzieren, true);
-      window.removeEventListener('resize', platzieren);
-    };
-  }, [anker, onZu, platzieren]);
-
-  const tasten = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const liste = [...(pop.current?.querySelectorAll<HTMLButtonElement>('.tm-mi') ?? [])];
-    const i = liste.indexOf(document.activeElement as HTMLButtonElement);
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (liste.length) liste[(i + (e.key === 'ArrowDown' ? 1 : liste.length - 1)) % liste.length].focus();
-    } else if (e.key === 'Tab') onZu();
-  };
-
-  return createPortal(
-    <div
-      ref={pop}
-      className="tm-menu"
-      role="menu"
-      aria-label={titel}
-      style={pos ? { left: pos.left, top: pos.top } : { left: -9999, top: -9999 }}
-      onKeyDown={tasten}
-    >
-      {punkte.map((p, i) => {
-        if ('trenner' in p) return <div key={`sep-${i}`} className="tm-mi-sep" role="separator" />;
-        const Icon = MENUE_ICON[p.aktion];
-        return (
-          <button key={p.aktion} type="button" role="menuitem" tabIndex={-1} className={`tm-mi ${p.neg ? 'neg' : ''}`} onClick={() => onWahl(p.aktion)}>
-            <Icon />
-            <span>
-              <b>{p.label}</b>
-              {p.sub ? <small>{p.sub}</small> : null}
-            </span>
-          </button>
-        );
-      })}
-    </div>,
-    document.body,
-  );
-}
+/** Einträge aus lib/termine.ts (menue) mit ihrem Symbol für das gemeinsame „⋯“-Menü. */
+const mitSymbol = (l: readonly MenueEintrag[]): MehrEintrag<TerminAktion>[] => l.map((p) => ('trenner' in p ? p : { ...p, icon: MENUE_ICON[p.aktion] }));

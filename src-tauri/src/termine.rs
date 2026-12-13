@@ -1042,6 +1042,8 @@ mod tests {
             termin_id: Some(termin),
             papier: None,
             positionen: None,
+            wiederkehrend: None,
+            wiederholen: None,
         }
     }
 

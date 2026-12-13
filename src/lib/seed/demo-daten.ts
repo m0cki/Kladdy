@@ -117,11 +117,16 @@ export interface DemoWiederkehrend {
   betrag_cent: number;
   typ: 'einnahme' | 'ausgabe';
   kategorie_id: number | null;
-  rhythmus: 'monatlich' | 'vierteljaehrlich' | 'jaehrlich';
+  rhythmus: 'monatlich' | 'vierteljaehrlich' | 'halbjaehrlich' | 'jaehrlich';
   /** nächster Termin nach heute */
   naechstes_datum: string;
   tag: number;
   aktiv: boolean;
+  /** Geschäft (nur Ausgaben) */
+  lieferant?: string | null;
+  /** Kunde per ID (nur Einnahmen) */
+  kunde_id?: number | null;
+  zahlungsart?: 'bar' | 'bank' | 'paypal' | null;
 }
 
 /** Posten-Vorlage für Beschreibungen (Tabelle posten, wie DemoPosten in src-tauri/src/demo.rs). */
@@ -863,7 +868,8 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
     };
   });
 
-  // Liquidität: Planposten in den nächsten 90 Tagen, feste Kosten ab dem nächsten Termin nach heute
+  // Liquidität: Planposten in den nächsten 90 Tagen; wiederkehrende Zahlungen ab dem nächsten Termin nach heute (die bis
+  // heute sind oben schon gebucht, daher ist anfangs nichts fällig)
   const planposten: DemoPlanposten[] = [
     { datum: plusTage(heute, 19), text: 'Winterreifen Transporter', betrag_cent: -48000 },
     { datum: plusTage(heute, 33), text: 'Neuer Aufsitzmäher', betrag_cent: -149000 },
@@ -891,6 +897,8 @@ export function demoDaten(heute: string, seed: number = DEMO_SEED): DemoDaten {
       naechstes_datum: naechstes,
       tag: w.tag,
       aktiv: true,
+      lieferant: GESCHAEFT[w.g],
+      zahlungsart: 'bank',
     };
   });
 

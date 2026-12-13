@@ -37,15 +37,15 @@
 .bu-table th.bu-c-bnr { width: 196px; }
 .bu-table th.bu-c-kat { width: 176px; }
 .bu-table th.bu-c-zw { width: 132px; }
-.bu-table th.bu-c-amt { width: 196px; }
-/* schmal: Zahlungsweg nur als Symbol, Aktionen schweben links neben dem Betrag (Spalte braucht keinen Platz dafür) */
+.bu-table th.bu-c-amt { width: 172px; }
+/* die Betragsspalte enthält immer den Platz für „⋯“ (28 px) am Zeilenende */
 /* mittlere Breite (Fenster ~1360 px): Zahlungsweg mit Text, schmalere Spalten statt Abschneiden */
 @container bu-card (max-width: 1100px) {
   .bu-table th.bu-c-dat { width: 64px; }
   .bu-table th.bu-c-bnr { width: 160px; }
   .bu-table th.bu-c-kat { width: 164px; }
   .bu-table th.bu-c-zw { width: 136px; }
-  .bu-table th.bu-c-amt { width: 120px; }
+  .bu-table th.bu-c-amt { width: 150px; }
 }
 @container bu-card (max-width: 860px) {
   .bu-table { min-width: 640px; } /* ~1100 px Fensterbreite: Betrag bleibt sichtbar, erst darunter wird gescrollt */
@@ -53,7 +53,7 @@
   .bu-table th.bu-c-bnr { width: 168px; }
   .bu-table th.bu-c-kat { width: 150px; }
   .bu-table th.bu-c-zw { width: 48px; font-size: 0; }
-  .bu-table th.bu-c-amt { width: 128px; }
+  .bu-table th.bu-c-amt { width: 150px; }
   .bu-zw-c > span { display: none; }
 }
 .bu-table td { overflow: hidden; text-overflow: ellipsis; vertical-align: middle; }
@@ -100,24 +100,20 @@
 .bu-zw-c .ic { flex: none; width: 15px; height: 15px; color: var(--muted); }
 .bu-zw-c span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* Betrag (+ grün / − rot) mit Aktionen beim Überfahren links daneben */
+/* Betrag (+ grün / − rot), am Zeilenende „⋯“ (Zeilenmenü, components/ui/MehrMenue.tsx) – sichtbar beim Überfahren bzw.
+   mit Fokus in der Zeile; sein Platz ist immer reserviert, damit nichts über andere Spalten schwebt */
 .bu-amt-w { display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .bu-amt { font-weight: 650; white-space: nowrap; }
 .bu-amt.ein { color: var(--pos); }
 .bu-amt.aus { color: color-mix(in oklab, var(--neg) 78%, var(--text)); }
-.bu-acts { display: flex; gap: 2px; opacity: 0; pointer-events: none; transform: translateX(4px); transition: opacity .15s, transform .2s var(--ease); }
-.bu-acts .icon-btn.sm { width: 30px; height: 30px; }
-.bu-acts .bu-del:hover { color: var(--neg); background: color-mix(in oklab, var(--neg) 12%, transparent); }
-.bu-acts .bu-lock { color: var(--muted); cursor: help; }
-.bu-table tr.row:hover .bu-acts, .bu-table tr.row:focus-within .bu-acts { opacity: 1; pointer-events: auto; transform: none; }
-/* schmal (siehe oben): Aktionen schweben links neben dem Betrag */
-@container bu-card (max-width: 980px) {
-  .bu-table td.bu-amt-td { overflow: visible; }
-  .bu-amt-w { position: relative; }
-  .bu-acts { position: absolute; right: calc(100% + 6px); top: 50%; transform: translate(4px, -50%); padding: 2px; border-radius: 11px; background: var(--surface); box-shadow: var(--shadow), 0 0 0 1px var(--border); }
-  .bu-table tr.row:hover .bu-acts, .bu-table tr.row:focus-within .bu-acts { transform: translate(0, -50%); }
-}
-
+.bu-mehr.icon-btn.sm, .bu-mehr-platz { flex: none; width: 28px; height: 28px; margin-left: -4px; }
+.bu-mehr { opacity: 0; transition: opacity .15s; }
+.bu-table tr.row:hover .bu-mehr, .bu-table tr.row:focus-within .bu-mehr, .bu-mehr.open { opacity: 1; }
+.bu-mehr.open { background: var(--hover); color: var(--text); }
+@media (hover: none) { .bu-mehr { opacity: 1; } }
+/* verknüpft mit einer wiederkehrenden Zahlung */
+.bu-wk-ic { flex: none; display: inline-grid; place-items: center; color: var(--muted); cursor: help; }
+.bu-wk-ic .ic { width: 14px; height: 14px; }
 
 /* leerer Zustand, Anzahl unter der Tabelle */
 .bu-table tr.bu-empty td { border-bottom: 0; white-space: normal; height: auto; }
@@ -126,6 +122,42 @@
 .bu-erf { display: inline-flex; align-items: center; gap: 4px; padding: 1px 9px 1px 6px; border-radius: 8px; font-weight: 650; font-size: .8rem; color: var(--on-accent); background: var(--accent); vertical-align: 1px; }
 .bu-erf .ic { width: 13px; height: 13px; }
 .bu-foot { padding: 10px 12px 8px; border-top: 1px solid var(--border); font-size: .76rem; color: var(--muted); }
+
+/* ============ Fällig: wiederkehrende Zahlungen über der Liste (§6.3, Entscheidung vom 13.12.2026) ============ */
+/* warm hinterlegt wie „Nachtragen“ auf Termine; nur da, wenn etwas fällig ist */
+.bu-faellig { border-radius: 14px; padding: 4px 6px 6px; background: color-mix(in oklab, var(--warn) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 32%, transparent); container: bu-faellig / inline-size; }
+.bu-faellig-h { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 10px 10px 4px; font-size: .86rem; font-weight: 500; color: var(--text-2); }
+.bu-faellig-h .ic { align-self: center; width: 16px; height: 16px; color: var(--warn); }
+.bu-faellig-h b { font-weight: 650; color: var(--warn); }
+.bu-faellig-list { list-style: none; margin: 0; padding: 0; }
+.bu-faellig-item { position: relative; display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 8px 10px; border-radius: 12px; }
+.bu-faellig-item + .bu-faellig-item::before { content: ""; position: absolute; left: 10px; right: 10px; top: 0; border-top: 1px solid color-mix(in oklab, var(--warn) 22%, transparent); }
+.bu-faellig-item:hover { background: color-mix(in oklab, var(--warn) 9%, transparent); }
+.bu-faellig-dat, .bu-faellig-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.bu-faellig-dat small, .bu-faellig-t small { color: var(--muted); font-size: .74rem; }
+.bu-faellig-dat b { font-weight: 650; font-size: .86rem; }
+.bu-faellig-t b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bu-faellig-t em { font-style: normal; font-weight: 650; color: var(--warn); }
+.bu-faellig-a { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.bu-faellig-btn.btn { padding: 6px 11px; border-radius: 9px; font-size: .8rem; }
+.btn-primary.sm.bu-faellig-btn { height: 32px; padding: 0 12px; border-radius: 9px; font-size: .8rem; box-shadow: none; }
+.bu-faellig-btn.btn.open { background: var(--hover); color: var(--text); }
+/* „Schon gebucht?“: passende Buchungen unter der Fälligkeit */
+.bu-zuo { grid-column: 1 / -1; padding: 2px 0 4px; }
+.bu-zuo .hint { margin: 0 0 6px; }
+.bu-zuo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.bu-zuo-list li { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 6px 10px; border-radius: 10px; background: var(--surface); box-shadow: 0 0 0 1px var(--border); }
+.bu-zuo-dat { font-size: .82rem; color: var(--text-2); }
+.bu-zuo-t { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.bu-zuo-t b { font-weight: 600; font-size: .84rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bu-zuo-t small { color: var(--muted); font-size: .72rem; }
+@container bu-faellig (max-width: 620px) {
+  .bu-zuo-list li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
+  .bu-zuo-dat { grid-column: 1 / -1; }
+  .bu-faellig-item { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .bu-faellig-dat { grid-column: 1 / -1; flex-direction: row; gap: 6px; }
+  .bu-faellig-a { grid-column: 1 / -1; }
+}
 
 /* frisch gespeicherte Zeile */
 @keyframes bu-flash { 0%, 35% { background: color-mix(in oklab, var(--accent) 24%, transparent); } 100% { background: transparent; } }

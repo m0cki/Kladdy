@@ -1,6 +1,7 @@
 /* Der eine Erfassen-Weg (§6, §6.4): `erfassen(vorbelegung)` öffnet die Erfassen-Schublade von jeder Seite aus
  * („+ Erfassen“ im Kopf von Ein- & Ausgänge, ⌘N, Befehlspalette; andere Seiten nur vorbelegt, z. B. Termine mit
- * `termin` und `entwurf` zum Ausstellen des vorbereiteten Belegs). `bearbeiten(id)` öffnet
+ * `termin` und `entwurf` zum Ausstellen des vorbereiteten Belegs, Ein- & Ausgänge › Fällig mit `wiederkehrend`).
+ * `bearbeiten(id)` öffnet
  * dieselbe Schublade mit einer bestehenden Buchung. Mit ungespeicherten Eingaben wird vorher nachgefragt
  * (Toast „Verwerfen“ / „Weiter bearbeiten“), ebenso beim Schließen.
  * Belegerkennung (Datei-Drop, ⌘O): lib/belegablage.ts startet sie nach dem Öffnen bzw. Vormerken, das Ergebnis kommt als
@@ -37,10 +38,17 @@ export interface Vorbelegung {
   entwurf?: number;
   /** Vorlage des Belegs vorgewählt (Vorlagen › „Damit ausstellen“): eigene Vorlage (id) bzw. Design (id null) */
   vorlage?: { id: number | null; design: string };
+  /** Kategorie vorgewählt (nur wenn sie zum Typ passt und wählbar ist) */
+  kategorie?: number;
+  /** fällige wiederkehrende Zahlung (Ein- & Ausgänge › Fällig › „Buchen“): Speichern bucht sie und rückt ihre Fälligkeit
+   *  in derselben Transaktion weiter (immer „Ohne eigenen Beleg“; ein Beleg lässt sich danach an der Zeile erstellen) */
+  wiederkehrend?: { id: number; faellig: string; name: string; naechste: string };
 }
 
 /** `beleg` beim Bearbeiten: gleich „Beleg erstellen“ dieser Art (Einnahme ohne eigenen Beleg, nachträglich). */
-export type Auftrag = { art: 'neu'; vorbelegung: Vorbelegung; n: number } | { art: 'bearbeiten'; id: number; n: number; beleg?: ErtragsArt };
+/** bearbeiten: `beleg` = „Beleg erstellen“ vorgewählt; `wiederholen` = gleich zu „Wiederholen“ (Ein- & Ausgänge › „⋯“ ›
+ *  „Als wiederkehrend anlegen …“) */
+export type Auftrag = { art: 'neu'; vorbelegung: Vorbelegung; n: number } | { art: 'bearbeiten'; id: number; n: number; beleg?: ErtragsArt; wiederholen?: boolean };
 
 interface ErfassenState {
   auftrag: Auftrag | null;
@@ -145,9 +153,9 @@ export function erfassen(vorbelegung: Vorbelegung = {}): void {
 
 /** Bestehende Buchung in der Schublade öffnen (bearbeiten bzw. ansehen, wenn gesperrt). `beleg`: bei einer Einnahme ohne
  *  eigenen Beleg gleich „Beleg erstellen“ (Quittung bzw. bezahlte Rechnung nachträglich, Ein- & Ausgänge). */
-export function bearbeiten(id: number, o: { beleg?: ErtragsArt } = {}): void {
+export function bearbeiten(id: number, o: { beleg?: ErtragsArt; wiederholen?: boolean } = {}): void {
   nachVerwerfen('Die offene Eingabe ist noch nicht gespeichert. Verwerfen?', () =>
-    oeffne({ art: 'bearbeiten', id, n: ++zaehler, ...(o.beleg ? { beleg: o.beleg } : {}) }),
+    oeffne({ art: 'bearbeiten', id, n: ++zaehler, ...(o.beleg ? { beleg: o.beleg } : {}), ...(o.wiederholen ? { wiederholen: true } : {}) }),
   );
 }
 
